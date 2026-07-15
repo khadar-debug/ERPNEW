@@ -1,0 +1,636 @@
+const express = require('express');
+const router = express.Router();
+const { db } = require('../database');
+const { authenticate, requireRole } = require('../middleware/auth');
+const { resolveCode } = require('../codegen');
+// GET routes for centers and courses are public (lookup data only)
+// Write routes below use requireRole which includes authenticate
+
+// ── CENTERS ──────────────────────────────────────────
+router.get('/centers', async (req, res) => {
+  try {
+    const centers = await db.prepare(`
+      SELECT c.*, COUNT(DISTINCT b.id) AS active_batches
+      FROM centers c
+      LEFT JOIN batches b ON b.center_id = c.id AND b.status = 'active'
+      GROUP BY c.id ORDER BY c.name
+    `).all();
+    res.json(centers);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/centers', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { name, code, city, state, type, tier, discount_type, discount_value,
+      bank_name, bank_account_name, bank_account_number, bank_ifsc, bank_upi } = req.body;
+    if (!name) return res.status(400).json({ error: 'name required' });
+    // Auto-generate the center code from the name + today's date + running count.
+    // A manually-typed unique code is still respected (override).
+    const finalCode = await resolveCode({ table: 'centers', prefix: name, provided: code, fromName: true });
+    const dType = discount_type === 'flat' ? 'flat' : 'percent';
+    const dVal = Number(discount_value) || 0;
+    const r = await db.prepare(
+      `INSERT INTO centers (name,code,city,state,type,tier,discount_type,discount_value,
+        bank_name,bank_account_name,bank_account_number,bank_ifsc,bank_upi)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).run(name, finalCode, city||null, state||null, type||'offline',
+      tier||null, dType, dVal,
+      bank_name||null, bank_account_name||null, bank_account_number||null, bank_ifsc||null, bank_upi||null);
+    res.json({ id: r.lastInsertRowid, message: 'Center added' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/centers/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { name, code, city, state, type, tier, discount_type, discount_value,
+      bank_name, bank_account_name, bank_account_number, bank_ifsc, bank_upi } = req.body;
+    const dType = discount_type === 'flat' ? 'flat' : 'percent';
+    const dVal = Number(discount_value) || 0;
+    const r = await db.prepare(
+      `UPDATE centers SET name=?,code=?,city=?,state=?,type=?,tier=?,discount_type=?,discount_value=?,
+        bank_name=?,bank_account_name=?,bank_account_number=?,bank_ifsc=?,bank_upi=? WHERE id=?`
+    ).run(name, code, city||null, state||null, type||'offline',
+      tier||null, dType, dVal,
+      bank_name||null, bank_account_name||null, bank_account_number||null, bank_ifsc||null, bank_upi||null,
+      req.params.id);
+    if (r.changes === 0) return res.status(404).json({ error: 'Center not found' });
+    res.json({ message: 'Center updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── COURSES ──────────────────────────────────────────
+router.get('/courses', async (req, res) => {
+  try {
+    const courses = await db.prepare(`
+      SELECT c.*, COUNT(DISTINCT b.id) AS active_batches,
+        COALESCE(
+          json_agg(DISTINCT jsonb_build_object('id', m.id, 'name', m.name)) FILTER (WHERE m.id IS NOT NULL),
+          '[]'
+        ) AS modules
+      FROM courses c
+      LEFT JOIN batches b ON b.course_id = c.id AND b.status = 'active'
+      LEFT JOIN course_modules cm ON cm.course_id = c.id
+      LEFT JOIN modules m ON m.id = cm.module_id
+      GROUP BY c.id ORDER BY c.name
+    `).all();
+    res.json(courses);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/courses', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { name, description, total_sessions, fee_amount, code } = req.body;
+    if (!name) return res.status(400).json({ error: 'name required' });
+    const finalCode = await resolveCode({ table: 'courses', prefix: name, provided: code, fromName: true });
+    const r = await db.prepare('INSERT INTO courses (name,description,total_sessions,fee_amount,status,code) VALUES (?,?,?,?,?,?)').run(name, description||null, total_sessions||null, fee_amount||null, 'active', finalCode);
+    res.json({ id: r.lastInsertRowid, code: finalCode, message: 'Course added' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/courses/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { name, description, total_sessions, fee_amount, status } = req.body;
+    const r = await db.prepare('UPDATE courses SET name=?,description=?,total_sessions=?,fee_amount=?,status=? WHERE id=?').run(name, description||null, total_sessions||null, fee_amount||null, status||'active', req.params.id);
+    if (r.changes === 0) return res.status(404).json({ error: 'Course not found' });
+    res.json({ message: 'Course updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── MODULES (master catalog, managed from Settings → Modules) ──
+router.get('/modules', async (req, res) => {
+  try {
+    const modules = await db.prepare(`
+      SELECT m.*, COUNT(DISTINCT cm.course_id) AS course_count
+      FROM modules m
+      LEFT JOIN course_modules cm ON cm.module_id = m.id
+      GROUP BY m.id ORDER BY m.name
+    `).all();
+    res.json(modules);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/modules', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const name = (req.body.name || '').trim();
+    const hours = Number(req.body.hours);
+    const status = req.body.status || 'active';
+    if (!name) return res.status(400).json({ error: 'Module name is required' });
+    if (!hours || hours <= 0) return res.status(400).json({ error: 'Number of hours is required' });
+    if (!['active','inactive'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
+    const finalCode = await resolveCode({ table: 'modules', prefix: name, provided: req.body.code, fromName: true });
+    const r = await db.prepare('INSERT INTO modules (name, hours, status, code) VALUES (?,?,?,?)').run(name, hours, status, finalCode);
+    res.json({ id: r.lastInsertRowid, code: finalCode, message: 'Module added' });
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: 'A module with this name already exists' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put('/modules/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const name = (req.body.name || '').trim();
+    const hours = Number(req.body.hours);
+    const status = req.body.status || 'active';
+    if (!name) return res.status(400).json({ error: 'Module name is required' });
+    if (!hours || hours <= 0) return res.status(400).json({ error: 'Number of hours is required' });
+    if (!['active','inactive'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
+    const r = await db.prepare('UPDATE modules SET name=?, hours=?, status=? WHERE id=?').run(name, hours, status, req.params.id);
+    if (r.changes === 0) return res.status(404).json({ error: 'Module not found' });
+    res.json({ message: 'Module updated' });
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: 'A module with this name already exists' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/modules/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    // Guard: block deletion while the module is still referenced by courses or syllabi,
+    // so batch module→trainer assignments never point at a vanished module.
+    const inCourses = (await db.prepare('SELECT COUNT(*) AS cnt FROM course_modules WHERE module_id=?').get(req.params.id)).cnt;
+    if (Number(inCourses) > 0) {
+      return res.status(400).json({ error: 'This module is used by ' + inCourses + ' course(s). Remove it from those courses first.' });
+    }
+    const inSyllabus = (await db.prepare('SELECT COUNT(*) AS cnt FROM syllabus_modules WHERE master_module_id=?').get(req.params.id)).cnt;
+    if (Number(inSyllabus) > 0) {
+      return res.status(400).json({ error: 'This module is linked to ' + inSyllabus + ' course syllabus module(s). Remove those syllabus modules first.' });
+    }
+    await db.prepare('DELETE FROM modules WHERE id=?').run(req.params.id);
+    res.json({ message: 'Module deleted' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── COURSE-MODULES (mirrors center-courses join pattern) ──
+router.get('/course-modules', async (req, res) => {
+  try {
+    const { course_id } = req.query;
+    let rows;
+    if (course_id) {
+      rows = await db.prepare('SELECT cm.*, m.name as module_name FROM course_modules cm JOIN modules m ON m.id=cm.module_id WHERE cm.course_id=?').all(course_id);
+    } else {
+      rows = await db.prepare('SELECT cm.*, m.name as module_name, c.name as course_name FROM course_modules cm JOIN modules m ON m.id=cm.module_id JOIN courses c ON c.id=cm.course_id').all();
+    }
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/course-modules/course/:course_id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { course_id } = req.params;
+    const moduleIds = Array.isArray(req.body.module_ids) ? req.body.module_ids : [];
+    await db.prepare('DELETE FROM course_modules WHERE course_id=?').run(course_id);
+    const ins = db.prepare('INSERT INTO course_modules (course_id, module_id) VALUES (?,?)');
+    for (const moduleId of moduleIds) await ins.run(course_id, moduleId);
+    res.json({ message: 'Modules saved' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── NOTIFICATION TEMPLATES ───────────────────────────
+router.get('/notification-templates', async (req, res) => {
+  try {
+    res.json(await db.prepare('SELECT * FROM notification_templates ORDER BY channel, name').all());
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/notification-templates/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { name, channel, subject, body, is_active } = req.body;
+    const now = new Date().toISOString();
+    const r = await db.prepare('UPDATE notification_templates SET name=?,channel=?,subject=?,body=?,is_active=?,updated_at=? WHERE id=?').run(name, channel, subject||null, body, is_active===false?0:1, now, req.params.id);
+    if (r.changes === 0) return res.status(404).json({ error: 'Template not found' });
+    res.json({ message: 'Template updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── INTEGRATIONS (app_settings) ──────────────────────
+// Groups for display
+const INTEGRATION_GROUPS = {
+  email:     ['EMAIL_HOST','EMAIL_PORT','EMAIL_USER','EMAIL_PASS','EMAIL_FROM_NAME'],
+  whatsapp:  ['WATI_API_URL','WATI_API_TOKEN'],
+  sms:       ['SMS_PROVIDER','SMS_API_KEY','SMS_SENDER_ID'],
+  google_meet: ['GOOGLE_CALENDAR_CLIENT_ID','GOOGLE_CALENDAR_CLIENT_SECRET','GOOGLE_CALENDAR_REFRESH_TOKEN','GOOGLE_CALENDAR_ID'],
+  payment:   ['RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET'],
+  digilocker:['DIGILOCKER_CLIENT_ID','DIGILOCKER_CLIENT_SECRET'],
+  moodle:    ['MOODLE_URL','MOODLE_TOKEN'],
+  exotel:    ['EXOTEL_SID','EXOTEL_API_KEY','EXOTEL_API_TOKEN','EXOTEL_CALLER_ID','EXOTEL_SUBDOMAIN']
+};
+
+router.get('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const rows = await db.prepare('SELECT key, value FROM app_settings').all();
+    const settings = {};
+    rows.forEach(r => { settings[r.key] = r.value; });
+
+    // Mask secrets in response
+    const masked = { ...settings };
+    ['EMAIL_PASS','WATI_API_TOKEN','SMS_API_KEY','GOOGLE_CALENDAR_CLIENT_SECRET','GOOGLE_CALENDAR_REFRESH_TOKEN','RAZORPAY_KEY_SECRET','DIGILOCKER_CLIENT_SECRET','MOODLE_TOKEN','EXOTEL_API_TOKEN'].forEach(k => {
+      if (masked[k]) masked[k] = masked[k].slice(0,4) + '•'.repeat(Math.max(0, masked[k].length - 4));
+    });
+
+    // Build connection status per group
+    const status = {};
+    status.email      = !!(settings.EMAIL_HOST && settings.EMAIL_USER && settings.EMAIL_PASS);
+    status.whatsapp   = !!(settings.WATI_API_URL && settings.WATI_API_TOKEN);
+    status.sms        = !!(settings.SMS_PROVIDER && settings.SMS_API_KEY);
+    status.google_meet = !!(settings.GOOGLE_CALENDAR_CLIENT_ID && settings.GOOGLE_CALENDAR_CLIENT_SECRET && settings.GOOGLE_CALENDAR_REFRESH_TOKEN);
+    status.payment    = !!(settings.RAZORPAY_KEY_ID && settings.RAZORPAY_KEY_SECRET);
+    status.digilocker = !!(settings.DIGILOCKER_CLIENT_ID && settings.DIGILOCKER_CLIENT_SECRET);
+    status.moodle     = !!(settings.MOODLE_URL && settings.MOODLE_TOKEN);
+    status.exotel     = !!(settings.EXOTEL_SID && settings.EXOTEL_API_KEY && settings.EXOTEL_API_TOKEN);
+
+    res.json({ settings: masked, status });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const allowed = Object.values(INTEGRATION_GROUPS).flat();
+    const updates = Object.entries(req.body).filter(([k]) => allowed.includes(k));
+    if (updates.length === 0) return res.status(400).json({ error: 'No valid keys provided' });
+
+    const stmt = db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at");
+    for (const [k, v] of updates) {
+      // Don't overwrite secrets if client sends masked value (contains •)
+      if (v && v.includes('•')) continue;
+      await stmt.run(k, v || '');
+    }
+
+    // Reload env vars for live effect
+    const rows = await db.prepare('SELECT key,value FROM app_settings').all();
+    rows.forEach(r => {
+      if (r.value) process.env[r.key] = r.value;
+    });
+
+    res.json({ message: 'Integration settings saved' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Test connection endpoints
+router.post('/integrations/test/email', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const rows = await db.prepare("SELECT key,value FROM app_settings WHERE key LIKE 'EMAIL_%'").all();
+    const cfg = {}; rows.forEach(r => { cfg[r.key] = r.value; });
+    const nodemailer = require('nodemailer');
+    const transporter = nodemailer.createTransport({
+      host: cfg.EMAIL_HOST || process.env.EMAIL_HOST,
+      port: parseInt(cfg.EMAIL_PORT || process.env.EMAIL_PORT || 587),
+      secure: false, requireTLS: true,
+      auth: { user: cfg.EMAIL_USER || process.env.EMAIL_USER, pass: cfg.EMAIL_PASS || process.env.EMAIL_PASS }
+    });
+    await transporter.verify();
+    res.json({ success: true, message: 'Email connection successful' });
+  } catch (e) { res.status(400).json({ success: false, error: e.message }); }
+});
+
+router.post('/integrations/test/whatsapp', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const rows = await db.prepare("SELECT key,value FROM app_settings WHERE key LIKE 'WATI_%'").all();
+    const cfg = {}; rows.forEach(r => { cfg[r.key] = r.value; });
+    const url = cfg.WATI_API_URL || process.env.WATI_API_URL;
+    const token = cfg.WATI_API_TOKEN || process.env.WATI_API_TOKEN;
+    if (!url || !token) return res.status(400).json({ success: false, error: 'WATI not configured' });
+    const response = await fetch(url + '/api/v1/getContacts?pageSize=1', { headers: { Authorization: token } });
+    if (response.ok) res.json({ success: true, message: 'WhatsApp (WATI) connection successful' });
+    else res.status(400).json({ success: false, error: 'WATI returned ' + response.status });
+  } catch (e) { res.status(400).json({ success: false, error: e.message }); }
+});
+
+// ── GENERIC APP_SETTINGS ──────────────────────────────────────────
+router.get('/key/:key', async (req, res) => {
+  try {
+    const row = await db.prepare('SELECT value FROM app_settings WHERE key=?').get(req.params.key);
+    res.json({ key: req.params.key, value: row ? row.value : null });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/key/:key', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { value } = req.body;
+    await db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS')").run(req.params.key, value);
+    res.json({ message: 'Saved' });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.get('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const integrationKeys = ['EMAIL_HOST','EMAIL_PORT','EMAIL_USER','EMAIL_FROM_NAME','WATI_API_URL','WATI_API_TOKEN','SMS_PROVIDER','SMS_API_KEY','SMS_SENDER_ID','GOOGLE_CALENDAR_CLIENT_ID','GOOGLE_CALENDAR_ID','RAZORPAY_KEY_ID','MOODLE_URL','EXOTEL_SID','EXOTEL_API_KEY','EXOTEL_CALLER_ID','EXOTEL_SUBDOMAIN'];
+    const rows = await db.prepare('SELECT key,value FROM app_settings WHERE key IN (' + integrationKeys.map(()=>'?').join(',') + ')').all(...integrationKeys);
+    const cfg = {}; rows.forEach(r => { cfg[r.key] = r.value; });
+    res.json(cfg);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const stmt = db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS')");
+    for (const [k, v] of Object.entries(req.body)) await stmt.run(k, v||'');
+    res.json({ message: 'Integration settings saved' });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+
+// DELETE /courses/:id
+router.delete('/courses/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const active = await db.prepare("SELECT COUNT(*) as cnt FROM batches WHERE course_id=? AND status='active'").get(req.params.id);
+    if (active.cnt > 0) return res.status(409).json({ error: 'Cannot delete: course has active batches' });
+    await db.prepare('DELETE FROM courses WHERE id=?').run(req.params.id);
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// DELETE /centers/:id
+router.delete('/centers/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const id = req.params.id;
+    const active = await db.prepare("SELECT COUNT(*) as cnt FROM batches WHERE center_id=? AND status='active'").get(id);
+    if (active.cnt > 0) return res.status(409).json({ error: 'Cannot delete: centre has active batches. Complete or cancel them first.' });
+    const inv = await db.prepare("SELECT COUNT(*) as cnt FROM invoices WHERE center_id=?").get(id);
+    if (inv.cnt > 0) return res.status(409).json({ error: `Cannot delete: this centre has ${inv.cnt} invoice(s) linked to it. Invoices are financial records and must be reassigned or removed before the centre can be deleted.` });
+    await db.prepare('UPDATE batches SET center_id=NULL WHERE center_id=?').run(id);
+    await db.prepare('UPDATE trainers SET center_id=NULL WHERE center_id=?').run(id);
+    await db.prepare('UPDATE students SET center_id=NULL WHERE center_id=?').run(id);
+    await db.prepare('DELETE FROM center_courses WHERE center_id=?').run(id);
+    await db.prepare('DELETE FROM centers WHERE id=?').run(id);
+    res.json({ success: true });
+  } catch(e) {
+    // Postgres foreign-key violation — surface a readable message instead of raw SQL.
+    if (e.code === '23503') return res.status(409).json({ error: 'Cannot delete: this centre is still linked to other records (such as invoices or admissions). Please reassign or remove those first.' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// CENTER-COURSE MAPPINGS
+router.get('/center-courses', async (req, res) => {
+  try {
+    const { course_id } = req.query;
+    let rows;
+    if (course_id) {
+      rows = await db.prepare('SELECT cc.*, c.name as center_name FROM center_courses cc JOIN centers c ON c.id=cc.center_id WHERE cc.course_id=?').all(course_id);
+    } else {
+      rows = await db.prepare('SELECT cc.*, c.name as center_name, co.name as course_name FROM center_courses cc JOIN centers c ON c.id=cc.center_id JOIN courses co ON co.id=cc.course_id').all();
+    }
+    res.json(rows);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/center-courses', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { center_id, course_id } = req.body;
+    if (!center_id || !course_id) return res.status(400).json({ error: 'center_id and course_id required' });
+    await db.prepare('INSERT OR IGNORE INTO center_courses (center_id, course_id) VALUES (?,?)').run(center_id, course_id);
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/center-courses', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { center_id, course_id } = req.body;
+    if (!center_id || !course_id) return res.status(400).json({ error: 'center_id and course_id required' });
+    await db.prepare('DELETE FROM center_courses WHERE center_id=? AND course_id=?').run(center_id, course_id);
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/center-courses/course/:course_id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { center_ids } = req.body;
+    const course_id = req.params.course_id;
+    await db.prepare('DELETE FROM center_courses WHERE course_id=?').run(course_id);
+    if (Array.isArray(center_ids) && center_ids.length) {
+      const ins = db.prepare('INSERT OR IGNORE INTO center_courses (center_id, course_id) VALUES (?,?)');
+      for (const cid of center_ids) await ins.run(cid, course_id);
+    }
+    res.json({ success: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+
+// ── ROLE PERMISSIONS (Settings → User Roles) ─────────────────────────────────
+const { loadMatrix, invalidateCache, PERMS, ROLES, MODULES, OPS, loadRoles } = require('../middleware/perm');
+
+// GET /settings/role-permissions — the full matrix + catalogue
+// Now also returns the module/op catalogue, custom roles, and per-role settings
+// so the Settings screen can render the grouped grid, scope + financial controls.
+router.get('/role-permissions', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    invalidateCache(); // always fresh for the settings screen
+    const matrix = await loadMatrix();
+    const roles = await loadRoles();
+    let customRoles = [];
+    try { customRoles = await db.prepare('SELECT id, key, label, created_at FROM custom_roles ORDER BY id').all(); } catch (e) {}
+    let settingsRows = [];
+    try { settingsRows = await db.prepare('SELECT * FROM role_settings').all(); } catch (e) {}
+    const roleSettings = {};
+    for (const r of settingsRows) roleSettings[r.role] = r;
+    res.json({ perms: PERMS, roles, matrix, modules: MODULES, ops: OPS, customRoles, roleSettings });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /settings/role-permissions — save one cell: { role, perm, allowed }
+router.put('/role-permissions', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { role, perm, allowed } = req.body;
+    const roles = await loadRoles();
+    if (!roles.includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    if (!PERMS.some(p => p.key === perm)) return res.status(400).json({ error: 'Invalid permission' });
+    if (role === 'admin') return res.status(400).json({ error: 'Admin permissions cannot be changed' });
+    await db.prepare(`INSERT INTO role_permissions (role, perm, allowed) VALUES (?,?,?)
+      ON CONFLICT(role, perm) DO UPDATE SET allowed=excluded.allowed`).run(role, perm, allowed ? 1 : 0);
+    invalidateCache();
+    res.json({ message: 'Permission updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── CUSTOM ROLES (Settings → User Roles) ─────────────────────────────────────
+// Admin-defined roles. Additive: they extend the role list; built-in roles are
+// never touched. A new role starts with NO permissions (admin grants them in the
+// matrix) and no scope/financial overrides (falls back to safe defaults).
+router.post('/custom-roles', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const label = (req.body.label || '').trim();
+    if (!label) return res.status(400).json({ error: 'Role name is required' });
+    // Derive a safe key: lowercase, alphanumerics → underscores.
+    let key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!key) return res.status(400).json({ error: 'Role name must contain letters or numbers' });
+    const existing = await loadRoles();
+    if (existing.includes(key)) return res.status(400).json({ error: 'A role with that name already exists' });
+    await db.prepare('INSERT INTO custom_roles (key, label) VALUES (?,?)').run(key, label);
+    invalidateCache();
+    res.json({ message: 'Role created', key, label });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/custom-roles/:key', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const key = req.params.key;
+    if (ROLES.includes(key)) return res.status(400).json({ error: 'Built-in roles cannot be deleted' });
+    const row = await db.prepare('SELECT id FROM custom_roles WHERE key=?').get(key);
+    if (!row) return res.status(404).json({ error: 'Role not found' });
+    // Refuse if any user is still assigned this role (avoid orphaning accounts).
+    const inUse = await db.prepare('SELECT COUNT(*)::int AS n FROM users WHERE role=?').get(key);
+    if (inUse && inUse.n > 0) return res.status(400).json({ error: 'Cannot delete: ' + inUse.n + ' user(s) still have this role' });
+    await db.prepare('DELETE FROM custom_roles WHERE key=?').run(key);
+    await db.prepare('DELETE FROM role_permissions WHERE role=?').run(key);
+    await db.prepare('DELETE FROM role_settings WHERE role=?').run(key);
+    invalidateCache();
+    res.json({ message: 'Role deleted' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── ROLE SETTINGS: scope + financial controls + maker-checker ────────────────
+// PUT /settings/role-settings — upsert one role's behavioural settings.
+// Any field omitted from the body is left unchanged. All fields are optional and
+// null/0 means "current behaviour" so nothing changes until explicitly set.
+router.put('/role-settings', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const { role } = req.body;
+    const roles = await loadRoles();
+    if (!roles.includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    if (role === 'admin') return res.status(400).json({ error: 'Admin settings cannot be restricted' });
+
+    const existing = await db.prepare('SELECT * FROM role_settings WHERE role=?').get(role) || {};
+    const pick = (field, transform) => {
+      if (!(field in req.body)) return existing[field] !== undefined ? existing[field] : null;
+      const v = req.body[field];
+      if (v === '' || v === null || v === undefined) return null;
+      return transform ? transform(v) : v;
+    };
+    const scope = ('data_scope' in req.body)
+      ? (['all', 'center', 'batch'].includes(req.body.data_scope) ? req.body.data_scope : null)
+      : (existing.data_scope !== undefined ? existing.data_scope : null);
+    const discount_ceiling = pick('discount_ceiling', Number);
+    const refund_limit     = pick('refund_limit', Number);
+    const flag = (f) => ('require_approval_' + f) in req.body
+      ? (req.body['require_approval_' + f] ? 1 : 0)
+      : (existing['require_approval_' + f] || 0);
+
+    await db.prepare(`INSERT INTO role_settings
+      (role, data_scope, discount_ceiling, refund_limit, require_approval_delete, require_approval_refund, require_approval_discount, updated_at)
+      VALUES (?,?,?,?,?,?,?, to_char(now(),'YYYY-MM-DD HH24:MI:SS'))
+      ON CONFLICT(role) DO UPDATE SET
+        data_scope=excluded.data_scope,
+        discount_ceiling=excluded.discount_ceiling,
+        refund_limit=excluded.refund_limit,
+        require_approval_delete=excluded.require_approval_delete,
+        require_approval_refund=excluded.require_approval_refund,
+        require_approval_discount=excluded.require_approval_discount,
+        updated_at=excluded.updated_at`)
+      .run(role, scope, discount_ceiling, refund_limit, flag('delete'), flag('refund'), flag('discount'));
+    invalidateCache();
+    res.json({ message: 'Role settings updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── ESCALATION SLA (Settings → User Roles → Escalation) ──────────────────────
+// Configurable escalation time windows (in HOURS) per priority: Hot / Warm / Cold.
+// There is one COMMON default (scope_key '__common__') plus optional per-role
+// overrides. A role that leaves a priority blank inherits the common value.
+const COMMON_KEY = '__common__';
+const PRIORITIES = [
+  { key: 'hot',  label: 'Hot',  col: 'sla_hot_hours' },
+  { key: 'warm', label: 'Warm', col: 'sla_warm_hours' },
+  { key: 'cold', label: 'Cold', col: 'sla_cold_hours' }
+];
+
+// GET /settings/escalation — common defaults + every role's override + catalogue.
+router.get('/escalation', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const roles = await loadRoles();
+    let rows = [];
+    try { rows = await db.prepare('SELECT * FROM escalation_settings').all(); } catch (e) {}
+    const byKey = {};
+    for (const r of rows) byKey[r.scope_key] = r;
+    res.json({
+      priorities: PRIORITIES,
+      roles,
+      common: byKey[COMMON_KEY] || {},
+      roleSettings: roles.reduce((acc, r) => { if (byKey[r]) acc[r] = byKey[r]; return acc; }, {})
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /settings/escalation — upsert one scope (a role, or '__common__').
+// Body: { scope_key, sla_hot_hours, sla_warm_hours, sla_cold_hours }.
+// Any field omitted is left unchanged; '' / null clears it (→ inherits common).
+router.put('/escalation', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const scope = req.body.scope_key;
+    const roles = await loadRoles();
+    if (scope !== COMMON_KEY && !roles.includes(scope)) return res.status(400).json({ error: 'Invalid scope' });
+    const existing = await db.prepare('SELECT * FROM escalation_settings WHERE scope_key=?').get(scope) || {};
+    const num = (field) => {
+      if (!(field in req.body)) return existing[field] !== undefined ? existing[field] : null;
+      const v = req.body[field];
+      if (v === '' || v === null || v === undefined) return null;
+      const n = Number(v);
+      return (isNaN(n) || n < 0) ? null : n;
+    };
+    await db.prepare(`INSERT INTO escalation_settings
+      (scope_key, sla_hot_hours, sla_warm_hours, sla_cold_hours, updated_at)
+      VALUES (?,?,?,?, to_char(now(),'YYYY-MM-DD HH24:MI:SS'))
+      ON CONFLICT(scope_key) DO UPDATE SET
+        sla_hot_hours=excluded.sla_hot_hours,
+        sla_warm_hours=excluded.sla_warm_hours,
+        sla_cold_hours=excluded.sla_cold_hours,
+        updated_at=excluded.updated_at`)
+      .run(scope, num('sla_hot_hours'), num('sla_warm_hours'), num('sla_cold_hours'));
+    res.json({ message: 'Escalation settings updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Effective SLA hours for a (role, priority): the role's own value if set, else
+// the common default, else null. Exported for a future ticket engine to consume.
+async function effectiveSlaHours(role, priority) {
+  const p = PRIORITIES.find(x => x.key === (priority || '').toLowerCase());
+  if (!p) return null;
+  try {
+    const roleRow = await db.prepare('SELECT * FROM escalation_settings WHERE scope_key=?').get(role);
+    if (roleRow && roleRow[p.col] != null) return Number(roleRow[p.col]);
+    const common = await db.prepare('SELECT * FROM escalation_settings WHERE scope_key=?').get(COMMON_KEY);
+    if (common && common[p.col] != null) return Number(common[p.col]);
+  } catch (e) {}
+  return null;
+}
+
+// ── Escalation ladders (Settings → Escalation Matrix) ────────────────────────
+// CEO-configurable ticket escalation chains. GET returns the merged ladders (DB
+// overrides on top of the built-in defaults) plus the defaults and the role
+// list; PUT upserts one raiser role's ladder; DELETE reverts one to default.
+const ladderMw = require('../middleware/ticket-ladder');
+
+router.get('/escalation-ladders', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const roles = await loadRoles();
+    const ladders = await ladderMw.getLadders();
+    res.json({ roles, ladders, defaults: ladderMw.defaultLadders() });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /settings/escalation-ladders  { raiser_role, rungs: [roleKey, ...] }
+router.put('/escalation-ladders', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    const roles = await loadRoles();
+    const raiser = req.body.raiser_role;
+    const rungs = Array.isArray(req.body.rungs) ? req.body.rungs : null;
+    if (!raiser || !roles.includes(raiser)) return res.status(400).json({ error: 'Invalid raiser role' });
+    if (!rungs || !rungs.length) return res.status(400).json({ error: 'A ladder needs at least one rung' });
+    for (const r of rungs) {
+      if (!roles.includes(r)) return res.status(400).json({ error: 'Unknown role in ladder: ' + r });
+    }
+    if (new Set(rungs).size !== rungs.length) return res.status(400).json({ error: 'A role cannot appear twice in the same ladder' });
+    await ladderMw.setLadder(raiser, rungs);
+    res.json({ message: 'Escalation ladder updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// DELETE /settings/escalation-ladders/:role — revert to the built-in default.
+router.delete('/escalation-ladders/:role', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    await ladderMw.resetLadder(req.params.role);
+    res.json({ message: 'Escalation ladder reset to default' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+module.exports = router;
+module.exports.effectiveSlaHours = effectiveSlaHours;

@@ -1,0 +1,462 @@
+/**
+ * Rooman ERP — Notification Service
+ * WhatsApp: WATI (wati.io)
+ * Email: Outlook / Office 365 SMTP
+ */
+
+const nodemailer = require('nodemailer');
+const { db } = require('./database');
+
+// ─── CONFIG (set these in .env) ───────────────────────────────────────────────
+const WATI_API_URL   = process.env.WATI_API_URL   || '';  // e.g. https://live-mt-server.wati.io/12345
+const WATI_API_TOKEN = process.env.WATI_API_TOKEN  || '';  // Bearer token from WATI dashboard
+
+const EMAIL_HOST     = process.env.EMAIL_HOST     || 'smtp.office365.com';
+const EMAIL_PORT     = parseInt(process.env.EMAIL_PORT || '587');
+const EMAIL_USER     = process.env.EMAIL_USER     || '';   // e.g. erp@rooman.net
+const EMAIL_PASS     = process.env.EMAIL_PASS     || '';   // Outlook password or app password
+const EMAIL_FROM     = process.env.EMAIL_FROM     || `"Rooman ERP" <${process.env.EMAIL_USER}>`;
+
+// ─── EMAIL TRANSPORT ──────────────────────────────────────────────────────────
+let transporter = null;
+function getTransporter() {
+  if (!EMAIL_USER || !EMAIL_PASS) return null;
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: EMAIL_HOST,
+      port: EMAIL_PORT,
+      secure: false,
+      auth: { user: EMAIL_USER, pass: EMAIL_PASS },
+      tls: { ciphers: 'SSLv3' }
+    });
+  }
+  return transporter;
+}
+
+// Strips non-digits, drops a leading 0, and prepends the 91 country code to a bare 10-digit Indian mobile number.
+function normalizePhone(phone) {
+  let d = String(phone || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (d.length === 10) d = '91' + d;
+  return d;
+}
+
+// ─── WHATSAPP via WATI ────────────────────────────────────────────────────────
+// WATI rejects a template send if a parameter's `name` doesn't exactly match that
+// template's own placeholder name (e.g. "name", not a generic "param1") — so the
+// real per-template parameter names are looked up and cached rather than guessed.
+let _watiTemplateCache = null;
+let _watiTemplateCacheTime = 0;
+async function getWatiTemplates() {
+  const now = Date.now();
+  if (!_watiTemplateCache || now - _watiTemplateCacheTime > 5 * 60 * 1000) {
+    const res = await fetch(`${WATI_API_URL}/api/v1/getMessageTemplates?pageSize=200`, {
+      headers: { 'Authorization': `Bearer ${WATI_API_TOKEN}` }
+    });
+    const data = await res.json();
+    _watiTemplateCache = data.messageTemplates || [];
+    _watiTemplateCacheTime = now;
+  }
+  return _watiTemplateCache;
+}
+
+async function getWatiTemplateParamNames(templateName) {
+  const t = (await getWatiTemplates()).find(x => x.elementName === templateName);
+  return t ? (t.customParams || []).map(p => p.paramName) : [];
+}
+
+// Meta-APPROVED WATI templates only — these deliver at any time, unlike session
+// (free-text) messages which need the contact to have written in within 24h.
+async function listWatiApprovedTemplates() {
+  if (!WATI_API_URL || !WATI_API_TOKEN) return [];
+  const all = await getWatiTemplates();
+  return all
+    .filter(t => String(t.status || '').toUpperCase() === 'APPROVED')
+    .map(t => ({
+      name: t.elementName,
+      body: t.body || '',
+      params: (t.customParams || []).map(p => p.paramName)
+    }));
+}
+
+async function sendWhatsApp(phone, templateName, params = []) {
+  if (!WATI_API_URL || !WATI_API_TOKEN) {
+    console.log(`[WhatsApp SKIPPED] ${templateName} → ${phone} | params:`, params);
+    return { skipped: true };
+  }
+  const cleanPhone = normalizePhone(phone);
+  // params may be a positional array (mapped onto the template's real param
+  // names) or an object of { paramName: value } pairs.
+  let parameters;
+  if (Array.isArray(params)) {
+    const paramNames = await getWatiTemplateParamNames(templateName);
+    parameters = params.map((v, i) => ({ name: paramNames[i] || String(i + 1), value: String(v) }));
+  } else {
+    parameters = Object.entries(params || {}).map(([name, value]) => ({ name, value: String(value) }));
+  }
+  const body = { template_name: templateName, broadcast_name: templateName, parameters };
+  try {
+    const res = await fetch(`${WATI_API_URL}/api/v1/sendTemplateMessage?whatsappNumber=${cleanPhone}`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${WATI_API_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    // Same `ok` normalization as sendWhatsAppText so callers can verify honestly.
+    const ok = data.result === true || data.result === 'success';
+    console.log(`[WhatsApp template] ${templateName} → ${cleanPhone}: ok=${ok}`, data.info || data.errors || '');
+    return { ...data, ok, info: data.info || data.message || (data.errors ? JSON.stringify(data.errors) : null) };
+  } catch (e) {
+    console.error(`[WhatsApp ERROR] ${templateName} → ${phone}:`, e.message);
+    return { error: e.message, ok: false };
+  }
+}
+
+// Free-text WhatsApp send — only works within WhatsApp's 24h customer-service window
+// (i.e. the contact must have messaged this WATI number recently). Used for ad-hoc
+// messages composed in the ERP UI, since those aren't Meta-approved templates.
+async function sendWhatsAppText(phone, text) {
+  if (!WATI_API_URL || !WATI_API_TOKEN) {
+    console.log(`[WhatsApp SESSION SKIPPED] → ${phone}: ${text.slice(0, 50)}`);
+    return { skipped: true };
+  }
+  const cleanPhone = normalizePhone(phone);
+  try {
+    const res = await fetch(`${WATI_API_URL}/api/v1/sendSessionMessage/${cleanPhone}?messageText=${encodeURIComponent(text)}`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${WATI_API_TOKEN}` }
+    });
+    const data = await res.json();
+    // WATI signals success in `result` (true/false) — normalize to `ok` so all
+    // callers can rely on one field. A false result means NOT delivered
+    // (usually: no open 24h session with this contact).
+    const ok = data.result === true || data.result === 'success';
+    console.log(`[WhatsApp session] → ${cleanPhone}: ok=${ok}`, data.info || '');
+    return { ...data, ok, info: data.info || data.message || null };
+  } catch (e) {
+    console.error(`[WhatsApp session ERROR] → ${phone}:`, e.message);
+    return { error: e.message };
+  }
+}
+
+// ─── EMAIL ────────────────────────────────────────────────────────────────────
+// `attachments` is an optional nodemailer attachments array
+// (e.g. [{ filename, content: <Buffer>, contentType }]) — used to send
+// invoice/receipt PDFs alongside the message body.
+async function sendEmail(to, subject, html, attachments) {
+  const t = getTransporter();
+  if (!t) {
+    console.log(`[Email SKIPPED] ${subject} → ${to}${attachments && attachments.length ? ` (+${attachments.length} attachment(s))` : ''}`);
+    return { skipped: true };
+  }
+  try {
+    const msg = { from: EMAIL_FROM, to, subject, html };
+    if (attachments && attachments.length) msg.attachments = attachments;
+    const info = await t.sendMail(msg);
+    console.log(`[Email] ${subject} → ${to}: ${info.messageId}${attachments && attachments.length ? ` (+${attachments.length} attachment(s))` : ''}`);
+    return info;
+  } catch (e) {
+    console.error(`[Email ERROR] ${subject} → ${to}:`, e.message);
+    return { error: e.message };
+  }
+}
+
+// ─── WELCOME / CREDENTIALS EMAIL ────────────────────────────────────────────
+// Sent when a new account is created (system user, trainer, or student). Shares
+// one consistent template so all account types get the same onboarding email.
+// Fire-and-forget by convention: callers wrap this so a mail failure never
+// blocks account creation, and sendEmail() already no-ops when SMTP is unset.
+async function sendWelcomeCredentials({ to, name, role, password, loginUrl, mustChange }) {
+  if (!to) return { skipped: true, reason: 'no email' };
+  const url = loginUrl || '';
+  const changeLine = mustChange
+    ? '<p>You will be asked to set a new password when you first sign in.</p>'
+    : '<p>For your security, please change this password after you first sign in.</p>';
+  return sendEmail(to,
+    'Welcome to Rooman ERP — Your Login Details',
+    '<p>Dear ' + (name || '') + ',</p>'
+    + '<p>An account has been created for you on the Rooman ERP'
+    + (role ? ' with the role <strong>' + role + '</strong>' : '') + '.</p>'
+    + '<p>' + (url ? '<strong>Login:</strong> <a href="' + url + '">' + url + '</a><br>' : '')
+    + '<strong>Email:</strong> ' + to + '<br>'
+    + '<strong>Temporary password:</strong> ' + password + '</p>'
+    + changeLine
+    + '<p>— Rooman Technologies</p>');
+}
+
+// ─── TEMPLATED EMAIL (reads from notification_templates so Settings edits take effect) ─────
+function renderTemplate(str, vars) {
+  return String(str || '').replace(/\{\{\s*([a-zA-Z_]+)\s*\}\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null) ? vars[k] : '');
+}
+
+// templateName must match the `name` column of an email-channel row in notification_templates.
+// If that row is missing (e.g. deleted), falls back to the given subject/html so delivery never
+// silently breaks; if the row exists but is marked inactive, the send is skipped on purpose.
+async function sendTemplatedEmail(templateName, to, vars, fallback) {
+  const row = db.prepare("SELECT * FROM notification_templates WHERE name=? AND channel='email'").get(templateName);
+  if (row && !row.is_active) return { skipped: true, reason: 'template inactive' };
+  const subject = row ? renderTemplate(row.subject, vars) : fallback.subject;
+  const html = row ? renderTemplate(row.body, vars).replace(/\n/g, '<br>') : fallback.html;
+  return sendEmail(to, subject, html);
+}
+
+// ─── NOTIFICATION TRIGGERS ────────────────────────────────────────────────────
+
+/**
+ * Student marked absent — alert parent via WhatsApp
+ */
+async function notifyAbsent({ studentName, parentPhone, batchName, date }) {
+  return sendWhatsApp(parentPhone, 'student_absent_alert', [studentName, batchName, date]);
+}
+
+/**
+ * Per-session attendance marked Present — emailed to the student directly (not the parent).
+ */
+async function notifySessionPresent({ studentName, studentEmail, batchName, sessionNumber, date }) {
+  if (!studentEmail) return { skipped: true, reason: 'no email' };
+  return sendTemplatedEmail('Session Marked Present', studentEmail,
+    { student_name: studentName, batch_name: batchName, session_number: sessionNumber, date },
+    { subject: `✅ Attendance Marked Present — ${batchName} Session #${sessionNumber}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>You have been marked <strong>Present</strong> for <strong>${batchName}</strong>, Session #${sessionNumber} on <strong>${date}</strong>.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Per-session attendance marked Absent — emailed to the student directly (not the parent).
+ */
+async function notifySessionAbsent({ studentName, studentEmail, batchName, sessionNumber, date }) {
+  if (!studentEmail) return { skipped: true, reason: 'no email' };
+  return sendTemplatedEmail('Session Marked Absent', studentEmail,
+    { student_name: studentName, batch_name: batchName, session_number: sessionNumber, date },
+    { subject: `❌ Attendance Marked Absent — ${batchName} Session #${sessionNumber}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>You have been marked <strong>Absent</strong> for <strong>${batchName}</strong>, Session #${sessionNumber} on <strong>${date}</strong>.</p>
+     <p>If you believe this is a mistake, please contact your trainer or coordinator.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Low attendance warning — below 75%
+ */
+async function notifyLowAttendance({ studentName, parentPhone, studentEmail, attendancePct, batchName }) {
+  await sendWhatsApp(parentPhone, 'low_attendance_warning', [studentName, String(attendancePct), batchName]);
+  await sendTemplatedEmail('Low Attendance Warning', studentEmail,
+    { student_name: studentName, batch_name: batchName, attendance_pct: attendancePct },
+    { subject: `⚠️ Low Attendance Alert — ${batchName}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>Your current attendance in <strong>${batchName}</strong> is <strong>${attendancePct}%</strong>, which is below the required 75%.</p>
+     <p>Please ensure regular attendance to avoid debarment from exams and certificate issuance.</p>
+     <p>Contact your coordinator if you need support.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Leave application submitted
+ */
+async function notifyLeaveApplied({ applicantName, applicantPhone, leaveType, startDate, endDate }) {
+  return sendWhatsApp(applicantPhone, 'leave_applied', [applicantName, leaveType, startDate, endDate]);
+}
+
+/**
+ * Leave approved
+ */
+async function notifyLeaveApproved({ applicantName, applicantPhone, applicantEmail, startDate, endDate }) {
+  await sendWhatsApp(applicantPhone, 'leave_approved', [applicantName, startDate, endDate]);
+  await sendTemplatedEmail('Leave Approved', applicantEmail,
+    { applicant_name: applicantName, start_date: startDate, end_date: endDate },
+    { subject: '✅ Leave Approved — Rooman ERP',
+      html: `<p>Dear ${applicantName},</p>
+     <p>Your leave request from <strong>${startDate}</strong> to <strong>${endDate}</strong> has been <strong>approved</strong>.</p>
+     <p>Please ensure your work/assignments are completed before your leave.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Leave rejected
+ */
+async function notifyLeaveRejected({ applicantName, applicantPhone, applicantEmail, startDate, endDate, reason }) {
+  await sendWhatsApp(applicantPhone, 'leave_rejected', [applicantName, startDate, endDate, reason || 'See ERP for details']);
+  await sendTemplatedEmail('Leave Rejected', applicantEmail,
+    { applicant_name: applicantName, start_date: startDate, end_date: endDate, reason: reason || 'Please contact your coordinator for details.' },
+    { subject: '❌ Leave Request Rejected — Rooman ERP',
+      html: `<p>Dear ${applicantName},</p>
+     <p>Your leave request from <strong>${startDate}</strong> to <strong>${endDate}</strong> has been <strong>rejected</strong>.</p>
+     <p><strong>Reason:</strong> ${reason || 'Please contact your coordinator for details.'}</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Fee overdue reminder
+ */
+async function notifyFeeOverdue({ studentName, parentPhone, studentEmail, amount, dueDate, installmentNo }) {
+  await sendWhatsApp(parentPhone, 'fee_overdue_reminder', [studentName, `₹${amount}`, dueDate, String(installmentNo)]);
+  await sendTemplatedEmail('Fee Overdue Reminder', studentEmail,
+    { student_name: studentName, amount: `₹${Number(amount).toLocaleString('en-IN')}`, due_date: dueDate, installment_no: installmentNo },
+    { subject: `⚠️ Fee Payment Due — Installment #${installmentNo}`,
+      html: `<p>Dear ${studentName} / Parent,</p>
+     <p>This is a reminder that installment <strong>#${installmentNo}</strong> of <strong>₹${Number(amount).toLocaleString('en-IN')}</strong> was due on <strong>${dueDate}</strong>.</p>
+     <p>Please make the payment at the earliest to avoid any disruption to your course.</p>
+     <p>You can pay at the centre or contact us on WhatsApp.</p>
+     <br><p>— Rooman Technologies Finance Team</p>` }
+  );
+}
+
+/**
+ * Payment received — send receipt link
+ */
+async function notifyPaymentReceived({ studentName, parentPhone, studentEmail, amount, receiptNumber, paidDate }) {
+  await sendWhatsApp(parentPhone, 'payment_received', [studentName, `₹${amount}`, receiptNumber, paidDate]);
+  await sendTemplatedEmail('Payment Received', studentEmail,
+    { student_name: studentName, amount: `₹${Number(amount).toLocaleString('en-IN')}`, receipt_number: receiptNumber, paid_date: paidDate },
+    { subject: `✅ Payment Received — ${receiptNumber}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>We have received your payment of <strong>₹${Number(amount).toLocaleString('en-IN')}</strong>.</p>
+     <p><strong>Receipt No:</strong> ${receiptNumber}<br><strong>Date:</strong> ${paidDate}</p>
+     <p>Log in to the ERP portal to download your receipt.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Certificate issued
+ */
+async function notifyCertificateIssued({ studentName, studentPhone, studentEmail, certNumber, courseName, grade }) {
+  await sendWhatsApp(studentPhone, 'certificate_issued', [studentName, courseName, certNumber, grade]);
+  await sendTemplatedEmail('Certificate Issued', studentEmail,
+    { student_name: studentName, course_name: courseName, cert_number: certNumber, grade },
+    { subject: `🎓 Your Certificate is Ready — ${certNumber}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>Congratulations! 🎉 You have successfully completed <strong>${courseName}</strong>.</p>
+     <p><strong>Certificate No:</strong> ${certNumber}<br><strong>Grade:</strong> ${grade}</p>
+     <p>You can download your certificate from the ERP portal or collect it from your centre.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Assignment graded
+ */
+async function notifyAssignmentGraded({ studentName, studentEmail, assessmentTitle, score, grade, feedback }) {
+  await sendTemplatedEmail('Assignment Graded', studentEmail,
+    { student_name: studentName, assessment_title: assessmentTitle, score, grade, feedback: feedback || '' },
+    { subject: `📝 Assignment Graded — ${assessmentTitle}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>Your submission for <strong>${assessmentTitle}</strong> has been graded.</p>
+     <p><strong>Score:</strong> ${score}<br><strong>Grade:</strong> ${grade}</p>
+     ${feedback ? `<p><strong>Feedback:</strong> ${feedback}</p>` : ''}
+     <p>Log in to the ERP portal to view your full report.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+
+// ─── SMS (generic provider) ───────────────────────────────────────────────────
+async function sendSMS(phone, message) {
+  const provider = process.env.SMS_PROVIDER || '';
+  const apiKey   = process.env.SMS_API_KEY  || '';
+  const senderId = process.env.SMS_SENDER_ID || 'ROOMAN';
+  if (!apiKey) {
+    console.log(`[SMS SKIPPED] ${phone}: ${message.slice(0,50)}`);
+    return { skipped: true };
+  }
+  // Generic REST SMS (works with most Indian providers: TextLocal, MSG91, Fast2SMS)
+  const cleanPhone = normalizePhone(phone);
+  try {
+    const url = `https://api.textlocal.in/send/?apikey=${encodeURIComponent(apiKey)}&numbers=${cleanPhone}&message=${encodeURIComponent(message)}&sender=${senderId}`;
+    const r = await fetch(url);
+    const d = await r.json();
+    console.log(`[SMS] → ${cleanPhone}:`, d.status || d);
+    return d;
+  } catch(e) {
+    console.error('[SMS ERROR]', e.message);
+    return { error: e.message };
+  }
+}
+
+// Strips quoted reply history ("On ... wrote:" attribution + "> quoted" lines,
+// signatures after "--") so only the person's actual reply text remains.
+function stripQuotedReply(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const kept = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^>/.test(t)) continue;                                   // quoted line
+    if (/^On .{5,200}(wrote|writes):?\s*$/i.test(t)) break;       // "On <date>, X wrote:"
+    if (/^-{2,}\s*(Original|Forwarded) message\s*-{2,}/i.test(t)) break;
+    if (/^From:\s.+@/.test(t) || /^Sent from my /i.test(t)) break;
+    if (t === '--') break;                                        // signature marker
+    kept.push(line);
+  }
+  const cleaned = kept.join('\n').trim();
+  // "On ... wrote:" sometimes wraps mid-line — cut it off if it survived
+  return (cleaned.replace(/On \w{3}, \w{3} \d{1,2}, \d{4}.{0,120}wrote:[\s\S]*$/i, '').trim()) || String(text || '').trim();
+}
+
+// ─── IMAP: read received emails from a specific sender ───────────────────────
+// Host derived from EMAIL_HOST (smtp.gmail.com → imap.gmail.com) unless IMAP_HOST set.
+async function fetchEmailsFrom(address, limit = 20) {
+  const { ImapFlow } = require('imapflow');
+  const { simpleParser } = require('mailparser');
+  const host = process.env.IMAP_HOST || EMAIL_HOST.replace(/^smtp\./, 'imap.');
+  const client = new ImapFlow({
+    host, port: parseInt(process.env.IMAP_PORT || '993'), secure: true,
+    auth: { user: EMAIL_USER, pass: EMAIL_PASS },
+    logger: false
+  });
+  await client.connect();
+  const out = [];
+  try {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const uids = await client.search({ from: address }, { uid: true });
+      const recent = (uids || []).slice(-limit);
+      if (recent.length) {
+        for await (const msg of client.fetch(recent, { uid: true, envelope: true, source: true }, { uid: true })) {
+          let text = '';
+          try {
+            const parsed = await simpleParser(msg.source);
+            text = (parsed.text || '').trim();
+          } catch (e) {}
+          out.push({
+            subject: (msg.envelope && msg.envelope.subject) || '(no subject)',
+            from: (msg.envelope && msg.envelope.from && msg.envelope.from[0] && msg.envelope.from[0].address) || address,
+            date: (msg.envelope && msg.envelope.date) || null,
+            snippet: stripQuotedReply(text).slice(0, 1500)
+          });
+        }
+      }
+    } finally { lock.release(); }
+  } finally {
+    await client.logout().catch(() => {});
+  }
+  out.sort((a, b) => new Date(a.date) - new Date(b.date));
+  return out;
+}
+
+module.exports = {
+  sendWhatsApp,
+  listWatiApprovedTemplates,
+  fetchEmailsFrom,
+  sendWhatsAppText,
+  sendEmail,
+  sendWelcomeCredentials,
+  renderTemplate,
+  sendTemplatedEmail,
+  notifyAbsent,
+  notifySessionPresent,
+  notifySessionAbsent,
+  notifyLowAttendance,
+  notifyLeaveApplied,
+  notifyLeaveApproved,
+  notifyLeaveRejected,
+  notifyFeeOverdue,
+  notifyPaymentReceived,
+  notifyCertificateIssued,
+  notifyAssignmentGraded,
+  sendSMS
+};

@@ -1,0 +1,16 @@
+.env
+node_modules
+*.db
+backups/
+data.sql
+*.docx
+*_status-report*
+*.mkv
+*.log
+server.out.log
+Erp New/
+.claude/
+uploads/
+*.db-journal
+*.bak-*
+C*Users*rooman-erp/

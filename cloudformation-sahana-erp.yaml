@@ -1,0 +1,101 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Rooman ERP (sahana-erp) — one RDS PostgreSQL instance and one S3 bucket.
+  Deploy in ap-south-1 (Mumbai) — same region/VPC as the sahana-erp EC2 instance.
+  Estimated cost: ~$17.95/month (db.t4g.micro + 20GB gp3 storage), well under $20/month.
+
+Parameters:
+  DBMasterUsername:
+    Type: String
+    Default: postgres
+    Description: Master username for the RDS instance
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Master password for the RDS instance (never shown/logged; you type it when creating the stack)
+
+Resources:
+  SahanaErpDbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow Postgres access from the sahana-erp EC2 instance only
+      VpcId: vpc-0239196a
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: sg-082fa3a249f5e3136
+      Tags:
+        - Key: Name
+          Value: sahana-erp-db-sg
+
+  SahanaErpDbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets for sahana-erp RDS instance
+      SubnetIds:
+        - subnet-2547f869
+        - subnet-25135a4d
+      Tags:
+        - Key: Name
+          Value: sahana-erp-db-subnet-group
+
+  SahanaErpRdsInstance:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: sahana-erp-rds
+      Engine: postgres
+      EngineVersion: '18.3'
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      DBName: erp
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      VPCSecurityGroups:
+        - !Ref SahanaErpDbSecurityGroup
+      DBSubnetGroupName: !Ref SahanaErpDbSubnetGroup
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 7
+      StorageEncrypted: true
+      DeletionProtection: true
+      Tags:
+        - Key: Name
+          Value: sahana-erp-rds
+
+  SahanaErpS3Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: sahana-erp-s3-bucket
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - Key: Name
+          Value: sahana-erp-s3-bucket
+
+Outputs:
+  RDSEndpoint:
+    Description: RDS instance endpoint (hostname)
+    Value: !GetAtt SahanaErpRdsInstance.Endpoint.Address
+  RDSPort:
+    Description: RDS instance port
+    Value: !GetAtt SahanaErpRdsInstance.Endpoint.Port
+  RDSDatabaseName:
+    Description: Initial database name
+    Value: erp
+  S3BucketName:
+    Description: S3 bucket name
+    Value: !Ref SahanaErpS3Bucket
+  S3BucketArn:
+    Description: S3 bucket ARN
+    Value: !GetAtt SahanaErpS3Bucket.Arn

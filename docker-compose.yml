@@ -1,0 +1,9 @@
+services:
+  app:
+    # Replace OWNER with your GitHub username/org before deploying
+    image: ghcr.io/OWNER/rooman-erp:latest
+    container_name: rooman-erp
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "3000:3000"

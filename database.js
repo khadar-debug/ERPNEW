@@ -1,0 +1,882 @@
+const bcrypt = require('bcryptjs');
+const db = require('./db-adapter');
+
+async function initDb() {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('admin','coordinator','trainer','student','parent')),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE TABLE IF NOT EXISTS centers (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      code TEXT UNIQUE NOT NULL,
+      city TEXT,
+      state TEXT,
+      type TEXT DEFAULT 'offline'
+    );
+    CREATE TABLE IF NOT EXISTS courses (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      duration_months INTEGER,
+      total_sessions INTEGER,
+      fee_amount REAL,
+      status TEXT DEFAULT 'active',
+      description TEXT
+    );
+    CREATE TABLE IF NOT EXISTS center_courses (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      center_id INTEGER REFERENCES centers(id) ON DELETE CASCADE,
+      course_id INTEGER REFERENCES courses(id) ON DELETE CASCADE,
+      UNIQUE(center_id, course_id)
+    );
+    CREATE TABLE IF NOT EXISTS trainers (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      trainer_code TEXT UNIQUE,
+      user_id INTEGER REFERENCES users(id),
+      expertise TEXT,
+      phone TEXT,
+      center_id INTEGER REFERENCES centers(id),
+      availability TEXT,
+      rating REAL DEFAULT 0,
+      status TEXT DEFAULT 'active',
+      shift TEXT
+    );
+    CREATE TABLE IF NOT EXISTS batches (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      course_id INTEGER REFERENCES courses(id),
+      mode TEXT DEFAULT 'offline' CHECK(mode IN ('offline','online','hybrid')),
+      room TEXT,
+      meet_link TEXT,
+      start_date TEXT,
+      end_date TEXT,
+      trainer_id INTEGER REFERENCES trainers(id),
+      center_id INTEGER REFERENCES centers(id),
+      total_sessions INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'active',
+      time_slot TEXT,
+      hours_per_day REAL DEFAULT 3,
+      days_per_week INTEGER DEFAULT 5
+    );
+    CREATE TABLE IF NOT EXISTS students (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      student_code TEXT UNIQUE,
+      user_id INTEGER REFERENCES users(id),
+      batch_id INTEGER REFERENCES batches(id),
+      center_id INTEGER REFERENCES centers(id),
+      phone TEXT,
+      email TEXT,
+      parent_phone TEXT,
+      parent_email TEXT,
+      fee_plan TEXT DEFAULT '3-installment',
+      total_fee REAL,
+      admission_date TEXT,
+      status TEXT DEFAULT 'active'
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id),
+      session_number INTEGER,
+      date TEXT,
+      start_time TEXT,
+      end_time TEXT,
+      topic_covered TEXT,
+      trainer_id INTEGER REFERENCES trainers(id),
+      room TEXT,
+      meet_link TEXT,
+      recording_url TEXT,
+      status TEXT DEFAULT 'scheduled',
+      planned_topic TEXT,
+      trainer_notes TEXT,
+      attendance_code TEXT
+    );
+    CREATE TABLE IF NOT EXISTS attendance (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      session_id INTEGER REFERENCES sessions(id),
+      student_id INTEGER REFERENCES students(id),
+      batch_id INTEGER REFERENCES batches(id),
+      status TEXT DEFAULT 'absent' CHECK(status IN ('present','absent','leave')),
+      mode TEXT DEFAULT 'trainer',
+      marked_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      marked_by INTEGER REFERENCES users(id)
+    );
+    CREATE TABLE IF NOT EXISTS leaves (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      applicant_id INTEGER,
+      applicant_type TEXT CHECK(applicant_type IN ('student','trainer')),
+      leave_type TEXT CHECK(leave_type IN ('short','long')),
+      start_date TEXT,
+      end_date TEXT,
+      reason TEXT,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+      rejection_reason TEXT,
+      approved_by INTEGER REFERENCES users(id),
+      substitute_trainer_id INTEGER REFERENCES trainers(id),
+      applied_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      updated_at TEXT,
+      substitute_trainer_id_online INTEGER REFERENCES trainers(id)
+    );
+    CREATE TABLE IF NOT EXISTS installments (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      student_id INTEGER REFERENCES students(id),
+      installment_number INTEGER,
+      amount REAL,
+      due_date TEXT,
+      paid_date TEXT,
+      payment_mode TEXT,
+      reference_number TEXT,
+      receipt_number TEXT,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending','paid','overdue'))
+    );
+    CREATE TABLE IF NOT EXISTS assessments (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id),
+      title TEXT NOT NULL,
+      type TEXT DEFAULT 'assignment' CHECK(type IN ('assignment','quiz')),
+      due_date TEXT,
+      total_marks INTEGER DEFAULT 100,
+      status TEXT DEFAULT 'upcoming'
+    );
+    CREATE TABLE IF NOT EXISTS submissions (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      assessment_id INTEGER REFERENCES assessments(id),
+      student_id INTEGER REFERENCES students(id),
+      submitted_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      content TEXT,
+      score INTEGER,
+      grade TEXT,
+      feedback TEXT,
+      graded_by INTEGER REFERENCES users(id),
+      graded_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS certificates (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      student_id INTEGER REFERENCES students(id),
+      batch_id INTEGER REFERENCES batches(id),
+      cert_number TEXT UNIQUE,
+      issued_date TEXT,
+      grade TEXT,
+      status TEXT DEFAULT 'eligible'
+    );
+    CREATE TABLE IF NOT EXISTS leads (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      phone TEXT,
+      email TEXT,
+      course_interest TEXT,
+      source TEXT,
+      stage TEXT DEFAULT 'enquiry' CHECK(stage IN ('enquiry','lead','hot-lead','converted')),
+      assigned_to INTEGER REFERENCES users(id),
+      last_contact TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      next_contact TEXT,
+      whatsapp TEXT
+    );
+    CREATE TABLE IF NOT EXISTS syllabus_modules (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      course_id INTEGER REFERENCES courses(id),
+      module_number INTEGER,
+      title TEXT,
+      total_topics INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS syllabus_topics (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      module_id INTEGER REFERENCES syllabus_modules(id),
+      topic_number INTEGER,
+      title TEXT,
+      planned_date TEXT,
+      covered_date TEXT,
+      covered_by INTEGER REFERENCES users(id),
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending','covered'))
+    );
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE TABLE IF NOT EXISTS notification_templates (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      channel TEXT NOT NULL CHECK(channel IN ('whatsapp','email','sms','whatsapp+email')),
+      subject TEXT,
+      body TEXT NOT NULL,
+      variables TEXT,
+      is_active INTEGER DEFAULT 1,
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      user_id INTEGER,
+      user_email TEXT,
+      user_role TEXT,
+      action TEXT NOT NULL,
+      resource TEXT,
+      resource_id TEXT,
+      ip TEXT,
+      details TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
+    CREATE TABLE IF NOT EXISTS holidays (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      date TEXT NOT NULL,
+      type TEXT DEFAULT 'national' CHECK(type IN ('national','optional','regional')),
+      year INTEGER,
+      state TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+  `);
+
+  // Seed Karnataka 2026 holidays if table is empty
+  // All holidays are state-specific; national holidays apply per-state when added via UI
+  const hCount = (await db.prepare('SELECT COUNT(*) as cnt FROM holidays').get()).cnt;
+  if (Number(hCount) === 0) {
+    const insH = db.prepare("INSERT INTO holidays (name,date,type,year,state) VALUES (?,?,?,?,?)");
+    const kh2026 = [
+      ['New Year 2026',        '2026-01-01', 'national', 2026, 'Karnataka'],
+      ['Makar Sankranti',      '2026-01-14', 'national', 2026, 'Karnataka'],
+      ['Republic Day',         '2026-01-26', 'national', 2026, 'Karnataka'],
+      ['Ugadi',                '2026-03-19', 'regional', 2026, 'Karnataka'],
+      ['Independence Day',     '2026-08-15', 'national', 2026, 'Karnataka'],
+      ['Varamahalakshmi',      '2026-08-21', 'optional', 2026, 'Karnataka'],
+      ['Ganesh Chaturthi',     '2026-09-14', 'national', 2026, 'Karnataka'],
+      ['Gandhi Jayanti',       '2026-10-02', 'national', 2026, 'Karnataka'],
+      ['Vijayadashami',        '2026-10-20', 'regional', 2026, 'Karnataka'],
+      ['Kannada Rajyothsava',  '2026-11-01', 'regional', 2026, 'Karnataka'],
+      ['Deepavali',            '2026-11-07', 'national', 2026, 'Karnataka'],
+      ['Christmas Day',        '2026-12-25', 'national', 2026, 'Karnataka'],
+    ];
+    for (const h of kh2026) await insH.run(...h);
+  }
+
+  // Data cleanup: assign any existing state=null holidays to Karnataka (legacy migration)
+  try {
+    await db.exec("UPDATE holidays SET state='Karnataka' WHERE state IS NULL");
+  } catch(e) {}
+
+  // Seed notification templates if table is empty
+  const ntCount = (await db.prepare('SELECT COUNT(*) as cnt FROM notification_templates').get()).cnt;
+  if (Number(ntCount) === 0) {
+    const insNT = db.prepare("INSERT INTO notification_templates (name,channel,subject,body,variables,is_active,updated_at) VALUES (?,?,?,?,?,1,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))");
+    const notifTemplates = [
+      ['Student Absent Alert','whatsapp',null,'Dear Parent, your ward {{student_name}} was absent from the {{batch_name}} session on {{date}}. Please ensure regular attendance. — Rooman Technologies','student_name, batch_name, date'],
+      ['Low Attendance Warning','whatsapp',null,'ALERT: {{student_name}}\'s attendance in {{batch_name}} has dropped to {{attendance_pct}}%, below the required 75%. Immediate action needed. — Rooman Technologies','student_name, attendance_pct, batch_name'],
+      ['Low Attendance Warning','email','⚠️ Low Attendance Alert — {{batch_name}}','Dear {{student_name}},\n\nYour attendance in {{batch_name}} is {{attendance_pct}}%, below the required 75%.\n\nPlease ensure regular attendance to avoid debarment from exams and certificate issuance.\n\n— Rooman Technologies','student_name, batch_name, attendance_pct'],
+      ['Leave Application Submitted','whatsapp',null,'Hi {{applicant_name}}, your {{leave_type}} leave request from {{start_date}} to {{end_date}} has been submitted and is pending approval. — Rooman Technologies','applicant_name, leave_type, start_date, end_date'],
+      ['Leave Approved','whatsapp',null,'Good news, {{applicant_name}}! Your leave from {{start_date}} to {{end_date}} has been approved. — Rooman Technologies','applicant_name, start_date, end_date'],
+      ['Leave Approved','email','✅ Leave Approved — Rooman ERP','Dear {{applicant_name}},\n\nYour leave from {{start_date}} to {{end_date}} has been approved.\n\nPlease ensure your work/assignments are completed before your leave.\n\n— Rooman Technologies','applicant_name, start_date, end_date'],
+      ['Leave Rejected','whatsapp',null,'Hi {{applicant_name}}, your leave from {{start_date}} to {{end_date}} has been rejected. Reason: {{reason}}. Please contact your coordinator. — Rooman Technologies','applicant_name, start_date, end_date, reason'],
+      ['Leave Rejected','email','❌ Leave Request Rejected — Rooman ERP','Dear {{applicant_name}},\n\nYour leave from {{start_date}} to {{end_date}} has been rejected.\n\nReason: {{reason}}\n\nPlease contact your coordinator.\n\n— Rooman Technologies','applicant_name, start_date, end_date, reason'],
+      ['Fee Overdue Reminder','whatsapp',null,'Reminder: {{student_name}}\'s Installment #{{installment_no}} of {{amount}} was due on {{due_date}}. Please pay at the earliest to avoid course disruption. — Rooman Technologies Finance','student_name, amount, due_date, installment_no'],
+      ['Fee Overdue Reminder','email','⚠️ Fee Payment Due — Installment #{{installment_no}}','Dear {{student_name}} / Parent,\n\nInstallment #{{installment_no}} of {{amount}} was due on {{due_date}}.\n\nPlease make the payment at the earliest. You can pay at the centre or contact us on WhatsApp.\n\n— Rooman Technologies Finance Team','student_name, amount, due_date, installment_no'],
+      ['Payment Received','whatsapp',null,'Payment confirmed! We received {{amount}} from {{student_name}}. Receipt No: {{receipt_number}} dated {{paid_date}}. Thank you! — Rooman Technologies','student_name, amount, receipt_number, paid_date'],
+      ['Payment Received','email','✅ Payment Received — {{receipt_number}}','Dear {{student_name}},\n\nWe have received your payment of {{amount}}.\n\nReceipt No: {{receipt_number}}\nDate: {{paid_date}}\n\nLog in to the ERP portal to download your receipt.\n\n— Rooman Technologies','student_name, amount, receipt_number, paid_date'],
+      ['Certificate Issued','whatsapp',null,'🎓 Congratulations {{student_name}}! Your certificate for {{course_name}} (No: {{cert_number}}, Grade: {{grade}}) is ready. Download from the portal or collect from your centre. — Rooman Technologies','student_name, course_name, cert_number, grade'],
+      ['Certificate Issued','email','🎓 Your Certificate is Ready — {{cert_number}}','Dear {{student_name}},\n\nCongratulations! 🎉 You have successfully completed {{course_name}}.\n\nCertificate No: {{cert_number}}\nGrade: {{grade}}\n\nDownload your certificate from the ERP portal or collect it from your centre.\n\n— Rooman Technologies','student_name, course_name, cert_number, grade'],
+      ['Assignment Graded','email','📝 Assignment Graded — {{assessment_title}}','Dear {{student_name}},\n\nYour submission for {{assessment_title}} has been graded.\n\nScore: {{score}}\nGrade: {{grade}}\nFeedback: {{feedback}}\n\nLog in to the ERP portal to view your full report.\n\n— Rooman Technologies','student_name, assessment_title, score, grade, feedback'],
+      ['Daily Attendance Digest','whatsapp',null,'Daily Summary for {{date}}: {{batch_name}} had {{present_count}}/{{total_count}} students present ({{attendance_pct}}% attendance). — Rooman Technologies','date, batch_name, present_count, total_count, attendance_pct'],
+      ['Student Birthday Greeting','whatsapp',null,'🎂 Happy Birthday, {{student_name}}! Wishing you a wonderful day and a bright future ahead. — Rooman Technologies Family','student_name'],
+    ];
+    for (const t of notifTemplates) await insNT.run(...t);
+  }
+
+  // Migrations — safe to run on existing DBs
+
+  // Seed demo users (INSERT OR IGNORE — safe to re-run)
+  const insU = db.prepare("INSERT OR IGNORE INTO users (name,email,password_hash,role) VALUES (?,?,?,?)");
+  const demoUsers = [
+    ['Sahana (Admin)',   'admin@rooman.net',   bcrypt.hashSync('Admin@123',  10), 'admin'],
+    ['Coordinator',     'coord@rooman.net',   bcrypt.hashSync('Coord@123',  10), 'coordinator'],
+    ['Santosh Sinha',   'santosh@rooman.net', bcrypt.hashSync('Trainer@123',10), 'trainer'],
+    ['Riya Sharma',     'riya@rooman.net',    bcrypt.hashSync('Student@123',10), 'student'],
+  ];
+  for (const u of demoUsers) await insU.run(...u);
+
+  // Remove duplicate trainer record created for demo santosh@rooman.net user
+  // (the real Santosh Sinha trainer was added via UI; TRN001 is a duplicate)
+  try {
+    const santoshUser = await db.prepare("SELECT id FROM users WHERE email='santosh@rooman.net'").get();
+    if (santoshUser) {
+      await db.prepare("DELETE FROM trainers WHERE trainer_code='TRN001' AND user_id=?").run(santoshUser.id);
+      // Also link santosh@rooman.net user to the existing Santosh Sinha trainer if one exists
+      const existingTrainer = await db.prepare("SELECT t.id FROM trainers t JOIN users u ON t.user_id=u.id WHERE u.name='Santosh Sinha' AND u.id != ?").get(santoshUser.id);
+      if (existingTrainer) {
+        await db.prepare("UPDATE trainers SET user_id=? WHERE id=?").run(santoshUser.id, existingTrainer.id);
+      }
+    }
+  } catch(e) {}
+
+  // Default centers seed DISABLED — real centers are entered via the UI.
+  // (Previously re-inserted Rajajinagar/Electronic City/Koramangala whenever the
+  //  centers table was empty, which made deleted centers reappear on every restart.)
+  // const ctCount = (await db.prepare('SELECT COUNT(*) as cnt FROM centers').get()).cnt;
+  // if (Number(ctCount) === 0) {
+  //   const insCt = db.prepare("INSERT INTO centers (name,code,city,state,type) VALUES (?,?,?,?,?)");
+  //   const centers = [
+  //     ['Rajajinagar',    'RJN', 'Bengaluru', 'Karnataka', 'offline'],
+  //     ['Electronic City','EC',  'Bengaluru', 'Karnataka', 'offline,online'],
+  //     ['Koramangala',    'KOR', 'Bengaluru', 'Karnataka', 'hybrid'],
+  //   ];
+  //   for (const r of centers) await insCt.run(...r);
+  //   console.log('Centers seeded.');
+  // }
+
+  // Default courses seed DISABLED — real courses are entered via the UI.
+  // (Previously re-inserted the 7 default courses whenever the courses table was
+  //  empty, which made deleted courses reappear on every restart.)
+  // const cCount = (await db.prepare('SELECT COUNT(*) as cnt FROM courses').get()).cnt;
+  // if (Number(cCount) === 0) {
+  //   const insC = db.prepare("INSERT INTO courses (name,duration_months,total_sessions,fee_amount,status) VALUES (?,?,?,?,?)");
+  //   const courses = [
+  //     ['Core Java',          3,  60, 18000, 'active'],
+  //     ['Python',             2,  40, 15000, 'active'],
+  //     ['Python Fullstack',   6, 120, 35000, 'active'],
+  //     ['Web Development',    4,  80, 22000, 'active'],
+  //     ['Data Science',       5, 100, 40000, 'active'],
+  //     ['React JS',           3,  60, 20000, 'active'],
+  //     ['Node.js',            2,  40, 18000, 'active'],
+  //   ];
+  //   for (const r of courses) await insC.run(...r);
+  //   console.log('Courses seeded.');
+  // }
+
+  const migrations = [
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS time_slot TEXT",
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS hours_per_day REAL DEFAULT 3",
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS days_per_week INTEGER DEFAULT 5",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS state TEXT",
+    "ALTER TABLE holidays ADD COLUMN IF NOT EXISTS state TEXT",
+    "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS phone TEXT",
+    "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS shift TEXT",
+    "ALTER TABLE courses ADD COLUMN IF NOT EXISTS description TEXT",
+    "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS substitute_trainer_id_online INTEGER REFERENCES trainers(id)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS planned_topic TEXT",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS trainer_notes TEXT",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS attendance_code TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS next_contact TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS whatsapp TEXT",
+    `CREATE TABLE IF NOT EXISTS lead_activities (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      lead_id INTEGER REFERENCES leads(id),
+      type TEXT NOT NULL,
+      note TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS no_of_sessions INTEGER",
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS hours_per_session REAL",
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id)",
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))",
+    `CREATE TABLE IF NOT EXISTS syllabus_module_files (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      module_id INTEGER REFERENCES syllabus_modules(id),
+      draft_token TEXT,
+      file_name TEXT NOT NULL,
+      s3_key TEXT NOT NULL,
+      s3_url TEXT,
+      extracted_text TEXT,
+      uploaded_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_syllabus_module_files_token ON syllabus_module_files(draft_token)",
+    "ALTER TABLE courses ADD COLUMN IF NOT EXISTS modules TEXT",
+    `CREATE TABLE IF NOT EXISTS modules (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      status TEXT DEFAULT 'active',
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS course_modules (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      course_id INTEGER REFERENCES courses(id) ON DELETE CASCADE,
+      module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE,
+      UNIQUE(course_id, module_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS trainer_modules (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      trainer_id INTEGER REFERENCES trainers(id) ON DELETE CASCADE,
+      module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE,
+      UNIQUE(trainer_id, module_id)
+    )`,
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS module_id INTEGER REFERENCES syllabus_modules(id)",
+    // Link each course syllabus module to the Settings → Modules master list, so trainer
+    // qualifications (trainer_modules) and batch assignments all speak the same language.
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS master_module_id INTEGER REFERENCES modules(id)",
+    "ALTER TABLE modules ADD COLUMN IF NOT EXISTS hours REAL",
+    // Per-trainer time slots within a batch: each module→trainer assignment can run in
+    // its own daily slot; schedule_mode decides if modules run one-after-another
+    // ('sequential') or side-by-side each day ('parallel').
+    "ALTER TABLE batch_module_trainers ADD COLUMN IF NOT EXISTS time_slot TEXT",
+    // Per-trainer room within a batch (falls back to the batch-level room)
+    "ALTER TABLE batch_module_trainers ADD COLUMN IF NOT EXISTS room TEXT",
+    // Per-trainer delivery mode within a batch (falls back to the batch-level mode)
+    "ALTER TABLE batch_module_trainers ADD COLUMN IF NOT EXISTS mode TEXT",
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS schedule_mode TEXT DEFAULT 'sequential'",
+    // Auto-generated human-readable identifier codes (PREFIX + YYMMDD + count).
+    // Additive: centers.code / trainers.trainer_code / students.student_code already
+    // exist; these add the missing ones. All nullable + UNIQUE so old rows stay valid.
+    "ALTER TABLE courses ADD COLUMN IF NOT EXISTS code TEXT",
+    "ALTER TABLE modules ADD COLUMN IF NOT EXISTS code TEXT",
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS batch_code TEXT",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS user_code TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_courses_code ON courses(code)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_modules_code ON modules(code)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_batches_batch_code ON batches(batch_code)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_user_code ON users(user_code)",
+    `CREATE TABLE IF NOT EXISTS batch_module_trainers (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+      trainer_id INTEGER REFERENCES trainers(id),
+      module_id INTEGER REFERENCES syllabus_modules(id) ON DELETE CASCADE,
+      UNIQUE(batch_id, module_id)
+    )`,
+    // Which syllabus modules a batch covers. Empty for a batch = the whole course
+    // (backward-compatible); rows here scope session generation to just those modules,
+    // so you can run a batch for a single module of a multi-module course.
+    `CREATE TABLE IF NOT EXISTS batch_modules (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+      module_id INTEGER REFERENCES syllabus_modules(id) ON DELETE CASCADE,
+      UNIQUE(batch_id, module_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS enrollments (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      student_id INTEGER REFERENCES students(id),
+      batch_id INTEGER REFERENCES batches(id),
+      status TEXT DEFAULT 'active' CHECK(status IN ('active','completed','transferred')),
+      enrolled_date TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD')),
+      ended_date TEXT,
+      UNIQUE(student_id, batch_id)
+    )`,
+    // ── Center tier + discount + bank details ──────────────────────────
+    // Tier reflects the city-type the center sits in and drives a default
+    // discount% (editable). Bank details auto-populate onto that center's invoices.
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS tier TEXT",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS discount_type TEXT DEFAULT 'percent'",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS discount_value REAL DEFAULT 0",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS bank_name TEXT",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS bank_account_name TEXT",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS bank_account_number TEXT",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS bank_ifsc TEXT",
+    "ALTER TABLE centers ADD COLUMN IF NOT EXISTS bank_upi TEXT",
+    // ── Per-admission fee breakup (so each admission remembers its own math) ──
+    // total_fee (existing) holds the FINAL payable amount after discounts (+GST).
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS base_fee REAL",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS center_discount_amount REAL DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS manual_discount_amount REAL DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS gst_applied INTEGER DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS gst_amount REAL DEFAULT 0",
+    // ── Invoices (raised on Lead → Admission) ──────────────────────────
+    `CREATE TABLE IF NOT EXISTS invoices (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      invoice_number TEXT UNIQUE NOT NULL,
+      student_id INTEGER REFERENCES students(id),
+      center_id INTEGER REFERENCES centers(id),
+      course_name TEXT,
+      base_fee REAL DEFAULT 0,
+      center_discount_amount REAL DEFAULT 0,
+      manual_discount_amount REAL DEFAULT 0,
+      discount_total REAL DEFAULT 0,
+      taxable_amount REAL DEFAULT 0,
+      gst_applied INTEGER DEFAULT 0,
+      gst_amount REAL DEFAULT 0,
+      total REAL DEFAULT 0,
+      fee_plan TEXT,
+      invoice_date TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD')),
+      due_date TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    // Maps a Regional Manager (one user) to the multiple centers they oversee.
+    // Single-center roles (coordinator, center_manager, etc.) keep using users.center_id.
+    `CREATE TABLE IF NOT EXISTS user_centers (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      center_id INTEGER NOT NULL REFERENCES centers(id) ON DELETE CASCADE,
+      UNIQUE(user_id, center_id)
+    )`,
+    // The original users.role CHECK only allowed the first five roles. Because
+    // admins can now define CUSTOM roles at runtime (custom_roles table), an
+    // enumerated CHECK can't know the full set. We drop the constraint and rely
+    // on application-layer validation (users.js managedRoles / settings.js
+    // loadRoles), which accepts built-in roles plus any admin-defined custom
+    // role and rejects anything else. All existing roles remain valid.
+    `ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check`,
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Access-management additions (Phase 3). ALL ADDITIVE — nothing existing
+    // is removed or altered. Every new table is empty by default, and the
+    // application layer falls back to the current hard-coded behaviour when a
+    // row is absent, so existing functionality is unchanged until an admin
+    // explicitly configures something here.
+    // ─────────────────────────────────────────────────────────────────────
+
+    // Persisted per-role permission overrides. Referenced by middleware/perm.js
+    // (loadMatrix ON CONFLICT) but was never created in code before now. When
+    // empty, the matrix is driven entirely by DEFAULTS, so behaviour is
+    // identical to today.
+    `CREATE TABLE IF NOT EXISTS role_permissions (
+      role TEXT NOT NULL,
+      perm TEXT NOT NULL,
+      allowed INTEGER DEFAULT 0,
+      UNIQUE(role, perm)
+    )`,
+
+    // Admin-defined custom roles. These extend ROLES at runtime; they do not
+    // replace any built-in role. Empty by default.
+    `CREATE TABLE IF NOT EXISTS custom_roles (
+      id SERIAL PRIMARY KEY,
+      key TEXT UNIQUE NOT NULL,
+      label TEXT NOT NULL,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Per-role behavioural settings surfaced in Settings → User Roles.
+    //   data_scope: NULL/absent  → use existing hard-coded scoping (unchanged)
+    //               'all'        → no row filtering
+    //               'center'     → own center(s) only
+    //               'batch'      → own batches only
+    //   discount_ceiling / refund_limit: NULL → no cap (current behaviour)
+    //   require_approval_*: 0 → no maker-checker (current behaviour)
+    `CREATE TABLE IF NOT EXISTS role_settings (
+      role TEXT PRIMARY KEY,
+      data_scope TEXT,
+      discount_ceiling REAL,
+      refund_limit REAL,
+      require_approval_delete INTEGER DEFAULT 0,
+      require_approval_refund INTEGER DEFAULT 0,
+      require_approval_discount INTEGER DEFAULT 0,
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Maker-checker queue. A request is created instead of executing an action
+    // when the requester's role requires approval. Empty by default, so no
+    // action is ever intercepted unless an admin turns on an approval flag.
+    `CREATE TABLE IF NOT EXISTS approval_requests (
+      id SERIAL PRIMARY KEY,
+      type TEXT NOT NULL,
+      requested_by INTEGER REFERENCES users(id),
+      requested_by_email TEXT,
+      requested_by_role TEXT,
+      resource TEXT,
+      resource_id TEXT,
+      payload TEXT,
+      amount REAL,
+      status TEXT DEFAULT 'pending',
+      decided_by INTEGER REFERENCES users(id),
+      decided_by_email TEXT,
+      decided_at TEXT,
+      reason TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Ticket escalation SLA configuration (Settings → User Roles → Escalation).
+    // scope_key is either '__common__' (the global default hours used when a role
+    // has no override) or a role key. Hours are the time allowed at a level before
+    // the ticket auto-escalates, per priority. All columns nullable: a NULL on a
+    // role row means "fall back to the __common__ value". Empty table => no SLA
+    // configured yet, so nothing escalates until an admin sets values.
+    `CREATE TABLE IF NOT EXISTS escalation_settings (
+      scope_key TEXT PRIMARY KEY,
+      sla_hot_hours REAL,
+      sla_warm_hours REAL,
+      sla_cold_hours REAL,
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Support tickets. A ticket is raised by any user and travels up an
+    // escalation ladder (see middleware/ticket-ladder.js). assigned_role is the
+    // ladder rung currently responsible; level is the 1-based rung index.
+    // due_at is when the current rung breaches SLA (computed from
+    // escalation_settings by priority). priority is hot|warm|cold.
+    `CREATE TABLE IF NOT EXISTS tickets (
+      id SERIAL PRIMARY KEY,
+      subject TEXT NOT NULL,
+      description TEXT,
+      priority TEXT NOT NULL DEFAULT 'warm',
+      status TEXT NOT NULL DEFAULT 'open',
+      raised_by INTEGER,
+      raised_by_email TEXT,
+      raised_by_role TEXT,
+      center_id INTEGER,
+      assigned_role TEXT,
+      level INTEGER NOT NULL DEFAULT 1,
+      due_at TEXT,
+      last_response_at TEXT,
+      resolved_at TEXT,
+      closed_at TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Threaded conversation on a ticket. A followup by a responder (non-raiser)
+    // counts as a response and stops the SLA clock for that rung.
+    `CREATE TABLE IF NOT EXISTS ticket_followups (
+      id SERIAL PRIMARY KEY,
+      ticket_id INTEGER NOT NULL,
+      author_id INTEGER,
+      author_email TEXT,
+      author_role TEXT,
+      body TEXT NOT NULL,
+      is_response BOOLEAN DEFAULT false,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Audit trail of every escalation hop (auto on SLA breach, or manual).
+    `CREATE TABLE IF NOT EXISTS ticket_escalations (
+      id SERIAL PRIMARY KEY,
+      ticket_id INTEGER NOT NULL,
+      from_role TEXT,
+      to_role TEXT,
+      from_level INTEGER,
+      to_level INTEGER,
+      reason TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Files/images attached to a ticket (on the original request or a reply).
+    // followup_id is NULL for attachments made with the ticket itself. Files are
+    // stored in S3 when configured, otherwise on local disk under public/uploads;
+    // file_url is what the browser loads either way.
+    `CREATE TABLE IF NOT EXISTS ticket_attachments (
+      id SERIAL PRIMARY KEY,
+      ticket_id INTEGER NOT NULL,
+      followup_id INTEGER,
+      file_name TEXT,
+      file_url TEXT,
+      file_key TEXT,
+      content_type TEXT,
+      size_bytes INTEGER,
+      uploaded_by INTEGER,
+      uploaded_by_email TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // CEO-configurable ticket escalation ladders (Settings → Escalation Matrix).
+    // One row per raiser role; `rungs` is a JSON array of role keys in escalation
+    // order (the ordered chain a ticket climbs). Empty table => the hard-coded
+    // DEFAULT_LADDERS in middleware/ticket-ladder.js apply unchanged, so behaviour
+    // is identical until the CEO edits a ladder here.
+    `CREATE TABLE IF NOT EXISTS escalation_ladders (
+      raiser_role TEXT PRIMARY KEY,
+      rungs TEXT NOT NULL,
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+  ];
+  for (const sql of migrations) {
+    try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }
+  }
+
+  // One-time backfill: migrate legacy courses.modules JSON (name tags) into the modules/course_modules tables
+  try {
+    const legacy = await db.prepare("SELECT id, modules FROM courses WHERE modules IS NOT NULL AND modules <> ''").all();
+    for (const course of legacy) {
+      let names = [];
+      try { names = JSON.parse(course.modules) || []; } catch(e) { continue; }
+      for (const raw of names) {
+        const name = (raw || '').trim();
+        if (!name) continue;
+        await db.prepare('INSERT INTO modules (name) VALUES (?) ON CONFLICT (name) DO NOTHING').run(name);
+        const mod = await db.prepare('SELECT id FROM modules WHERE name=?').get(name);
+        if (mod) await db.prepare('INSERT INTO course_modules (course_id, module_id) VALUES (?,?) ON CONFLICT (course_id, module_id) DO NOTHING').run(course.id, mod.id);
+      }
+    }
+  } catch(e) { console.error('Module backfill failed:', e.message); }
+
+  // One-time backfill: create an enrollment row for each student's current batch (if not already tracked)
+  try {
+    const untracked = await db.prepare(`SELECT s.id, s.batch_id, s.status FROM students s
+      WHERE s.batch_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM enrollments e WHERE e.student_id = s.id AND e.batch_id = s.batch_id
+      )`).all();
+    for (const s of untracked) {
+      await db.prepare("INSERT INTO enrollments (student_id,batch_id,status) VALUES (?,?,?) ON CONFLICT (student_id,batch_id) DO NOTHING")
+        .run(s.id, s.batch_id, s.status === 'active' ? 'active' : 'completed');
+    }
+    // Recover batches a student was in BEFORE this table existed but has since moved on from —
+    // the only surviving trace of those old enrollments is the batch_id stamped on their certificate.
+    const certBatches = await db.prepare(`SELECT DISTINCT c.student_id, c.batch_id FROM certificates c
+      WHERE c.batch_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM enrollments e WHERE e.student_id = c.student_id AND e.batch_id = c.batch_id
+      )`).all();
+    for (const c of certBatches) {
+      await db.prepare("INSERT INTO enrollments (student_id,batch_id,status,ended_date) VALUES (?,?,'completed',?) ON CONFLICT (student_id,batch_id) DO NOTHING")
+        .run(c.student_id, c.batch_id, new Date().toISOString().slice(0, 10));
+    }
+  } catch(e) { console.error('Enrollment backfill failed:', e.message); }
+
+  // Data cleanup: remove exact duplicate holidays (same name + year, keep lowest id)
+  try {
+    await db.exec("DELETE FROM holidays WHERE id NOT IN (SELECT MIN(id) FROM holidays GROUP BY name, year)");
+  } catch(e) {}
+
+  // Nagpur center seed DISABLED — real centers are entered via the UI.
+  // (Previously re-inserted the Nagpur/C05 center on every startup, which made
+  //  it reappear even after being deleted.)
+  // try {
+  //   await db.prepare("INSERT OR IGNORE INTO centers (name,code,city,state,type) VALUES (?,?,?,?,?)")
+  //     .run('Nagpur', 'C05', 'Nagpur', 'Maharashtra', 'offline');
+  // } catch(e) {}
+
+  // Data cleanup: remove trainer records whose user account no longer exists
+  try {
+    const orphaned = await db.prepare('DELETE FROM trainers WHERE user_id NOT IN (SELECT id FROM users)').run();
+    if (orphaned.changes > 0) console.log('Cleaned up', orphaned.changes, 'orphaned trainer record(s).');
+  } catch(e) {}
+
+  // Data cleanup: remove user accounts with role=trainer that have no trainers record
+  try {
+    const orphanedUsers = await db.prepare("DELETE FROM users WHERE role='trainer' AND id NOT IN (SELECT user_id FROM trainers WHERE user_id IS NOT NULL)").run();
+    if (orphanedUsers.changes > 0) console.log('Cleaned up', orphanedUsers.changes, 'orphaned trainer user(s).');
+  } catch(e) {}
+
+  // ── Syllabus seed (version-controlled — bump SYL_VERSION to force re-seed) ──
+  try {
+    const SYL_VERSION = '8';
+    const cur = await db.prepare("SELECT value FROM app_settings WHERE key='syllabus_version'").get();
+    if (!cur || cur.value !== SYL_VERSION) {
+      await db.exec("DELETE FROM syllabus_topics; DELETE FROM syllabus_modules;");
+      const getCourse  = db.prepare("SELECT id, total_sessions FROM courses WHERE name=?");
+      const insModule  = db.prepare("INSERT INTO syllabus_modules (course_id,module_number,title,total_topics) VALUES (?,?,?,?)");
+      const insTopic   = db.prepare("INSERT INTO syllabus_topics  (module_id,topic_number,title,status) VALUES (?,?,?,'pending')");
+
+      // 1 topic = 1 hr. Topics per course = total_sessions from the courses table.
+      // If the seeded topic list is longer than total_sessions, excess topics are trimmed.
+      // If shorter, the last module is padded with "Practice & Revision" topics.
+      // Seeded only for the 4 active courses in Settings.
+      const SYLLABUS = require('./syllabus-data');
+
+      for (const { course, modules } of SYLLABUS) {
+        const row = await getCourse.get(course);
+        if (!row) { console.log('Course not found, skipping syllabus:', course); continue; }
+
+        const expected = row.total_sessions || null;
+
+        // Flatten all topics across all modules into a single ordered list
+        let flatTopics = modules.flatMap((m, mIdx) =>
+          m.topics.map(title => ({ modIdx: mIdx, modTitle: m.title, title }))
+        );
+
+        if (expected) {
+          if (flatTopics.length > expected) {
+            // Trim excess from the end
+            flatTopics = flatTopics.slice(0, expected);
+          } else {
+            // Pad with practice topics into the last module
+            const lastModIdx = modules.length - 1;
+            const lastModTitle = modules[lastModIdx].title;
+            while (flatTopics.length < expected) {
+              flatTopics.push({ modIdx: lastModIdx, modTitle: lastModTitle, title: 'Practice & Revision Session ' + (flatTopics.length + 1) });
+            }
+          }
+          console.log(`Syllabus for "${course}": expected ${expected} topics, seeding ${flatTopics.length}`);
+        }
+
+        // Rebuild module groups from the (possibly trimmed/padded) flat list
+        const modGroups = [];
+        flatTopics.forEach(item => {
+          if (!modGroups[item.modIdx]) modGroups[item.modIdx] = { title: item.modTitle, topics: [] };
+          modGroups[item.modIdx].topics.push(item.title);
+        });
+
+        for (const mod of modGroups) {
+          if (!mod) continue;
+          const mIdx = modGroups.indexOf(mod);
+          const { lastInsertRowid: moduleId } = await insModule.run(row.id, mIdx + 1, mod.title, mod.topics.length);
+          let tIdx = 0;
+          for (const title of mod.topics) {
+            await insTopic.run(moduleId, ++tIdx, title);
+          }
+        }
+      }
+
+      await db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES ('syllabus_version',?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at").run(SYL_VERSION);
+      console.log('Syllabus seeded for all courses.');
+    }
+  } catch(e) { console.error('Syllabus seed error:', e.message); }
+
+  // ── Backfill: link syllabus modules to the Settings → Modules master list ──
+  // Runs on every start (idempotent). Matches by name (case-insensitive), creating the
+  // master module if missing, and keeps the course↔module link in Settings in sync.
+  try {
+    const unlinked = await db.prepare('SELECT id, course_id, title, no_of_sessions, hours_per_session FROM syllabus_modules WHERE master_module_id IS NULL').all();
+    for (const sm of unlinked) {
+      const name = (sm.title || '').trim();
+      if (!name) continue;
+      let mod = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(name);
+      if (!mod) {
+        const hours = (Number(sm.no_of_sessions) * Number(sm.hours_per_session)) || null;
+        await db.prepare('INSERT INTO modules (name, hours) VALUES (?,?) ON CONFLICT (name) DO NOTHING').run(name, hours);
+        mod = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(name);
+      }
+      if (mod) {
+        await db.prepare('UPDATE syllabus_modules SET master_module_id=? WHERE id=?').run(mod.id, sm.id);
+        if (sm.course_id) {
+          await db.prepare('INSERT INTO course_modules (course_id, module_id) VALUES (?,?) ON CONFLICT (course_id, module_id) DO NOTHING').run(sm.course_id, mod.id);
+        }
+      }
+    }
+    if (unlinked.length) console.log('Linked', unlinked.length, 'syllabus module(s) to the master modules list.');
+  } catch(e) { console.error('Syllabus↔master module link backfill failed:', e.message); }
+
+  // ── Session planned-topic assignment ──────────────────────────────────────
+  // Runs on every start: populates planned_topic for sessions that don't have one yet
+  // Only assigns topics for courses that have syllabus data seeded.
+  try {
+    const ACTIVE_COURSES = ['AI Data Analytics', 'AI ML', 'AI Web Development', 'Cyber Security'];
+    const placeholders = ACTIVE_COURSES.map(() => '?').join(',');
+
+    // Populate planned_topic for active-course sessions that are still NULL
+    const batches = await db.prepare(`
+      SELECT b.id, b.total_sessions AS batch_sessions, b.course_id,
+             c.total_sessions AS course_sessions
+      FROM batches b
+      JOIN courses c ON b.course_id = c.id
+      WHERE c.name IN (${placeholders})
+    `).all(...ACTIVE_COURSES);
+
+    const getSyllabus = db.prepare(`
+      SELECT st.title
+      FROM syllabus_topics st
+      JOIN syllabus_modules sm ON st.module_id = sm.id
+      WHERE sm.course_id = ?
+      ORDER BY sm.module_number, st.topic_number
+    `);
+    const getSessions = db.prepare(`
+      SELECT id FROM sessions WHERE batch_id = ? ORDER BY session_number
+    `);
+    const setTopic = db.prepare(`UPDATE sessions SET planned_topic = ? WHERE id = ?`);
+
+    let assigned = 0;
+    for (const batch of batches) {
+      const topics = (await getSyllabus.all(batch.course_id)).map(r => r.title);
+      if (!topics.length) continue;
+      const sessions = await getSessions.all(batch.id);
+      if (!sessions.length) continue;
+
+      // How many syllabus topics cover each session
+      const tps = Math.max(1, Math.round(topics.length / sessions.length));
+
+      let idx = 0;
+      for (const sess of sessions) {
+        const slice = topics.slice(idx * tps, idx * tps + tps);
+        if (slice.length) {
+          await setTopic.run(slice.join(' | '), sess.id);
+          assigned++;
+        }
+        idx++;
+      }
+    }
+    if (assigned > 0) console.log(`Assigned planned topics to ${assigned} sessions.`);
+  } catch(e) { console.error('Session topic assignment error:', e.message); }
+
+  console.log('Database initialised.');
+}
+
+module.exports = { db, initDb };
