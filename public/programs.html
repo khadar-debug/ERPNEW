@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Programs — Rooman ERP</title>
+<meta name="description" content="Browse Rooman's complete catalog of vocational programs, compare them side-by-side, and check batch schedules.">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="stylesheet" href="/marketing.css">
+<style>
+  .page-hero{text-align:center;padding:60px 0 30px;background:radial-gradient(1000px 420px at 50% -100px,#ece8ff,transparent 60%)}
+  .page-hero h1{font-family:var(--serif);font-size:clamp(42px,7vw,84px);line-height:1;letter-spacing:-.02em;margin:18px 0 14px}
+  .page-hero .lead{margin:0 auto}
+  .tabs{display:flex;gap:8px;justify-content:center;margin:30px 0 8px}
+  .tab{background:#fff;border:1px solid var(--line);border-radius:999px;padding:9px 22px;font-weight:600;font-size:14.5px;color:#475569;cursor:pointer}
+  .tab.active{background:#0f172a;color:#fff;border-color:#0f172a}
+  .filters{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin:26px 0 6px}
+  .chip{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 16px;font-size:13.5px;font-weight:600;color:#475569;cursor:pointer;transition:.15s}
+  .chip:hover{border-color:var(--violet);color:var(--violet)}
+  .chip.active{background:var(--violet-soft);border-color:var(--violet);color:var(--violet)}
+
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;padding:36px 0 0}
+  .flip{background:transparent;perspective:1400px;min-height:340px}
+  .flip-inner{position:relative;width:100%;height:100%;min-height:340px;transition:transform .6s;transform-style:preserve-3d}
+  .flip.flipped .flip-inner{transform:rotateY(180deg)}
+  .face{position:absolute;inset:0;backface-visibility:hidden;background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-sm);padding:24px;display:flex;flex-direction:column;transition:box-shadow .22s ease,border-color .22s ease}
+  .flip:hover .face{border-color:var(--violet);box-shadow:0 14px 34px rgba(124,58,237,.18)}
+  .back{transform:rotateY(180deg);overflow-y:auto}
+  .prog-tag{font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;color:var(--violet)}
+  .prog-code{font-size:12px;color:var(--muted);font-weight:600;margin-top:2px}
+  .prog-name{font-family:var(--serif);font-size:27px;line-height:1.05;margin:10px 0 8px}
+  .prog-types{font-size:12px;color:var(--muted);margin-bottom:12px}
+  .prog-desc{font-size:14.5px;color:#475569;flex:1}
+  .prog-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0}
+  .prog-meta .m{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
+  .prog-meta .m b{display:block;font-size:18px;color:var(--ink)}
+  .prog-meta .m span{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .prog-actions{display:flex;gap:8px;align-items:center;margin-top:auto}
+  .fee{font-weight:700;color:var(--ink)}
+  .fee.contact{color:var(--violet)}
+  .btn-sm{padding:8px 14px;font-size:13.5px}
+  .featured{outline:2px solid var(--violet);position:relative}
+  .featured::before{content:"Featured Program";position:absolute;top:-11px;left:20px;background:var(--grad);color:#fff;font-size:11px;font-weight:700;letter-spacing:.06em;padding:3px 12px;border-radius:999px}
+  .curriculum h5{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:12px 0 8px}
+  .subj{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:7px;font-size:13px}
+  .subj .s-name b{display:block}
+  .subj .s-name span{color:var(--muted);font-size:11.5px}
+  .subj .s-hrs{font-size:11px;color:#475569;text-align:right;line-height:1.5}
+  .flip-back-btn{background:none;border:none;color:var(--violet);font-weight:700;font-size:12.5px;cursor:pointer;margin-bottom:6px;align-self:flex-start;padding:0}
+  .end-cta{text-align:center;padding:90px 0 0}
+  .end-cta h2{font-family:var(--serif);font-size:clamp(34px,5vw,54px)}
+  .end-cta p{color:var(--muted);margin:12px 0 26px}
+  .end-actions{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+  @media(max-width:900px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a href="/landing.html" class="brand"><img src="/logo.png" alt="Rooman"></a>
+    <button class="nav-toggle" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
+    <nav class="nav-links" id="navlinks">
+      <a href="/programs.html">Programs</a>
+      <a href="/referral.html">Become a Referral Partner</a>
+      <a href="/contact.html">Contact Us</a>
+      <a href="/login" class="btn btn-grad">Sign In</a>
+    </nav>
+  </div>
+</header>
+
+<section class="page-hero">
+  <div class="container">
+    <span class="pill"><span class="dot"></span> Program Directory</span>
+    <h1>Explore Our Programs</h1>
+    <p class="lead">Browse our complete catalog of vocational programs, compare them side-by-side, and check upcoming batch schedules.</p>
+    <div class="tabs">
+      <div class="tab active">Catalog</div>
+      <div class="tab">Compare</div>
+      <div class="tab">Schedule</div>
+    </div>
+  </div>
+</section>
+
+<div class="container">
+  <div class="filters" id="filters">
+    <div class="chip active" data-type="all">All Types</div>
+    <div class="chip" data-type="Class Room Based">Class Room Based</div>
+    <div class="chip" data-type="Futureskill">Futureskill</div>
+    <div class="chip" data-type="Hybrid Class">Hybrid Class</div>
+    <div class="chip" data-type="Inclass">Inclass</div>
+    <div class="chip" data-type="Offline">Offline</div>
+    <div class="chip" data-type="Online">Online</div>
+  </div>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="end-cta">
+    <h2>Ready to start your journey?</h2>
+    <p>Get in touch with us to learn more about our programs and enrollment process.</p>
+    <div class="end-actions">
+      <a href="/contact.html" class="btn btn-dark btn-lg">Enquire Now</a>
+      <a href="/login" class="btn btn-outline btn-lg">Sign In</a>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <div class="container">
+    <div>
+      <div class="fbrand"><img src="/favicon.png" alt="Rooman" style="height:38px;width:auto;display:block"> Rooman ERP</div>
+      <p>Enterprise resource planning built specifically for modern educational institutions across India.</p>
+      <div class="socials"><a href="https://twitter.com/rooman_techno" target="_blank" rel="noopener" aria-label="X (Twitter)"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24h-6.66l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://www.linkedin.com/company/rooman-technologies" target="_blank" rel="noopener" aria-label="LinkedIn"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z"/></svg></a><a href="https://www.facebook.com/RoomanTechnology/" target="_blank" rel="noopener" aria-label="Facebook"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg></a><a href="https://www.instagram.com/rooman_tech/" target="_blank" rel="noopener" aria-label="Instagram"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg></a></div>
+    </div>
+    <div><h4>Product</h4><a href="#">Features</a><br><a href="#">Pricing</a><br><a href="#">Security</a><br><a href="#">Enterprise</a></div>
+    <div><h4>Company</h4><a href="#">About Us</a><br><a href="#">Careers</a><br><a href="/contact.html">Contact</a><br><a href="#">Blog</a></div>
+    <div>
+      <div class="mini-card"><span class="tag">Referral</span><strong>Refer &amp; Earn</strong><p>Refer students to Rooman and earn commissions for every successful enrollment.</p><a href="/referral.html">Become a Partner →</a></div>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <span>© 2026 Rooman Technologies Pvt. Ltd. All rights reserved.</span>
+    <span><a href="#">Privacy Policy</a> &nbsp;·&nbsp; <a href="#">Terms of Service</a></span>
+  </div>
+</footer>
+
+<script>
+const PROGRAMS = [
+  {name:"CoreJava",code:"COR-001",types:["Class Room Based","Futureskill","Hybrid Class","Inclass","Offline","Online"],desc:"covering the complete core java",subjects:1,duration:"240h",sessions:240,fee:"Contact us",principle:"Amazon",theory:120,practical:120,curriculum:[{n:"java",c:"JA-027",t:120,p:120,s:240}]},
+  {name:"Data Science",code:"DASC-001",types:["Class Room Based","Futureskill","Hybrid Class","Inclass","Offline","Online"],desc:"here we are covering all the topics of datascience",subjects:1,duration:"240h",sessions:120,fee:"Contact us",principle:"MSFT CSR",theory:120,practical:120,curriculum:[{n:"Data Science",c:"DA-355",t:120,p:120,s:120}]},
+  {name:"full stack development using python and AI",code:"FSDAI-001",types:["Online"],desc:"full stack devlopment uisng python",subjects:2,duration:"11h",sessions:11,fee:"Contact us",principle:"Rooman",theory:6,practical:5,curriculum:[{n:"data science",c:"DA-305",t:1,p:1,s:2},{n:"python",c:"PY-707",t:5,p:4,s:9}]},
+  {name:"IT Ignite",code:"ITIG-001",types:["Class Room Based"],desc:"The program is structured across 6 progressive phases, taking learners from programming fundamentals through AI, full-stack development, cloud computing, and culminating in a capstone integration project.",subjects:4,duration:"32h",sessions:32,fee:"₹15,000",principle:"IT Ignite",theory:16,practical:16,featured:true,curriculum:[{n:"Agentic AI in Practice",c:"AG-459",t:4,p:4,s:8},{n:"AI Agent Foundations",c:"AI-646",t:4,p:4,s:8},{n:"AI Assistants & Prompt Engineering",c:"AI-867",t:4,p:4,s:8},{n:"Python",c:"PY-201",t:4,p:4,s:8}]},
+  {name:"Python",code:"PYT-001",types:["Offline"],desc:"Python course",subjects:1,duration:"50h",sessions:50,fee:"Contact us",principle:"Rooman",theory:10,practical:40,curriculum:[{n:"Phython subject",c:"PH-885",t:10,p:40,s:50}]},
+  {name:"Python Fullstack",code:"PYFU-001",types:["Class Room Based","Hybrid Class","Inclass","Offline","Online"],desc:"Here you are going to cover all the Full stack python topics",subjects:2,duration:"480h",sessions:240,fee:"Contact us",principle:"BPUT",theory:240,practical:240,curriculum:[{n:"ADV python",c:"AD-798",t:120,p:120,s:120},{n:"python",c:"PY-360",t:120,p:120,s:120}]},
+  {name:"Test",code:"TES-001",types:["Offline"],desc:"Test",subjects:1,duration:"20h",sessions:10,fee:"₹25,000",principle:"IT Ignite",theory:10,practical:10,curriculum:[{n:"Test",c:"TE-261",t:10,p:10,s:10}]}
+];
+
+function feeClass(f){return f==="Contact us"?"fee contact":"fee"}
+function render(list){
+  document.getElementById('cards').innerHTML = list.map((p,i)=>`
+    <div class="flip" id="flip-${i}">
+      <div class="flip-inner">
+        <div class="face front ${p.featured?'featured':''}">
+          <div class="prog-tag">${p.featured?'Featured Program':'Program'}</div>
+          <div class="prog-code">${p.code}</div>
+          <div class="prog-name">${p.name}</div>
+          <div class="prog-types">${p.types.join(', ')}</div>
+          <div class="prog-desc">${p.desc}</div>
+          <div class="prog-meta">
+            <div class="m"><b>${p.subjects}</b><span>Subjects</span></div>
+            <div class="m"><b>${p.duration}</b><span>Duration</span></div>
+            <div class="m"><b>${p.sessions}</b><span>Sessions</span></div>
+          </div>
+          <div class="prog-actions">
+            <span class="${feeClass(p.fee)}">${p.fee}</span>
+            <a href="/contact.html" class="btn btn-grad btn-sm" style="margin-left:auto">Enquire</a>
+            <button class="btn btn-outline btn-sm" onclick="document.getElementById('flip-${i}').classList.add('flipped')">Details</button>
+          </div>
+        </div>
+        <div class="face back">
+          <button class="flip-back-btn" onclick="document.getElementById('flip-${i}').classList.remove('flipped')">← Flip Back</button>
+          <div class="prog-name" style="font-size:22px">${p.name}</div>
+          <div class="prog-desc" style="flex:none;margin-bottom:8px">${p.desc}</div>
+          <div style="font-size:13px;color:#475569;line-height:1.9">
+            <div><b>Principle:</b> ${p.principle}</div>
+            <div><b>Type:</b> ${p.types.join(', ')}</div>
+            <div><b>Fee:</b> ${p.fee}</div>
+            <div><b>Hours:</b> ${p.theory}h theory + ${p.practical}h practical</div>
+          </div>
+          <div class="curriculum">
+            <h5>Subjects &amp; Curriculum</h5>
+            ${p.curriculum.map(s=>`<div class="subj"><div class="s-name"><b>${s.n}</b><span>${s.c}</span></div><div class="s-hrs">${s.t}h T · ${s.p}h P<br>${s.s} sess</div></div>`).join('')}
+          </div>
+        </div>
+      </div>
+    </div>`).join('');
+}
+render(PROGRAMS);
+
+document.getElementById('filters').addEventListener('click', e=>{
+  if(!e.target.classList.contains('chip'))return;
+  document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+  e.target.classList.add('active');
+  const t=e.target.dataset.type;
+  render(t==='all'?PROGRAMS:PROGRAMS.filter(p=>p.types.includes(t)));
+});
+document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  tab.classList.add('active');
+}));
+</script>
+</body>
+</html>

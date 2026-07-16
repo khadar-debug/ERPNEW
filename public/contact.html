@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Contact Us — Rooman ERP</title>
+<meta name="description" content="Get in touch with Rooman. Fill in your details and our team will reach out to you soon.">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="stylesheet" href="/marketing.css">
+<style>
+  .page-hero{text-align:center;padding:56px 0 24px;background:radial-gradient(1000px 420px at 50% -100px,#ece8ff,transparent 60%)}
+  .page-hero h1{font-family:var(--serif);font-size:clamp(40px,6vw,76px);line-height:1;letter-spacing:-.02em;margin:16px 0 12px}
+  .layout{display:grid;grid-template-columns:1.7fr 1fr;gap:32px;padding:20px 0 0;align-items:start}
+  .form-card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow-sm);padding:30px}
+  .sec-title{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--violet);font-weight:700;margin:8px 0 18px}
+  .sec-title:not(:first-child){margin-top:30px;padding-top:24px;border-top:1px solid var(--line)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+  .upload{border:2px dashed var(--line);border-radius:12px;padding:26px;text-align:center;color:var(--muted);cursor:pointer;transition:.15s}
+  .upload:hover{border-color:var(--violet);color:var(--violet)}
+  .upload small{display:block;margin-top:6px;font-size:12px}
+  .req{color:#dc2626}
+  .side-card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow-sm);padding:26px}
+  .contact-item{display:flex;gap:14px;align-items:flex-start;padding:16px 0;border-bottom:1px solid var(--line)}
+  .contact-item:last-child{border-bottom:none}
+  .contact-item .ic{width:42px;height:42px;border-radius:11px;background:var(--violet-soft);color:var(--violet);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+  .contact-item .c-lbl{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+  .contact-item .c-val{font-weight:600;color:var(--ink);margin-top:2px}
+  .map{margin-top:16px;border-radius:14px;overflow:hidden;border:1px solid var(--line);height:200px;position:relative}
+  .map iframe{width:100%;height:100%;border:0;display:block}
+  @media(max-width:900px){.layout{grid-template-columns:1fr}.row,.row-3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a href="/landing.html" class="brand"><img src="/logo.png" alt="Rooman"></a>
+    <button class="nav-toggle" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
+    <nav class="nav-links" id="navlinks">
+      <a href="/programs.html">Programs</a>
+      <a href="/referral.html">Become a Referral Partner</a>
+      <a href="/contact.html">Contact Us</a>
+      <a href="/login" class="btn btn-grad">Sign In</a>
+    </nav>
+  </div>
+</header>
+
+<section class="page-hero">
+  <div class="container">
+    <span class="pill"><span class="dot"></span> Contact Us</span>
+    <h1>Let's talk</h1>
+    <p class="lead" style="margin:0 auto">Fill in your details and we'll get back to you soon.</p>
+  </div>
+</section>
+
+<div class="container">
+  <div class="layout">
+    <!-- FORM -->
+    <div class="form-card">
+      <form id="enquiryForm">
+        <div class="sec-title">Basic Details</div>
+        <div class="row">
+          <div class="field"><label>Lead Name <span class="req">*</span></label><input name="name" required placeholder="Your full name"></div>
+          <div class="field"><label>Center <span class="req">*</span></label>
+            <select name="center" required>
+              <option value="">Select Center</option>
+              <option>Rooman Electronic city (INBERO002)</option>
+              <option>Rooman Online (INBERO003)</option>
+              <option>Test center (INBETE001)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Type <span class="req">*</span></label>
+            <select name="type" required>
+              <option value="">Select Type</option>
+              <option>College Student</option><option>Working Professional</option>
+              <option>Job Seeker</option><option>School Student</option><option>Other</option>
+            </select>
+          </div>
+          <div class="field"><label>Gender <span class="req">*</span></label>
+            <select name="gender" required>
+              <option value="">Select Gender</option><option>Male</option><option>Female</option><option>Other</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Computer Knowledge</label>
+            <select name="computer">
+              <option value="">Select Level</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option>
+            </select>
+          </div>
+          <div class="field"><label>Qualification <span class="req">*</span></label>
+            <select name="qualification" required>
+              <option value="">Select Qualification</option>
+              <option>10+2/PUC</option><option>BE / B.Tech in Electronics/IT/CS/IS</option>
+              <option>BE/B.Tech in Mechanical/Electrical</option><option>BCA / B.Sc</option>
+              <option>BBM / BBA</option><option>BA / Bcom</option>
+              <option>Diploma in Electronics/IT/CS/IS</option><option>Diploma in Mechanical/Electrical</option>
+              <option>MCA/MSC/M.Tech</option><option>MBA</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Reason for Enquiry</label>
+            <select name="reason">
+              <option value="">Select Reason</option><option>For knowledge</option><option>Internship or project</option>
+              <option>Upskilling</option><option>Placements</option><option>Other</option>
+            </select>
+          </div>
+          <div class="field"><label>Course</label>
+            <select name="course_interest">
+              <option value="">Select Course</option>
+              <option>CoreJava (COR-001)</option><option>Data Science (DASC-001)</option>
+              <option>full stack development using python and AI (FSDAI-001)</option>
+              <option>IT Ignite (ITIG-001)</option><option>Python (PYT-001)</option>
+              <option>Python Fullstack (PYFU-001)</option><option>Test (TES-001)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Status</label>
+            <select name="status"><option value="">Select</option><option>Student</option><option>Employed</option><option>Fresher</option><option>Self Employed</option></select>
+          </div>
+          <div class="field"><label>Source</label>
+            <select name="source"><option value="">Select Source</option><option>Facebook</option><option>News</option><option>Social Media</option></select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Relevant Document</label>
+          <label class="upload" for="docfile">Click to upload your resume or any relevant document
+            <small>Supported formats: PDF, DOC, DOCX, JPG, PNG (Max 5MB)</small></label>
+          <input id="docfile" type="file" style="display:none" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png">
+        </div>
+
+        <div class="sec-title">Contact Details</div>
+        <div class="row">
+          <div class="field"><label>Mobile Number <span class="req">*</span></label><input name="phone" required placeholder="+91 XXXXX XXXXX"></div>
+          <div class="field"><label>Email <span class="req">*</span></label><input name="email" type="email" required placeholder="you@example.com"></div>
+        </div>
+        <div class="row-3">
+          <div class="field"><label>Country <span class="req">*</span></label><input name="country" value="India"></div>
+          <div class="field"><label>State <span class="req">*</span></label><input name="state" placeholder="State"></div>
+          <div class="field"><label>City <span class="req">*</span></label><input name="city" placeholder="City"></div>
+        </div>
+
+        <button type="submit" class="btn btn-grad btn-lg" style="width:100%;margin-top:8px" id="submitBtn">Submit</button>
+      </form>
+    </div>
+
+    <!-- SIDE -->
+    <div>
+      <div class="side-card">
+        <h3 style="font-family:var(--serif);font-size:26px;margin-bottom:6px">Get in touch</h3>
+        <p style="color:var(--muted);font-size:14.5px;margin-bottom:8px">Our team is here to help you choose the right program.</p>
+        <div class="contact-item"><div class="ic">✉</div><div><div class="c-lbl">Email</div><div class="c-val">info@roomanerp.com</div></div></div>
+        <div class="contact-item"><div class="ic">☎</div><div><div class="c-lbl">Phone</div><div class="c-val">+91 1234567890</div></div></div>
+        <div class="contact-item"><div class="ic">⚲</div><div><div class="c-lbl">Location</div><div class="c-val">Rooman Technologies, #30, 12th Main, 1st Stage, Rajajinagar, Bengaluru &ndash; 560 010</div></div></div>
+        <div class="map"><iframe src="https://www.google.com/maps?q=Rooman%20Technologies%2C%2012th%20Main%2C%201st%20Stage%2C%20Rajajinagar%2C%20Bengaluru%20560010&output=embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Rooman Technologies, Rajajinagar, Bengaluru"></iframe></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <div class="container">
+    <div>
+      <div class="fbrand"><img src="/favicon.png" alt="Rooman" style="height:38px;width:auto;display:block"> Rooman ERP</div>
+      <p>Enterprise resource planning built specifically for modern educational institutions across India.</p>
+      <div class="socials"><a href="https://twitter.com/rooman_techno" target="_blank" rel="noopener" aria-label="X (Twitter)"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24h-6.66l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://www.linkedin.com/company/rooman-technologies" target="_blank" rel="noopener" aria-label="LinkedIn"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z"/></svg></a><a href="https://www.facebook.com/RoomanTechnology/" target="_blank" rel="noopener" aria-label="Facebook"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg></a><a href="https://www.instagram.com/rooman_tech/" target="_blank" rel="noopener" aria-label="Instagram"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg></a></div>
+    </div>
+    <div><h4>Product</h4><a href="#">Features</a><br><a href="#">Pricing</a><br><a href="#">Security</a></div>
+    <div><h4>Company</h4><a href="#">About Us</a><br><a href="#">Careers</a><br><a href="/contact.html">Contact</a></div>
+    <div>
+      <div class="mini-card"><span class="tag">Referral</span><strong>Refer &amp; Earn</strong><p>Earn commissions for every successful enrollment.</p><a href="/referral.html">Become a Partner →</a></div>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <span>© 2026 Rooman Technologies Pvt. Ltd. All rights reserved.</span>
+    <span><a href="#">Privacy Policy</a> &nbsp;·&nbsp; <a href="#">Terms of Service</a></span>
+  </div>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script>
+function toast(msg,err){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(err?' err':'');setTimeout(()=>t.className='toast',3200);}
+document.getElementById('enquiryForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  const f=e.target, btn=document.getElementById('submitBtn');
+  const g=n=>f.elements[n]?f.elements[n].value.trim():'';
+  // Compose a message from the extra fields the enquiry API doesn't store directly
+  const parts=[];
+  ['center','type','gender','computer','qualification','reason','status','source','country','state','city']
+    .forEach(k=>{if(g(k))parts.push(k.charAt(0).toUpperCase()+k.slice(1)+': '+g(k));});
+  const payload={
+    name:g('name'), phone:g('phone'), email:g('email'),
+    course_interest:g('course_interest'), message:parts.join(' | ')
+  };
+  btn.disabled=true; btn.textContent='Submitting…';
+  try{
+    const r=await fetch('/api/enquiry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'Failed');
+    toast('Thanks! Your enquiry has been received.');
+    f.reset();
+  }catch(err){ toast(err.message,true); }
+  finally{ btn.disabled=false; btn.textContent='Submit'; }
+});
+</script>
+</body>
+</html>

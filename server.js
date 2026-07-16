@@ -139,11 +139,33 @@ app.use('/api/tickets',      require('./routes/tickets'));
 // ── END HOLIDAYS ─────────────────────────────────────────────────────────────
 
 // Serve static assets; force HTML to always revalidate so clients never run a stale SPA build.
+// index:false so "/" is NOT auto-served as index.html — the root is the public landing page.
 app.use(express.static(path.join(__dirname, 'public'), {
+  index: false,
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
   }
 }));
+// ── Public marketing pages ───────────────────────────────────────────────────
+// Explicit routes so clean URLs serve the static marketing pages instead of
+// falling through to the SPA shell below. "/" is the public landing page;
+// the ERP login lives on its own route (/login) handled by the SPA shell.
+const marketingPages = {
+  '/':                 'landing.html',
+  '/home':             'landing.html',
+  '/landing':          'landing.html',
+  '/programs':         'programs.html',
+  '/enquiry':          'contact.html',
+  '/referral-program': 'referral.html',
+};
+Object.entries(marketingPages).forEach(([route, file]) => {
+  app.get(route, (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(__dirname, 'public', file));
+  });
+});
+// ── END marketing pages ───────────────────────────────────────────────────────
+
 // Deep links (e.g. /students) fall through to the SPA shell.
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');

@@ -7,27 +7,32 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="favicon.png">
 <link rel="stylesheet" href="styles.css">
+<!-- Marketing brand fonts (used by the sign-in screen to match the public site) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <script src="jsQR.js"></script>
 </head>
 <body>
 
-<div id="login-screen" style="position:fixed;inset:0;background:linear-gradient(135deg,#1e1b4b,#4f46e5);display:flex;align-items:center;justify-content:center;z-index:9999">
-  <div id="login-card" style="background:#fff;width:420px;border-radius:16px;padding:40px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">
-    <div style="text-align:center;margin-bottom:28px">
-      <div style="font-size:36px;margin-bottom:8px">🎓</div>
-      <div style="font-size:24px;font-weight:800;color:#1e1b4b">Rooman ERP</div>
-      <div style="font-size:13px;color:#6b7280;margin-top:4px">Student Management System</div>
+<div id="login-screen" style="position:fixed;inset:0;background:#f6f7fb;background-image:radial-gradient(1000px 540px at 50% -140px,#efeaff,transparent 60%);display:flex;align-items:center;justify-content:center;z-index:9999;font-family:'DM Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:24px">
+  <div id="login-card" style="background:#fff;width:100%;max-width:420px;border:1px solid #e6e8f0;border-radius:22px;padding:40px 36px;box-shadow:0 18px 50px rgba(30,27,75,.12)">
+    <div style="text-align:center;margin-bottom:26px">
+      <img src="/logo.png" alt="Rooman" style="height:38px;width:auto;margin:0 auto 16px;display:block">
+      <div style="font-family:'Instrument Serif',Georgia,serif;font-size:40px;line-height:1.05;letter-spacing:-.01em;color:#0f172a">Welcome back</div>
+      <div style="font-size:14px;color:#64748b;margin-top:6px">Sign in to the Rooman ERP</div>
     </div>
-    <div id="login-error" style="display:none;background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px;text-align:center">Invalid credentials. Please try again.</div>
-    <div style="margin-bottom:14px">
-      <label style="display:block;font-size:13px;font-weight:500;color:#374151;margin-bottom:5px">Email Address</label>
-      <input type="email" id="login-email" placeholder="Enter your email" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;outline:none;font-family:inherit" onfocus="this.style.borderColor='#4f46e5'" onblur="this.style.borderColor='#d1d5db'">
+    <div id="login-error" style="display:none;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:11px 14px;border-radius:10px;font-size:13px;margin-bottom:16px;text-align:center">Invalid credentials. Please try again.</div>
+    <div style="margin-bottom:16px">
+      <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Email Address</label>
+      <input type="email" id="login-email" placeholder="you@rooman.com" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'">
     </div>
-    <div style="margin-bottom:22px">
-      <label style="display:block;font-size:13px;font-weight:500;color:#374151;margin-bottom:5px">Password</label>
-      <input type="password" id="login-password" placeholder="Enter your password" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;outline:none;font-family:inherit" onfocus="this.style.borderColor='#4f46e5'" onblur="this.style.borderColor='#d1d5db'" onkeydown="if(event.key==='Enter')doLogin()">
+    <div style="margin-bottom:24px">
+      <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Password</label>
+      <input type="password" id="login-password" placeholder="Your password" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'" onkeydown="if(event.key==='Enter')doLogin()">
     </div>
-    <button onclick="doLogin()" style="width:100%;padding:13px;background:#4f46e5;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;transition:background 0.15s" onmouseover="this.style.background='#3730a3'" onmouseout="this.style.background='#4f46e5'">Sign In</button>
+    <button onclick="doLogin()" style="width:100%;padding:14px;background:linear-gradient(90deg,#2563eb,#9333ea);color:#fff;border:none;border-radius:999px;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;transition:opacity .15s,transform .15s;box-shadow:0 10px 24px rgba(91,61,245,.28)" onmouseover="this.style.opacity='.92';this.style.transform='translateY(-1px)'" onmouseout="this.style.opacity='1';this.style.transform='none'">Sign In</button>
+    <div style="text-align:center;margin-top:22px;font-size:13.5px;color:#64748b">← <a href="/" style="color:#5b3df5;font-weight:600;text-decoration:none">Back to home</a></div>
   </div>
 
   <!-- Forced password change card (shown instead of login card when must_change_password is set) -->
@@ -2523,6 +2528,37 @@
   </div>
 </div>
 
+<!-- Center View Modal -->
+<div class="modal-overlay" id="modal-center-view">
+  <div class="modal-box">
+    <div class="modal-header"><h3 id="cv-title">Center Details</h3><button class="modal-close" onclick="closeModal('modal-center-view')">×</button></div>
+    <div class="modal-body">
+      <div class="info-grid" style="margin-bottom:14px">
+        <div class="info-item"><div class="lbl">Center Name</div><div class="val" id="cv-name"></div></div>
+        <div class="info-item"><div class="lbl">Code</div><div class="val" id="cv-code"></div></div>
+        <div class="info-item"><div class="lbl">City</div><div class="val" id="cv-city"></div></div>
+        <div class="info-item"><div class="lbl">State</div><div class="val" id="cv-state"></div></div>
+        <div class="info-item"><div class="lbl">Mode / Type</div><div class="val" id="cv-type"></div></div>
+        <div class="info-item"><div class="lbl">Tier</div><div class="val" id="cv-tier"></div></div>
+        <div class="info-item"><div class="lbl">Discount</div><div class="val" id="cv-discount"></div></div>
+        <div class="info-item"><div class="lbl">Active Batches</div><div class="val" id="cv-active-batches"></div></div>
+      </div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px">Bank Details</div>
+      <div class="info-grid">
+        <div class="info-item"><div class="lbl">Bank Name</div><div class="val" id="cv-bank-name"></div></div>
+        <div class="info-item"><div class="lbl">Account Name</div><div class="val" id="cv-bank-account-name"></div></div>
+        <div class="info-item"><div class="lbl">Account Number</div><div class="val" id="cv-bank-account-number"></div></div>
+        <div class="info-item"><div class="lbl">IFSC</div><div class="val" id="cv-bank-ifsc"></div></div>
+        <div class="info-item"><div class="lbl">UPI</div><div class="val" id="cv-bank-upi" style="word-break:break-all"></div></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-center-view')">Close</button>
+      <button class="btn btn-primary" id="cv-edit-btn" onclick="closeModal('modal-center-view');openAddCenterModal(_cvCurrentId)">Edit</button>
+    </div>
+  </div>
+</div>
+
 <!-- New Batch Modal -->
 <div class="modal-overlay" id="modal-new-batch">
   <div class="modal-box">
@@ -2533,7 +2569,7 @@
       <div class="form-group"><label class="form-label">Course *</label><select class="form-control" id="nb-course"><option value="">-- Select Course --</option></select></div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">Centre</label><select class="form-control" id="nb-center"><option value="">-- Select Centre --</option></select></div>
-        <div class="form-group"><label class="form-label">Total Hrs per Day</label><input type="number" class="form-control" id="nb-hours-per-day" value="3" min="1" max="10" oninput="recalcBatchSessions();syncBatchHoursFromTrainers()"></div>
+        <div class="form-group"><label class="form-label">Total Hrs per Day</label><input type="number" class="form-control" id="nb-hours-per-day" value="3" min="1" max="10" oninput="applyBatchHoursToTrainers();recalcBatchSessions();syncBatchHoursFromTrainers()"></div>
       </div>
       <div class="form-group">
         <label class="form-label">Module Scheduling</label>
@@ -2811,7 +2847,8 @@
       <div style="background:var(--gray-50);border-radius:8px;padding:12px;font-size:12px;color:var(--gray-600);margin-bottom:14px">
         <strong>Required columns:</strong> Name, Phone<br>
         <strong>Optional:</strong> Email, WhatsApp, Course, Source, Stage, Notes<br>
-        Supported: .xlsx, .xls, .csv
+        Supported: .xlsx, .xls, .csv<br>
+        <a href="#" onclick="downloadLeadSampleFile();return false;" style="display:inline-block;margin-top:8px;color:var(--primary);font-weight:600;text-decoration:none">&#11015; Download sample template</a>
       </div>
       <div class="form-group"><label class="form-label">Select File</label><input type="file" class="form-control" id="import-leads-file" accept=".xlsx,.xls,.csv"></div>
       <div id="import-leads-result" style="display:none;margin-top:10px;font-size:13px;padding:10px;border-radius:6px"></div>
@@ -6452,6 +6489,36 @@ function syncBatchHoursFromTrainers() {
   }
   if (error) { hint.style.color = 'var(--danger)'; hint.textContent = '⚠ ' + error; }
   return error;
+}
+
+// When the batch's Total Hrs per Day changes in SEQUENTIAL mode, each trainer
+// teaches that many hours a day — so push the new value onto every trainer row
+// (updating its hours and recomputing its slot end-time) instead of blocking the
+// save with a mismatch error. Parallel mode is left alone because there the
+// trainers' hours must add up to the total, which can't be auto-distributed.
+function applyBatchHoursToTrainers() {
+  const mode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
+  if (mode !== 'sequential') return;
+  const total = parseFloat(document.getElementById('nb-hours-per-day')?.value || '') || 0;
+  if (!total) return;
+  syncModuleTrainerStateFromDom();
+  let changed = false;
+  for (const row of _mtState) {
+    if (!row.trainer_id) continue;
+    if (String(row.hours) !== String(total)) { row.hours = String(total); changed = true; }
+    const slot = row.time_slot || '';
+    const start = slot.includes('-') ? slot.split('-')[0] : slot;
+    if (start && /^\d{2}:\d{2}$/.test(start)) {
+      const [h, m] = start.split(':').map(Number);
+      const endTotal = h * 60 + m + Math.round(total * 60);
+      const end = endTotal < 24 * 60
+        ? String(Math.floor(endTotal / 60)).padStart(2, '0') + ':' + String(endTotal % 60).padStart(2, '0')
+        : '23:59';
+      const newSlot = start + '-' + end;
+      if (row.time_slot !== newSlot) { row.time_slot = newSlot; changed = true; }
+    }
+  }
+  if (changed) renderModuleTrainerRows();
 }
 
 // End time = start time + hours per day (falls back to the batch's Hours per Day)
@@ -11593,6 +11660,30 @@ function openImportLeadsModal() {
   openModal('modal-import-leads');
 }
 
+// Builds a ready-to-fill CSV template with the exact columns the importer reads
+// (Name, Phone are required; the rest optional) plus two example rows, and downloads
+// it. CSV is one of the supported formats and opens directly in Excel.
+function downloadLeadSampleFile() {
+  const headers = ['Name','Phone','Email','WhatsApp','Course','Source','Stage','Notes'];
+  const sampleRows = [
+    ['Rahul Sharma','9876543210','rahul@example.com','9876543210','Full Stack Development','Website','enquiry','Interested in weekend batch'],
+    ['Priya Nair','9812345678','priya@example.com','','Data Science','Walk-in','enquiry','Wants a call back after 6 PM']
+  ];
+  const esc = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s; };
+  const csv = [headers, ...sampleRows].map(r => r.map(esc).join(',')).join('\r\n');
+  // Prepend BOM so Excel opens UTF-8 correctly
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'leads-import-template.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (typeof toast === 'function') toast('Sample template downloaded — fill it in and upload', 'info');
+}
+
 async function importLeadsFile() {
   const fileInput = document.getElementById('import-leads-file');
   if(!fileInput||!fileInput.files[0]) { toast('Please select a file','error'); return; }
@@ -11872,6 +11963,7 @@ function renderCenterRows(centers) {
     +'<td>'+badge(c.type||'offline','bb')+'</td>'
     +'<td>'+(c.active_batches||0)+'</td>'
     +'<td style="white-space:nowrap">'
+    +'<button class="btn btn-primary btn-sm" onclick="viewCenter('+c.id+')">View</button> '
     +'<button class="btn btn-outline btn-sm" onclick="openAddCenterModal('+c.id+')">Edit</button> '
     +(c.active_batches>0?'<span style="font-size:11px;color:var(--gray-400)">In use</span>':'<button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteSingleCenter('+c.id+')">Del</button>')
     +'</td></tr>'
@@ -11941,6 +12033,32 @@ function autoFillCenterCode(name) {
   const seq=String((Array.isArray(_allCenters)?_allCenters.length:0)+1).padStart(3,'0');
   const code=_codePrefixFromName(name)+_codeDatePart()+seq;
   const el=document.getElementById('center-code'); if(el) el.value=code;
+}
+
+// Read-only details view for a center — shows the complete record without
+// entering the Edit form. An Edit button in the footer switches to editing.
+let _cvCurrentId=null;
+function viewCenter(id) {
+  const c=_allCenters.find(x=>x.id===id);
+  if(!c){toast('Center not found','error');return;}
+  _cvCurrentId=id;
+  const set=(elId,val)=>{const el=document.getElementById(elId);if(el)el.textContent=(val==null||val==='')?'--':val;};
+  set('cv-title',(c.name||'Center')+' — Details');
+  set('cv-name',c.name);
+  set('cv-code',c.code);
+  set('cv-city',c.city);
+  set('cv-state',c.state);
+  set('cv-type',(c.type||'offline').split('+').map(m=>m.charAt(0).toUpperCase()+m.slice(1)).join(' + '));
+  set('cv-tier',c.tier);
+  const dv=(c.discount_value!=null&&c.discount_value!=='')?c.discount_value:null;
+  set('cv-discount', dv==null?'--':(c.discount_type==='amount'?('₹'+dv):(dv+'%')));
+  set('cv-active-batches',c.active_batches||0);
+  set('cv-bank-name',c.bank_name);
+  set('cv-bank-account-name',c.bank_account_name);
+  set('cv-bank-account-number',c.bank_account_number);
+  set('cv-bank-ifsc',c.bank_ifsc);
+  set('cv-bank-upi',c.bank_upi);
+  openModal('modal-center-view');
 }
 
 function openAddCenterModal(editId) {
