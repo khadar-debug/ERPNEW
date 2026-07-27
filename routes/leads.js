@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { checkFieldEdits } = require('../middleware/perm');
 const notify = require('../notifications');
 const router = express.Router();
 router.use(authenticate);
@@ -9,11 +10,113 @@ router.use(authenticate);
 async function logActivity(lead_id, type, note, user_id) {
   try { await db.prepare('INSERT INTO lead_activities (lead_id,type,note,created_by) VALUES (?,?,?,?)').run(lead_id, type, note, user_id); } catch(e) {}
 }
+// Lead visibility: admins see every lead; any other user sees only leads
+// assigned to them (their user id in leads.assigned_to).
+function isAdmin(req) { return !!(req.user && req.user.role === 'admin'); }
+function ownsLead(req, lead) { return isAdmin(req) || (lead && String(lead.assigned_to) === String(req.user.id)); }
 
 // ── multer + xlsx (optional — graceful degradation if not installed) ──────────
 let multer, XLSX;
 try { multer = require('multer'); XLSX = require('xlsx'); } catch(e) {}
 const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { fileSize: 5*1024*1024 } }) : null;
+
+// ── Custom fields (admin-defined extra fields on leads) ───────────────────────
+const path = require('path');
+const fs = require('fs');
+const CF_DIR = path.join(__dirname, '..', 'public', 'uploads', 'lead-fields');
+try { fs.mkdirSync(CF_DIR, { recursive: true }); } catch(e) {}
+const cfUpload = multer ? multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, CF_DIR),
+    filename: (req, file, cb) => {
+      const safe = String(file.originalname || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(-60);
+      cb(null, Date.now() + '-' + Math.round(Math.random()*1e6) + '-' + safe);
+    }
+  }),
+  limits: { fileSize: 15*1024*1024 }
+}) : null;
+
+const CF_TYPES = ['text','textarea','number','date','dropdown','checkbox','file'];
+function slugify(s) {
+  return String(s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';
+}
+function parseOptions(v) {
+  if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) {
+    try { const j = JSON.parse(v); if (Array.isArray(j)) return j.map(x => String(x).trim()).filter(Boolean); } catch(e) {}
+    return v.split(/[\n,]/).map(x => x.trim()).filter(Boolean);
+  }
+  return [];
+}
+function shapeField(row) {
+  return {
+    id: row.id, field_key: row.field_key, label: row.label, type: row.type,
+    options: parseOptions(row.options), required: !!row.required,
+    placeholder: row.placeholder || '', default_value: row.default_value || '',
+    sort_order: row.sort_order || 0, active: row.active !== false
+  };
+}
+
+// List active custom fields — any authenticated user (needed to render forms).
+router.get('/custom-fields', async (req, res) => {
+  try {
+    const rows = await db.prepare('SELECT * FROM lead_custom_fields WHERE active IS NOT FALSE ORDER BY sort_order ASC, id ASC').all();
+    res.json(rows.map(shapeField));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Create a custom field (admin only).
+router.post('/custom-fields', requireRole('admin'), async (req, res) => {
+  try {
+    const { label, type, options, required, placeholder, default_value } = req.body;
+    if (!label || !String(label).trim()) return res.status(400).json({ error: 'Field title is required' });
+    const t = CF_TYPES.includes(type) ? type : 'text';
+    const opts = parseOptions(options);
+    if (t === 'dropdown' && opts.length === 0) return res.status(400).json({ error: 'Dropdown fields need at least one option' });
+    // Unique key from the label.
+    let base = slugify(label), key = base, n = 1;
+    while (await db.prepare('SELECT id FROM lead_custom_fields WHERE field_key=?').get(key)) key = base + '_' + (++n);
+    const maxo = (await db.prepare('SELECT COALESCE(MAX(sort_order),0)+1 as n FROM lead_custom_fields').get()).n;
+    const r = await db.prepare('INSERT INTO lead_custom_fields (field_key,label,type,options,required,placeholder,default_value,sort_order,active) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(key, String(label).trim(), t, JSON.stringify(opts), !!required, placeholder||null, default_value||null, maxo, true);
+    res.status(201).json({ id: r.lastInsertRowid, field_key: key, message: 'Custom field created' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Update a custom field (admin only).
+router.put('/custom-fields/:id', requireRole('admin'), async (req, res) => {
+  try {
+    const { label, type, options, required, placeholder, default_value, sort_order, active } = req.body;
+    const t = (type && CF_TYPES.includes(type)) ? type : null;
+    const opts = (options !== undefined) ? JSON.stringify(parseOptions(options)) : null;
+    await db.prepare(`UPDATE lead_custom_fields SET
+      label=COALESCE(?,label), type=COALESCE(?,type), options=COALESCE(?,options),
+      required=COALESCE(?,required), placeholder=COALESCE(?,placeholder), default_value=COALESCE(?,default_value),
+      sort_order=COALESCE(?,sort_order), active=COALESCE(?,active) WHERE id=?`)
+      .run(label ? String(label).trim() : null, t, opts,
+        (required === undefined ? null : !!required), (placeholder === undefined ? null : (placeholder||'')),
+        (default_value === undefined ? null : (default_value||'')),
+        (sort_order === undefined ? null : sort_order), (active === undefined ? null : !!active), req.params.id);
+    res.json({ message: 'Custom field updated' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Delete a custom field (admin only). Existing lead values are left untouched.
+router.delete('/custom-fields/:id', requireRole('admin'), async (req, res) => {
+  try {
+    await db.prepare('DELETE FROM lead_custom_fields WHERE id=?').run(req.params.id);
+    res.json({ message: 'Custom field deleted' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Upload a file for a file-type custom field. Returns a public URL.
+router.post('/custom-fields/upload',
+  cfUpload ? cfUpload.single('file') : (req, res) => res.status(503).json({ error: 'File upload unavailable' }),
+  async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    res.json({ url: '/uploads/lead-fields/' + req.file.filename, name: req.file.originalname });
+  }
+);
 
 // ── GET /leads ────────────────────────────────────────────────────────────────
 router.get('/', async (req, res) => {
@@ -21,6 +124,7 @@ router.get('/', async (req, res) => {
     const { stage } = req.query;
     let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id WHERE 1=1`;
     const params = [];
+    if (!isAdmin(req)) { q += ' AND l.assigned_to=?'; params.push(req.user.id); }
     if (stage) { q += ' AND l.stage=?'; params.push(stage); }
     q += ' ORDER BY l.created_at DESC';
     res.json(await db.prepare(q).all(...params));
@@ -32,10 +136,200 @@ router.get('/pipeline', async (req, res) => {
   try {
     const stages = ['enquiry','lead','hot-lead','converted'];
     const result = {};
-    for (const s of stages) { result[s] = (await db.prepare('SELECT COUNT(*) as c FROM leads WHERE stage=?').get(s)).c; }
-    result.total = Object.values(result).reduce((a,b) => a+b, 0);
+    const scope = isAdmin(req) ? '' : ' AND assigned_to=?';
+    for (const s of stages) {
+      const p = isAdmin(req) ? [s] : [s, req.user.id];
+      result[s] = Number((await db.prepare('SELECT COUNT(*) as c FROM leads WHERE stage=?' + scope).get(...p)).c) || 0;
+    }
+    result.total = stages.reduce((a, s) => a + (result[s] || 0), 0);
     result.conversion_rate = result.total > 0 ? Math.round((result['converted']/result.total)*100) : 0;
     res.json(result);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Mass Transfer (admin only) ───────────────────────────────────────────────
+// Reassign the owner (counsellor) of many leads at once, Zoho-style.
+// Whitelisted filter fields → real columns (guards against SQL injection).
+const MT_FIELDS = {
+  owner: "COALESCE(u.name,'Unassigned')",
+  name: 'l.name', email: 'l.email', phone: 'l.phone',
+  course: 'l.course_interest', source: 'l.source', stage: 'l.stage',
+  created: 'l.created_at', last_contact: 'l.last_contact', next_contact: 'l.next_contact'
+};
+const MT_DATE_FIELDS = new Set(['created', 'last_contact', 'next_contact']);
+function buildMtWhere(from_user_id, conditions, params) {
+  let sql = ' WHERE 1=1';
+  // Owner filter: 'unassigned' → no owner; a numeric id → that owner; blank → any owner.
+  if (from_user_id === 'unassigned' || from_user_id === 'null') {
+    sql += ' AND l.assigned_to IS NULL';
+  } else if (from_user_id !== undefined && from_user_id !== null && String(from_user_id).trim() !== '') {
+    sql += ' AND l.assigned_to=?'; params.push(Number(from_user_id));
+  }
+  for (const c of (Array.isArray(conditions) ? conditions : [])) {
+    const col = MT_FIELDS[c && c.field];
+    if (!col) continue;
+    const op = c.op, val = c.value;
+    if (val === undefined || val === null || String(val).trim() === '') continue;
+    const isDate = MT_DATE_FIELDS.has(c.field);
+    // Date operators only apply to date columns; guards against casting text to date.
+    if (op === 'before' || op === 'after' || op === 'on') {
+      if (!isDate) continue;
+      if (op === 'before')     { sql += ' AND ' + col + '::date < ?'; params.push(val); }
+      else if (op === 'after') { sql += ' AND ' + col + '::date > ?'; params.push(val); }
+      else                     { sql += ' AND ' + col + '::date = ?'; params.push(val); }
+    }
+    else if (op === 'is')      { sql += ' AND ' + col + '=?'; params.push(val); }
+    else if (op === 'is_not')  { sql += ' AND (' + col + ' IS NULL OR ' + col + '!=?)'; params.push(val); }
+    else if (op === 'contains'){ sql += ' AND ' + col + ' ILIKE ?'; params.push('%' + val + '%'); }
+    else if (op === 'starts')  { sql += ' AND ' + col + ' ILIKE ?'; params.push(val + '%'); }
+  }
+  // Converted leads are closed deals (enrolled) — hide them from mass transfer
+  // unless the admin explicitly filters on stage.
+  const hasStageCond = (Array.isArray(conditions) ? conditions : [])
+    .some(c => c && c.field === 'stage' && c.value != null && String(c.value).trim() !== '');
+  if (!hasStageCond) {
+    sql += " AND (l.stage IS NULL OR l.stage != 'converted')";
+  }
+  return sql;
+}
+
+// POST /leads/mass-transfer/search — preview leads matching owner + criteria
+router.post('/mass-transfer/search', requireRole('admin'), async (req, res) => {
+  try {
+    const { from_user_id, conditions, limit } = req.body || {};
+    const params = [];
+    let q = 'SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id';
+    q += buildMtWhere(from_user_id, conditions, params);
+    q += ' ORDER BY l.created_at DESC';
+    const cap = Math.min(Math.max(parseInt(limit, 10) || 1000, 1), 2000);
+    q += ' LIMIT ' + cap;
+    const rows = await db.prepare(q).all(...params);
+    res.json({ count: rows.length, leads: rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /leads/mass-transfer — reassign selected leads to a new counsellor
+router.post('/mass-transfer', requireRole('admin'), async (req, res) => {
+  try {
+    const { to_user_id, ids } = req.body || {};
+    if (!to_user_id) return res.status(400).json({ error: 'Select a counsellor to transfer to.' });
+    if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'No leads selected.' });
+    const cleanIds = [...new Set(ids.map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0))];
+    if (!cleanIds.length) return res.status(400).json({ error: 'No valid leads selected.' });
+    const target = await db.prepare('SELECT id, name FROM users WHERE id=?').get(Number(to_user_id));
+    if (!target) return res.status(400).json({ error: 'Target counsellor not found.' });
+    // cleanIds are validated positive integers, so inlining them is injection-safe.
+    await db.prepare('UPDATE leads SET assigned_to=? WHERE id IN (' + cleanIds.join(',') + ')').run(Number(to_user_id));
+    for (const id of cleanIds) {
+      logActivity(id, 'transfer', 'Lead transferred to ' + target.name + ' (mass transfer)', req.user.id);
+    }
+    res.json({ transferred: cleanIds.length, to: target.name });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Bulk actions on selected leads (Mass Update / Mass Convert) ──────────────
+// Whitelisted fields the bulk-update endpoint is allowed to set. Any other
+// field name in the request is ignored (guards against arbitrary column writes).
+const BULK_UPDATE_FIELDS = {
+  stage:           { col: 'stage',           label: 'Lead Stage' },
+  source:          { col: 'source',          label: 'Source' },
+  course_interest: { col: 'course_interest', label: 'Course' },
+  next_contact:    { col: 'next_contact',    label: 'Next Follow-up' },
+};
+
+// Sanitise an incoming id list into unique positive integers.
+function cleanLeadIds(ids) {
+  return [...new Set((Array.isArray(ids) ? ids : []).map(x => Number(x)).filter(x => Number.isInteger(x) && x > 0))];
+}
+
+// POST /leads/bulk-update — set ONE field on many leads at once.
+// Body: { field, value, ids }.  Used by both "Mass Update" and "Mass Convert"
+// (which simply sends field='stage', value='converted').
+router.post('/bulk-update', async (req, res) => {
+  try {
+    const { field, value, ids } = req.body || {};
+    const def = BULK_UPDATE_FIELDS[field];
+    if (!def) return res.status(400).json({ error: 'That field cannot be bulk-updated.' });
+    if (value === undefined || value === null || String(value).trim() === '')
+      return res.status(400).json({ error: 'Please provide a value to set.' });
+    const cleanIds = cleanLeadIds(ids);
+    if (!cleanIds.length) return res.status(400).json({ error: 'No leads selected.' });
+
+    // Non-admins may only touch leads they own.
+    let scoped = cleanIds;
+    if (!isAdmin(req)) {
+      const owned = await db.prepare('SELECT id FROM leads WHERE assigned_to=? AND id IN (' + cleanIds.join(',') + ')').all(req.user.id);
+      scoped = owned.map(r => Number(r.id));
+    }
+    if (!scoped.length) return res.status(403).json({ error: 'You can only update leads assigned to you.' });
+
+    // Read previous stage values first so we can log accurate stage-change notes.
+    const prevRows = def.col === 'stage'
+      ? await db.prepare('SELECT id, stage FROM leads WHERE id IN (' + scoped.join(',') + ')').all()
+      : [];
+    const prevStage = {}; for (const r of prevRows) prevStage[r.id] = r.stage;
+
+    const val = String(value);
+    // def.col is from the whitelist and scoped ids are validated integers → safe to inline.
+    await db.prepare('UPDATE leads SET "' + def.col + '"=?, last_contact=to_char(CURRENT_DATE,\'YYYY-MM-DD\') WHERE id IN (' + scoped.join(',') + ')').run(val);
+
+    for (const id of scoped) {
+      if (def.col === 'stage') {
+        if (prevStage[id] !== val) await logActivity(id, 'stage_change', 'Stage changed: ' + prevStage[id] + ' → ' + val + ' (bulk)', req.user.id);
+      } else {
+        await logActivity(id, 'update', def.label + ' set to "' + val + '" (bulk)', req.user.id);
+      }
+    }
+    res.json({ updated: scoped.length, skipped: cleanIds.length - scoped.length, field: def.label });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /leads/bulk-email — send one templated email per selected lead.
+// Body: { template_id, ids }.  Enforces a per-day send cap (EMAIL_DAILY_CAP,
+// default 300) counted from email_tracking so a mass send can't blow the quota.
+router.post('/bulk-email', async (req, res) => {
+  try {
+    const { template_id, ids } = req.body || {};
+    const cleanIds = cleanLeadIds(ids);
+    if (!cleanIds.length) return res.status(400).json({ error: 'No leads selected.' });
+    const tpl = await db.prepare('SELECT * FROM email_templates WHERE id=?').get(Number(template_id));
+    if (!tpl) return res.status(400).json({ error: 'Pick an email template to send.' });
+
+    // Scope to owned leads for non-admins.
+    let where = 'id IN (' + cleanIds.join(',') + ')';
+    const params = [];
+    if (!isAdmin(req)) { where += ' AND assigned_to=?'; params.push(req.user.id); }
+    const leads = await db.prepare('SELECT * FROM leads WHERE ' + where).all(...params);
+
+    // Daily cap check.
+    const cap = Math.max(parseInt(process.env.EMAIL_DAILY_CAP, 10) || 300, 1);
+    const sentToday = Number((await db.prepare("SELECT COUNT(*) AS c FROM email_tracking WHERE substr(sent_at,1,10)=to_char(CURRENT_DATE,'YYYY-MM-DD')").get()).c) || 0;
+    const remaining = cap - sentToday;
+    if (remaining <= 0) return res.status(429).json({ error: 'Daily email limit reached (' + cap + '/day). Try again tomorrow.' });
+
+    const crypto = require('crypto');
+    const base = (process.env.PUBLIC_BASE_URL || req.headers.origin || (req.protocol + '://' + req.get('host'))).replace(/\/$/, '');
+    let sent = 0, failed = 0, noEmail = 0, capped = 0;
+    for (const l of leads) {
+      if (sent >= remaining) { capped++; continue; }
+      if (!l.email) { noEmail++; continue; }
+      const trackUuid = crypto.randomUUID();
+      let html = `<p>Dear ${l.name},</p>${tpl.body || ''}<br><p>— Rooman Technologies</p>`;
+      html = html.replace(/href="(https?:\/\/[^"]+)"/g, (m, u) =>
+        'href="' + base + '/api/track/email/click/' + trackUuid + '?u=' + encodeURIComponent(u) + '"');
+      html += `<img src="${base}/api/track/email/open/${trackUuid}" width="1" height="1" style="display:none" alt="">`;
+      const bodyText = String(tpl.body || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 3000);
+      try {
+        await db.prepare("INSERT INTO email_tracking (uuid, lead_id, subject, body, sent_at) VALUES (?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))").run(trackUuid, l.id, tpl.subject, bodyText);
+      } catch (e) { /* tracking best-effort */ }
+      const result = await notify.sendEmail(l.email, tpl.subject, html);
+      if (result.skipped) return res.status(400).json({ error: 'Email is not configured (missing SMTP credentials).' });
+      if (result.error) { failed++; continue; }
+      await logActivity(l.id, 'email', 'Email: ' + tpl.subject + ' (mass email)', req.user.id);
+      await db.prepare("UPDATE leads SET last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD') WHERE id=?").run(l.id);
+      sent++;
+    }
+    res.json({ sent, failed, noEmail, capped, remaining: Math.max(remaining - sent, 0), cap });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -43,8 +337,12 @@ router.get('/pipeline', async (req, res) => {
 router.get('/overdue-followup', async (req, res) => {
   try {
     const cutoff = new Date(Date.now() - 3*24*60*60*1000).toISOString().split('T')[0];
-    const rows = await db.prepare(`SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id
-      WHERE l.stage NOT IN ('converted') AND (l.last_contact IS NULL OR l.last_contact < ?) ORDER BY l.last_contact`).all(cutoff);
+    const params = [cutoff];
+    let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id
+      WHERE l.stage NOT IN ('converted') AND (l.last_contact IS NULL OR l.last_contact < ?)`;
+    if (!isAdmin(req)) { q += ' AND l.assigned_to=?'; params.push(req.user.id); }
+    q += ' ORDER BY l.last_contact';
+    const rows = await db.prepare(q).all(...params);
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -62,6 +360,7 @@ router.get('/:id', async (req, res) => {
   try {
     const l = await db.prepare(`SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id WHERE l.id=?`).get(req.params.id);
     if (!l) return res.status(404).json({ error: 'Lead not found' });
+    if (!ownsLead(req, l)) return res.status(403).json({ error: 'You can only view leads assigned to you' });
     res.json(l);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -69,6 +368,9 @@ router.get('/:id', async (req, res) => {
 // ── GET /leads/:id/activities ─────────────────────────────────────────────────
 router.get('/:id/activities', async (req, res) => {
   try {
+    const lead = await db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!ownsLead(req, lead)) return res.status(403).json({ error: 'You can only view leads assigned to you' });
     const rows = await db.prepare(`SELECT a.*, u.name as created_by_name FROM lead_activities a
       LEFT JOIN users u ON a.created_by=u.id WHERE a.lead_id=? ORDER BY a.created_at DESC LIMIT 50`).all(req.params.id);
     res.json(rows);
@@ -78,11 +380,30 @@ router.get('/:id/activities', async (req, res) => {
 // ── POST /leads ───────────────────────────────────────────────────────────────
 router.post('/', async (req, res) => {
   try {
-    const { name, phone, email, whatsapp, course_interest, source, stage, assigned_to, notes, next_contact } = req.body;
+    const { name, phone, email, whatsapp, course_interest, source, stage, assigned_to, notes, next_contact,
+      salutation, first_name, last_name, highest_qualification, city_district, referred_by, training_centre, custom_data } = req.body;
     if (!name) return res.status(400).json({ error: 'Name is required' });
+    const customJson = (custom_data && typeof custom_data === 'object') ? JSON.stringify(custom_data) : (typeof custom_data === 'string' ? custom_data : null);
+
+    // Enforce Mobile + Email uniqueness (same normalisation as import/PUT).
+    const normEmail = (v) => String(v == null ? '' : v).trim().toLowerCase();
+    const normPhone = (v) => { const d = String(v == null ? '' : v).replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
+    const wantEmail = normEmail(email);
+    const wantPhone = normPhone(phone);
+    if (wantEmail || wantPhone) {
+      const existing = await db.prepare('SELECT email, phone FROM leads').all();
+      if (wantEmail && existing.some(o => normEmail(o.email) === wantEmail)) {
+        return res.status(409).json({ error: 'A lead already exists with this email address.' });
+      }
+      if (wantPhone && existing.some(o => normPhone(o.phone) === wantPhone)) {
+        return res.status(409).json({ error: 'A lead already exists with this mobile number.' });
+      }
+    }
+
     const today = new Date().toISOString().slice(0,10);
-    const r = await db.prepare('INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,next_contact) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(name, phone||null, email||null, whatsapp||null, course_interest||null, source||'walk-in', stage||'enquiry', assigned_to||req.user.id, notes||null, today, next_contact||null);
+    const r = await db.prepare("INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,next_contact,salutation,first_name,last_name,highest_qualification,city_district,referred_by,training_centre,custom_data,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))")
+      .run(name, phone||null, email||null, whatsapp||null, course_interest||null, source||'walk-in', stage||'enquiry', assigned_to||req.user.id, notes||null, today, next_contact||null,
+        salutation||null, first_name||null, last_name||null, highest_qualification||null, city_district||null, referred_by||null, training_centre||null, customJson);
     res.status(201).json({ id: r.lastInsertRowid, message: 'Lead created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -96,23 +417,92 @@ router.post('/import',
       const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      let created = 0; const errors = [];
+      if (!rows.length) return res.status(400).json({ error: 'The file has no data rows.' });
+
+      // Normalise before comparing so "  A@B.com " == "a@b.com" and
+      // "+91 98765 43210" == "9876543210".
+      const normEmail = (v) => String(v == null ? '' : v).trim().toLowerCase();
+      // Strip non-digits, then reduce to the last 10 digits so the same Indian
+      // mobile matches regardless of a leading country code / trunk prefix
+      // ("+91 98765 43210", "919876543210", "09876543210" -> "9876543210").
+      const normPhone = (v) => {
+        const d = String(v == null ? '' : v).replace(/\D/g, '');
+        return d.length > 10 ? d.slice(-10) : d;
+      };
+
+      // Pass 1 — parse + basic validation. Nothing is written to the database
+      // unless the ENTIRE file passes: any missing name or any duplicate
+      // (email/phone) cancels the whole import so the user can fix the sheet
+      // and re-upload.
+      const parsed = [];
+      const errors = [];
+      for (const [i, row] of rows.entries()) {
+        const rowNo = i + 2; // +1 for the header row, +1 for 1-based row numbers
+        const name = String(row['Name']||row['name']||'').trim();
+        const phoneRaw = String(row['Phone']||row['phone']||row['Mobile']||row['mobile']||'').trim();
+        const emailRaw = String(row['Email']||row['email']||'').trim();
+        if (!name) errors.push('Row '+rowNo+': Name is required');
+        parsed.push({ rowNo, name, phoneRaw, emailRaw, email: normEmail(emailRaw), phone: normPhone(phoneRaw), row });
+      }
+
+      // Pass 2 — duplicate detection.
+      const duplicates = [];
+
+      // (a) Duplicates WITHIN the uploaded file. Blank email/phone is ignored
+      // (many leads legitimately have only one of the two).
+      const seenEmail = new Map(); // normalised email -> first row number
+      const seenPhone = new Map();
+      for (const p of parsed) {
+        if (p.email) {
+          if (seenEmail.has(p.email)) duplicates.push('Row '+p.rowNo+': duplicate email "'+p.emailRaw+'" (already on row '+seenEmail.get(p.email)+')');
+          else seenEmail.set(p.email, p.rowNo);
+        }
+        if (p.phone) {
+          if (seenPhone.has(p.phone)) duplicates.push('Row '+p.rowNo+': duplicate phone "'+p.phoneRaw+'" (already on row '+seenPhone.get(p.phone)+')');
+          else seenPhone.set(p.phone, p.rowNo);
+        }
+      }
+
+      // (b) Duplicates AGAINST leads already in the database (all owners).
+      const existing = await db.prepare('SELECT email, phone FROM leads').all();
+      const existEmail = new Set();
+      const existPhone = new Set();
+      for (const e of existing) {
+        const em = normEmail(e.email); if (em) existEmail.add(em);
+        const ph = normPhone(e.phone); if (ph) existPhone.add(ph);
+      }
+      for (const p of parsed) {
+        if (p.email && existEmail.has(p.email)) duplicates.push('Row '+p.rowNo+': email "'+p.emailRaw+'" already exists in leads');
+        if (p.phone && existPhone.has(p.phone)) duplicates.push('Row '+p.rowNo+': phone "'+p.phoneRaw+'" already exists in leads');
+      }
+
+      // Reject the whole file if anything is wrong — import NOTHING.
+      if (duplicates.length || errors.length) {
+        const parts = [];
+        if (duplicates.length) parts.push(duplicates.length+' duplicate'+(duplicates.length>1?'s':''));
+        if (errors.length) parts.push(errors.length+' invalid row'+(errors.length>1?'s':''));
+        return res.status(400).json({
+          error: 'Import cancelled — found '+parts.join(' and ')+'. Remove the duplicate email/phone entries and upload again. Nothing was imported.',
+          duplicates,
+          errors,
+          created: 0,
+        });
+      }
+
+      // Pass 3 — all clean, insert every row.
       const today = new Date().toISOString().slice(0,10);
       const insert = db.prepare('INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact) VALUES (?,?,?,?,?,?,?,?,?,?)');
-      for (const [i, row] of rows.entries()) {
-        const name = String(row['Name']||row['name']||'').trim();
-        if (!name) { errors.push('Row '+(i+2)+': Name required'); continue; }
-        const phone = String(row['Phone']||row['phone']||row['Mobile']||row['mobile']||'').trim();
-        try {
-          await insert.run(name, phone||null, row['Email']||row['email']||null, row['WhatsApp']||row['whatsapp']||null,
-            row['Course']||row['course_interest']||row['Course Interest']||null,
-            row['Source']||row['source']||'import',
-            (row['Stage']||row['stage']||'enquiry').toString().toLowerCase(),
-            req.user.id, row['Notes']||row['notes']||null, today);
-          created++;
-        } catch(e) { errors.push('Row '+(i+2)+': '+e.message); }
+      let created = 0;
+      for (const p of parsed) {
+        const row = p.row;
+        await insert.run(p.name, p.phoneRaw||null, p.emailRaw||null, row['WhatsApp']||row['whatsapp']||null,
+          row['Course']||row['course_interest']||row['Course Interest']||null,
+          row['Source']||row['source']||'import',
+          (row['Stage']||row['stage']||'enquiry').toString().toLowerCase(),
+          req.user.id, row['Notes']||row['notes']||null, today);
+        created++;
       }
-      res.json({ created, errors, message: created+' leads imported'+(errors.length ? ', '+errors.length+' skipped' : '') });
+      res.json({ created, errors: [], duplicates: [], message: created+' lead'+(created!==1?'s':'')+' imported successfully' });
     } catch (e) { res.status(500).json({ error: e.message }); }
   }
 );
@@ -120,16 +510,51 @@ router.post('/import',
 // ── PUT /leads/:id ────────────────────────────────────────────────────────────
 router.put('/:id', async (req, res) => {
   try {
-    const { name, phone, email, whatsapp, course_interest, source, stage, notes, assigned_to, next_contact } = req.body;
-    const prev = await db.prepare('SELECT stage FROM leads WHERE id=?').get(req.params.id);
+    const { name, phone, email, whatsapp, course_interest, source, stage, notes, assigned_to, next_contact,
+      salutation, first_name, last_name, highest_qualification, city_district, referred_by, training_centre, custom_data } = req.body;
+    const prev = await db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
+    if (!prev) return res.status(404).json({ error: 'Lead not found' });
+    // Field-level Edit vs Update: filling a blank field needs Update Enquiry,
+    // changing a field that already has a value needs Edit Enquiry (admins pass).
+    const _leadChanges = { name, phone, email, whatsapp, course_interest, source, stage, notes,
+      assigned_to, next_contact, salutation, first_name, last_name, highest_qualification,
+      city_district, referred_by, training_centre };
+    const _fp = await checkFieldEdits(req.user.role, { edit: 'edit_leads', update: 'update_leads' }, prev, _leadChanges);
+    if (!_fp.ok) return res.status(403).json({ error: _fp.error });
+    const customJson = (custom_data && typeof custom_data === 'object') ? JSON.stringify(custom_data) : (typeof custom_data === 'string' ? custom_data : null);
+
+    // Enforce Mobile + Email uniqueness: block if another lead already uses the
+    // same email/phone. Normalise the same way the import does so
+    // "+91 98765 43210" == "9876543210" and " A@B.com " == "a@b.com".
+    const normEmail = (v) => String(v == null ? '' : v).trim().toLowerCase();
+    const normPhone = (v) => { const d = String(v == null ? '' : v).replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
+    const wantEmail = normEmail(email);
+    const wantPhone = normPhone(phone);
+    if (wantEmail || wantPhone) {
+      const others = await db.prepare('SELECT email, phone FROM leads WHERE id<>?').all(req.params.id);
+      if (wantEmail && others.some(o => normEmail(o.email) === wantEmail)) {
+        return res.status(409).json({ error: 'Another lead already uses this email address.' });
+      }
+      if (wantPhone && others.some(o => normPhone(o.phone) === wantPhone)) {
+        return res.status(409).json({ error: 'Another lead already uses this mobile number.' });
+      }
+    }
+
     await db.prepare(`UPDATE leads SET
       name=COALESCE(?,name), phone=COALESCE(?,phone), email=COALESCE(?,email),
       whatsapp=COALESCE(?,whatsapp), course_interest=COALESCE(?,course_interest),
       source=COALESCE(?,source), stage=COALESCE(?,stage), notes=COALESCE(?,notes),
       assigned_to=COALESCE(?,assigned_to), next_contact=COALESCE(?,next_contact),
-      last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD') WHERE id=?`
+      salutation=COALESCE(?,salutation), first_name=COALESCE(?,first_name), last_name=COALESCE(?,last_name),
+      highest_qualification=COALESCE(?,highest_qualification), city_district=COALESCE(?,city_district),
+      referred_by=COALESCE(?,referred_by), training_centre=COALESCE(?,training_centre),
+      custom_data=COALESCE(?,custom_data),
+      last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD'),
+      updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?`
     ).run(name||null,phone||null,email||null,whatsapp||null,course_interest||null,
-          source||null,stage||null,notes||null,assigned_to||null,next_contact||null,req.params.id);
+          source||null,stage||null,notes||null,assigned_to||null,next_contact||null,
+          salutation||null,first_name||null,last_name||null,highest_qualification||null,
+          city_district||null,referred_by||null,training_centre||null,customJson,req.params.id);
     if (stage && prev && prev.stage !== stage) await logActivity(req.params.id,'stage_change','Stage changed: '+prev.stage+' → '+stage, req.user.id);
     res.json({ message: 'Lead updated' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -152,16 +577,42 @@ router.post('/:id/call', async (req, res) => {
     if (!l) return res.status(404).json({ error: 'Lead not found' });
     if (!l.phone) return res.status(400).json({ error: 'No phone number' });
     const sid=process.env.EXOTEL_SID, key=process.env.EXOTEL_API_KEY, token=process.env.EXOTEL_API_TOKEN;
-    const callerId=process.env.EXOTEL_CALLER_ID, subdomain=process.env.EXOTEL_SUBDOMAIN||'api.exotel.com';
-    if (!sid||!key||!token||!callerId) {
+    const subdomain=process.env.EXOTEL_SUBDOMAIN||'api.exotel.com';
+    if (!sid||!key||!token) {
       await logActivity(l.id,'call','Call attempted (Exotel not configured)',req.user.id);
       return res.status(400).json({ error: 'Exotel not configured. Set credentials in Settings → Integrations.' });
     }
+    // Agent-first routing: Exotel rings the CALLING user's OWN phone first (the
+    // "From" leg), pulled automatically from their profile, then dials the lead.
+    const me = await db.prepare('SELECT phone FROM users WHERE id=?').get(req.user.id);
+    const agentRaw = me && me.phone ? String(me.phone) : '';
+    if (!agentRaw) {
+      await logActivity(l.id,'call','Call attempted (no phone on caller profile)',req.user.id);
+      return res.status(400).json({ error: 'Your profile has no phone number. Ask an admin to add it in Settings → Users so calls can ring your phone.' });
+    }
+    // CallerId = the virtual number this user is ASSIGNED to in Settings → Call
+    // Configuration. Falls back to the default Exotel Caller ID if unassigned.
+    let callerId = process.env.EXOTEL_CALLER_ID || '';
+    try {
+      const vn = await db.prepare(`
+        SELECT vn.number FROM call_number_users cnu
+        JOIN call_virtual_numbers vn ON vn.id = cnu.virtual_number_id
+        WHERE cnu.user_id = ? AND vn.active = TRUE
+        ORDER BY vn.id LIMIT 1
+      `).get(req.user.id);
+      if (vn && vn.number) callerId = String(vn.number);
+    } catch (e) { /* tables may not exist yet — use the default caller id */ }
+    if (!callerId) {
+      await logActivity(l.id,'call','Call attempted (no virtual number assigned)',req.user.id);
+      return res.status(400).json({ error: 'No virtual number is assigned to you. Ask an admin to assign one in Settings → Call Configuration.' });
+    }
+    const agentFrom = '0'+agentRaw.replace(/\D/g,'').replace(/^0/,'91');
     const cleanPhone = l.phone.replace(/\D/g,'').replace(/^0/,'91');
     const url = `https://${subdomain}/v1/Accounts/${sid}/Calls/connect.json`;
     // Record:'true' is required — Exotel's connect API does NOT record calls by
     // default, which would leave every ERP-initiated call without a recording.
-    const body = new URLSearchParams({ From: callerId, To: '0'+cleanPhone, CallerId: callerId, Record: 'true', RecordingChannels: 'dual' });
+    // From = the agent's own phone (rung first); CallerId = the assigned virtual number.
+    const body = new URLSearchParams({ From: agentFrom, To: '0'+cleanPhone, CallerId: callerId, Record: 'true', RecordingChannels: 'dual' });
     const auth = Buffer.from(`${key}:${token}`).toString('base64');
     const r = await fetch(url, { method:'POST', body, headers:{'Content-Type':'application/x-www-form-urlencoded','Authorization':`Basic ${auth}`} });
     if (!r.ok) return res.status(400).json({ error: 'Exotel error: '+r.status });

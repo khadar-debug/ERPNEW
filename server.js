@@ -5,6 +5,7 @@ const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const morgan = require('morgan');
 const path = require('path');
+const fs = require('fs');
 const { initDb, db } = require('./database');
 const { requestScope } = require('./db-adapter');
 
@@ -67,6 +68,8 @@ app.use('/api/users',        require('./routes/users'));
 app.use('/api/audit',        require('./routes/audit'));
 app.use('/api/approvals',    require('./routes/approvals'));
 app.use('/api/tickets',      require('./routes/tickets'));
+app.use('/api/external-tickets', require('./routes/external-tickets')); // public API-key submit + admin view/email
+app.use('/api/email-templates', require('./routes/email-templates'));
 
 // ── HOLIDAYS ─────────────────────────────────────────────────────────────────
 (function() {
@@ -138,6 +141,34 @@ app.use('/api/tickets',      require('./routes/tickets'));
 })();
 // ── END HOLIDAYS ─────────────────────────────────────────────────────────────
 
+// Serve user-uploaded files with a correct Content-Type so the browser can
+// PREVIEW them inline instead of downloading. The default static handler labels
+// unknown extensions (e.g. .avif, .heic) as "application/octet-stream", which —
+// combined with the global nosniff header — forces a download. We map the common
+// types explicitly and hint "inline". SVGs are the one exception: an inline SVG
+// can carry embedded <script> that would run same-origin, so we force those to
+// download rather than open in the browser.
+const UPLOAD_MIME = {
+  '.avif': 'image/avif', '.webp': 'image/webp', '.heic': 'image/heic',
+  '.heif': 'image/heif', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
+};
+app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
+  setHeaders: (res, filePath) => {
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.svg') {
+      // Never render uploaded SVGs inline (stored-XSS guard).
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment');
+      return;
+    }
+    if (UPLOAD_MIME[ext]) res.setHeader('Content-Type', UPLOAD_MIME[ext]);
+    // Let images/PDFs open in-browser; browsers still allow "Save as".
+    res.setHeader('Content-Disposition', 'inline');
+  }
+}));
+
 // Serve static assets; force HTML to always revalidate so clients never run a stale SPA build.
 // index:false so "/" is NOT auto-served as index.html — the root is the public landing page.
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -146,6 +177,35 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
   }
 }));
+// ── Migrated SPA (apps/web) ──────────────────────────────────────────────────
+// The new React app is built to apps/web/dist and served under /app/*, so it
+// runs side-by-side with public/index.html on the same origin. Same origin
+// means the same localStorage session, so crossing between a legacy screen and
+// a migrated one never asks the user to log in again.
+//
+// Entirely additive and self-disabling: if apps/web/dist doesn't exist (nobody
+// has run the build), these handlers are not registered and /app/* falls
+// through to the legacy shell exactly as it does today.
+const WEB_DIST = path.join(__dirname, 'apps', 'web', 'dist');
+if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
+  app.use('/app', express.static(WEB_DIST, {
+    index: false,
+    setHeaders: (res, filePath) => {
+      // Hashed asset filenames are safe to cache hard; the HTML shell is not.
+      if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    }
+  }));
+  // Client-side routes (/app/audit and friends) get the new shell.
+  app.get('/app/*', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(WEB_DIST, 'index.html'));
+  });
+  console.log('[web] Serving apps/web/dist at /app');
+}
+
 // ── Public marketing pages ───────────────────────────────────────────────────
 // Explicit routes so clean URLs serve the static marketing pages instead of
 // falling through to the SPA shell below. "/" is the public landing page;
@@ -167,7 +227,11 @@ Object.entries(marketingPages).forEach(([route, file]) => {
 // ── END marketing pages ───────────────────────────────────────────────────────
 
 // Deep links (e.g. /students) fall through to the SPA shell.
+// Never serve the HTML shell for /api/* — unmatched API paths must stay JSON.
 app.get('*', (req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API endpoint not found: ' + req.path });
+  }
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

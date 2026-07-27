@@ -357,12 +357,56 @@ async function initDb() {
     "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS phone TEXT",
     "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS shift TEXT",
     "ALTER TABLE courses ADD COLUMN IF NOT EXISTS description TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS course_items TEXT",
+    // Cancel & Revise receipts: financial docs are never deleted, only voided.
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS is_cancelled INTEGER DEFAULT 0",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS cancelled_reason TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS cancelled_at TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS cancels_installment_id INTEGER",
+    // Refunds: a paid receipt can be marked REFUNDED (money returned). Kept for audit,
+    // status stays 'paid' with is_refunded=1 so it still shows in Payment History.
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS is_refunded INTEGER DEFAULT 0",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS refund_reason TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS refunded_at TEXT",
+    // Editable schedule fields for UNPAID installments (amount/due date live on the row; these add an optional discount + free-text note).
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS discount REAL DEFAULT 0",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS notes TEXT",
+    // Cancel & Reissue invoices: financial docs are never deleted, only voided and reissued.
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_cancelled INTEGER DEFAULT 0",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancelled_reason TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancelled_at TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancels_invoice_id INTEGER",
+    // Invoice revisions: a corrected invoice keeps the SAME number and bumps revision (Rev 1 -> Rev 2).
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision INTEGER DEFAULT 1",
+    "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS is_flat BOOLEAN DEFAULT FALSE",
     "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS substitute_trainer_id_online INTEGER REFERENCES trainers(id)",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS planned_topic TEXT",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS trainer_notes TEXT",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS attendance_code TEXT",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS next_contact TEXT",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS whatsapp TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS salutation TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS first_name TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_name TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS highest_qualification TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS city_district TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS referred_by TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS training_centre TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS custom_data TEXT",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS updated_at TEXT",
+    `CREATE TABLE IF NOT EXISTS lead_custom_fields (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      field_key TEXT UNIQUE NOT NULL,
+      label TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'text',
+      options TEXT,
+      required BOOLEAN DEFAULT FALSE,
+      placeholder TEXT,
+      default_value TEXT,
+      sort_order INTEGER DEFAULT 0,
+      active BOOLEAN DEFAULT TRUE,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
     `CREATE TABLE IF NOT EXISTS lead_activities (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       lead_id INTEGER REFERENCES leads(id),
@@ -476,7 +520,7 @@ async function initDb() {
     // ── Invoices (raised on Lead → Admission) ──────────────────────────
     `CREATE TABLE IF NOT EXISTS invoices (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      invoice_number TEXT UNIQUE NOT NULL,
+      invoice_number TEXT NOT NULL, -- uniqueness is per (invoice_number, revision); see composite index migration below
       student_id INTEGER REFERENCES students(id),
       center_id INTEGER REFERENCES centers(id),
       course_name TEXT,
@@ -658,6 +702,43 @@ async function initDb() {
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
 
+    // External (API) tickets — submitted by third-party apps via the public,
+    // API-key-protected endpoint POST /api/external-tickets/submit. They are kept
+    // separate from internal `tickets` (no escalation ladder / raiser role). Admin
+    // views them under the "External Tickets" button and can email the submitter.
+    `CREATE TABLE IF NOT EXISTS external_tickets (
+      id SERIAL PRIMARY KEY,
+      name TEXT,
+      email TEXT,
+      phone TEXT,
+      title TEXT NOT NULL,
+      description TEXT,
+      source TEXT,
+      status TEXT DEFAULT 'open',
+      last_emailed_at TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS external_ticket_attachments (
+      id SERIAL PRIMARY KEY,
+      external_ticket_id INTEGER NOT NULL,
+      file_name TEXT,
+      file_url TEXT,
+      file_key TEXT,
+      content_type TEXT,
+      size_bytes INTEGER,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS external_ticket_emails (
+      id SERIAL PRIMARY KEY,
+      external_ticket_id INTEGER NOT NULL,
+      to_email TEXT,
+      subject TEXT,
+      body TEXT,
+      sent_by INTEGER,
+      sent_by_email TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
     // CEO-configurable ticket escalation ladders (Settings → Escalation Matrix).
     // One row per raiser role; `rungs` is a JSON array of role keys in escalation
     // order (the ordered chain a ticket climbs). Empty table => the hard-coded
@@ -668,6 +749,25 @@ async function initDb() {
       rungs TEXT NOT NULL,
       updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
+    `CREATE TABLE IF NOT EXISTS email_templates (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT,
+      subject TEXT,
+      body TEXT NOT NULL,
+      is_default INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      attachments TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    // Invoice revisions coexist under the SAME number (Rev 1 -> Rev 2, old marked VOID),
+    // so uniqueness must be per (invoice_number, revision) — NOT invoice_number alone.
+    // Runs last so the invoices table + revision column definitely exist first.
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision INTEGER DEFAULT 1",
+    "ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_invoice_number_key",
+    "CREATE UNIQUE INDEX IF NOT EXISTS invoices_number_revision_key ON invoices (invoice_number, revision)",
   ];
   for (const sql of migrations) {
     try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }
@@ -801,29 +901,10 @@ async function initDb() {
     }
   } catch(e) { console.error('Syllabus seed error:', e.message); }
 
-  // ── Backfill: link syllabus modules to the Settings → Modules master list ──
-  // Runs on every start (idempotent). Matches by name (case-insensitive), creating the
-  // master module if missing, and keeps the course↔module link in Settings in sync.
-  try {
-    const unlinked = await db.prepare('SELECT id, course_id, title, no_of_sessions, hours_per_session FROM syllabus_modules WHERE master_module_id IS NULL').all();
-    for (const sm of unlinked) {
-      const name = (sm.title || '').trim();
-      if (!name) continue;
-      let mod = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(name);
-      if (!mod) {
-        const hours = (Number(sm.no_of_sessions) * Number(sm.hours_per_session)) || null;
-        await db.prepare('INSERT INTO modules (name, hours) VALUES (?,?) ON CONFLICT (name) DO NOTHING').run(name, hours);
-        mod = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(name);
-      }
-      if (mod) {
-        await db.prepare('UPDATE syllabus_modules SET master_module_id=? WHERE id=?').run(mod.id, sm.id);
-        if (sm.course_id) {
-          await db.prepare('INSERT INTO course_modules (course_id, module_id) VALUES (?,?) ON CONFLICT (course_id, module_id) DO NOTHING').run(sm.course_id, mod.id);
-        }
-      }
-    }
-    if (unlinked.length) console.log('Linked', unlinked.length, 'syllabus module(s) to the master modules list.');
-  } catch(e) { console.error('Syllabus↔master module link backfill failed:', e.message); }
+  // ── Backfill DISABLED: syllabus modules are no longer auto-linked/created into
+  // the Settings → Modules master list. Per user request, creating a syllabus must
+  // NOT generate master modules or course_modules links. Left intentionally as a
+  // no-op so a restart won't re-create them. (Existing links, if any, are untouched.)
 
   // ── Session planned-topic assignment ──────────────────────────────────────
   // Runs on every start: populates planned_topic for sessions that don't have one yet

@@ -265,6 +265,104 @@ router.put('/integrations', [authenticate, requireRole('admin')], async (req, re
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── CALL CONFIGURATION (Exotel virtual numbers) ──────────────────────────────
+// A virtual number (ExoPhone) has a Team/Label and a set of assigned users.
+// When an assigned user clicks "Call" on a lead, Exotel rings that user's OWN
+// phone first (pulled from their profile), then dials the lead, showing this
+// virtual number as the Caller ID. So each team/agent calls out on the virtual
+// number they're assigned to.
+async function ensureVirtualNumberTables() {
+  await db.exec(`CREATE TABLE IF NOT EXISTS call_virtual_numbers (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    label TEXT NOT NULL,
+    number TEXT NOT NULL,
+    active BOOLEAN DEFAULT TRUE,
+    created_at TEXT
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS call_number_users (
+    virtual_number_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (virtual_number_id, user_id)
+  )`);
+}
+
+// Fetch a virtual number's assigned users as [{id, name}].
+async function assigneesFor(vnId) {
+  return await db.prepare(`
+    SELECT u.id, u.name FROM call_number_users cnu
+    JOIN users u ON u.id = cnu.user_id
+    WHERE cnu.virtual_number_id = ? ORDER BY u.name
+  `).all(vnId);
+}
+
+// GET /settings/virtual-numbers — all configured numbers (+assignees), the list
+// of assignable users, and whether Exotel credentials are set.
+router.get('/virtual-numbers', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    await ensureVirtualNumberTables();
+    const numbers = await db.prepare('SELECT * FROM call_virtual_numbers ORDER BY id').all();
+    for (const n of numbers) { n.assignees = await assigneesFor(n.id); }
+    const users = await db.prepare("SELECT id, name, email, role FROM users WHERE role NOT IN ('student','parent') ORDER BY name").all();
+    const exotelReady = !!(process.env.EXOTEL_SID && process.env.EXOTEL_API_KEY && process.env.EXOTEL_API_TOKEN);
+    res.json({ numbers, users, exotel_ready: exotelReady });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Shared validate + assignee-replace helper.
+async function saveAssignees(vnId, userIds) {
+  await db.prepare('DELETE FROM call_number_users WHERE virtual_number_id=?').run(vnId);
+  const ids = Array.isArray(userIds) ? [...new Set(userIds.map(x => parseInt(x, 10)).filter(Boolean))] : [];
+  for (const uid of ids) {
+    try { await db.prepare('INSERT INTO call_number_users (virtual_number_id, user_id) VALUES (?, ?)').run(vnId, uid); } catch (e) {}
+  }
+}
+
+// POST /settings/virtual-numbers — add a virtual number.
+router.post('/virtual-numbers', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    await ensureVirtualNumberTables();
+    const label = (req.body && req.body.label || '').trim();
+    const number = (req.body && req.body.number || '').trim();
+    if (!label) return res.status(400).json({ error: 'Team / Label is required' });
+    if (number.replace(/\D/g, '').length < 5) return res.status(400).json({ error: 'Enter a valid virtual number' });
+    const r = await db.prepare("INSERT INTO call_virtual_numbers (label, number, active, created_at) VALUES (?, ?, TRUE, to_char(now(),'YYYY-MM-DD HH24:MI:SS'))").run(label, number);
+    const vnId = r.lastInsertRowid;
+    await saveAssignees(vnId, req.body && req.body.user_ids);
+    res.status(201).json({ message: 'Virtual number added', id: vnId });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /settings/virtual-numbers/:id — edit label/number/assignees.
+router.put('/virtual-numbers/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    await ensureVirtualNumberTables();
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    const vn = await db.prepare('SELECT id FROM call_virtual_numbers WHERE id=?').get(id);
+    if (!vn) return res.status(404).json({ error: 'Virtual number not found' });
+    const label = (req.body && req.body.label || '').trim();
+    const number = (req.body && req.body.number || '').trim();
+    if (!label) return res.status(400).json({ error: 'Team / Label is required' });
+    if (number.replace(/\D/g, '').length < 5) return res.status(400).json({ error: 'Enter a valid virtual number' });
+    const active = req.body && req.body.active === false ? false : true;
+    await db.prepare('UPDATE call_virtual_numbers SET label=?, number=?, active=? WHERE id=?').run(label, number, active, id);
+    await saveAssignees(id, req.body && req.body.user_ids);
+    res.json({ message: 'Virtual number updated', id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// DELETE /settings/virtual-numbers/:id — remove a virtual number + its assignments.
+router.delete('/virtual-numbers/:id', [authenticate, requireRole('admin')], async (req, res) => {
+  try {
+    await ensureVirtualNumberTables();
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'Invalid id' });
+    await db.prepare('DELETE FROM call_number_users WHERE virtual_number_id=?').run(id);
+    await db.prepare('DELETE FROM call_virtual_numbers WHERE id=?').run(id);
+    res.json({ message: 'Removed', id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // Test connection endpoints
 router.post('/integrations/test/email', [authenticate, requireRole('admin')], async (req, res) => {
   try {

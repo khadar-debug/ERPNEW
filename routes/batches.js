@@ -563,14 +563,40 @@ router.delete('/:id', requirePerm('delete_batches'), async (req, res) => {
         return res.status(202).json({ pending_approval: true, message: 'Deletion submitted for approval.' });
       }
     }
-    await db.prepare('DELETE FROM attendance WHERE session_id IN (SELECT id FROM sessions WHERE batch_id=?)').run(id);
-    await db.prepare('DELETE FROM attendance WHERE batch_id=?').run(id);
-    await db.prepare('DELETE FROM submissions WHERE assessment_id IN (SELECT id FROM assessments WHERE batch_id=?)').run(id);
-    await db.prepare('DELETE FROM assessments WHERE batch_id=?').run(id);
-    await db.prepare('DELETE FROM certificates WHERE batch_id=?').run(id);
-    await db.prepare('DELETE FROM sessions WHERE batch_id=?').run(id);
-    await db.prepare('UPDATE students SET batch_id=NULL WHERE batch_id=?').run(id);
-    await db.prepare('DELETE FROM batches WHERE id=?').run(id);
+    await db.exec('BEGIN');
+    try {
+      // Clear the two-hop dependents first (these tables reference batches only
+      // indirectly, via assessments / sessions, so the FK sweep below won't catch them).
+      await db.prepare('DELETE FROM submissions WHERE assessment_id IN (SELECT id FROM assessments WHERE batch_id=?)').run(id);
+      await db.prepare('DELETE FROM attendance WHERE session_id IN (SELECT id FROM sessions WHERE batch_id=?)').run(id);
+
+      // Students are kept — we only detach them from the batch.
+      await db.prepare('UPDATE students SET batch_id=NULL WHERE batch_id=?').run(id);
+
+      // Sweep every table that has a foreign key pointing at batches (assessments,
+      // certificates, sessions, attendance, enrollments, benchmarks, batch_modules,
+      // batch_module_trainers, …) and remove its rows for this batch. Discovering the
+      // list from Postgres means new child tables are handled automatically and we
+      // never hit an FK-violation like benchmarks_batch_id_fkey again. Table/column
+      // names come from the system catalog, so they are safe to interpolate.
+      const children = await db.prepare(`
+        SELECT c.relname AS table_name, a.attname AS column_name
+        FROM pg_constraint con
+        JOIN pg_class c ON c.oid = con.conrelid
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+        WHERE con.confrelid = 'public.batches'::regclass AND con.contype = 'f'
+      `).all();
+      for (const { table_name, column_name } of children) {
+        if (table_name === 'students') continue; // already detached, records preserved
+        await db.prepare(`DELETE FROM "${table_name}" WHERE "${column_name}" = ?`).run(id);
+      }
+
+      await db.prepare('DELETE FROM batches WHERE id=?').run(id);
+      await db.exec('COMMIT');
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete batch: ' + err.message });

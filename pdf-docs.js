@@ -99,22 +99,62 @@ async function getInvoiceData(invoiceNumber) {
     JOIN students s ON inv.student_id = s.id
     JOIN users u ON s.user_id = u.id
     LEFT JOIN centers ctr ON inv.center_id = ctr.id
-    WHERE inv.invoice_number = ?`).get(invoiceNumber);
+    WHERE inv.invoice_number = ?
+    ORDER BY inv.revision DESC, inv.id DESC LIMIT 1`).get(invoiceNumber);
   if (!inv) return null;
-  inv.installments = await db.prepare('SELECT installment_number, amount, due_date, status FROM installments WHERE student_id=? ORDER BY installment_number').all(inv.student_id);
+  inv.installments = await db.prepare('SELECT id, installment_number, amount, due_date, status, is_cancelled, cancels_installment_id FROM installments WHERE student_id=? ORDER BY installment_number, id').all(inv.student_id);
   return inv;
 }
 
 function renderInvoiceHtml(inv) {
   const courseLabel = esc(inv.course_name || 'Course Fee');
-  const insts = inv.installments || [];
-  const instRows = insts.map(i => `
+  // Per-course charge lines when stored on the invoice; otherwise one combined line.
+  let invItems = [];
+  try { invItems = inv.course_items ? (typeof inv.course_items === 'string' ? JSON.parse(inv.course_items) : inv.course_items) : []; } catch (e) { invItems = []; }
+  if (!Array.isArray(invItems)) invItems = [];
+  const chargeRows = (invItems.length
+    ? invItems.map(it => `<tr><td style="padding:7px 10px;border:1px solid #e5e7eb">${esc(it.name || 'Course')}</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right">${rup2(it.fee)}</td></tr>`).join('')
+      + (invItems.length > 1 ? `<tr><td style="padding:7px 10px;border:1px solid #e5e7eb;font-weight:600">Courses Subtotal</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;font-weight:600">${rup2(inv.base_fee)}</td></tr>` : '')
+    : `<tr><td style="padding:7px 10px;border:1px solid #e5e7eb">${courseLabel}</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right">${rup2(inv.base_fee)}</td></tr>`);
+  // Collapse each cancel-and-reissue CHAIN to a single logical installment. A
+  // correction row links to the row it replaces via cancels_installment_id, so one
+  // payment corrected N times spans N+1 physical rows. Follow the chain to its root,
+  // group by root, keep one representative (LIVE row if any, else latest voided), and
+  // number the survivors 1..N in schedule order so nothing stacks as a duplicate.
+  const insts = (function (items) {
+    const list = (items || []).slice();
+    const byId = {};
+    list.forEach(it => { byId[it.id] = it; });
+    const rootOf = (it) => {
+      let cur = it, guard = 0;
+      while (cur && cur.cancels_installment_id != null && byId[cur.cancels_installment_id] && guard < 1000) { cur = byId[cur.cancels_installment_id]; guard++; }
+      return cur ? cur.id : it.id;
+    };
+    const groups = {};
+    list.forEach(it => { const r = rootOf(it); (groups[r] = groups[r] || { root: Number(r) || 0, rows: [] }).rows.push(it); });
+    const reps = Object.keys(groups).map(k => {
+      const g = groups[k];
+      const live = g.rows.filter(x => Number(x.is_cancelled) !== 1);
+      const pool = live.length ? live : g.rows;
+      const rep = pool.slice().sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0))[pool.length - 1];
+      rep._rootId = g.root; return rep;
+    });
+    reps.sort((a, b) => (a._rootId || 0) - (b._rootId || 0));
+    reps.forEach((it, idx) => { it._displayNum = idx + 1; });
+    return reps;
+  })(inv.installments);
+  const instRows = insts.map(i => {
+    const cancelled = Number(i.is_cancelled) === 1;
+    const strike = cancelled ? 'text-decoration:line-through;color:#9ca3af;' : '';
+    const statusCell = cancelled ? '<span style="color:#dc2626;font-weight:700">VOID</span>' : esc(i.status || 'pending');
+    return `
       <tr>
-        <td style="padding:7px 10px;border:1px solid #e5e7eb">Installment ${i.installment_number}</td>
-        <td style="padding:7px 10px;border:1px solid #e5e7eb">${fmtDate(i.due_date)}</td>
-        <td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right">${rup2(i.amount)}</td>
-        <td style="padding:7px 10px;border:1px solid #e5e7eb;text-transform:capitalize">${esc(i.status || 'pending')}</td>
-      </tr>`).join('') || `<tr><td colspan="4" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment — no installments</td></tr>`;
+        <td style="padding:7px 10px;border:1px solid #e5e7eb;${strike}">Installment ${i._displayNum}</td>
+        <td style="padding:7px 10px;border:1px solid #e5e7eb;${strike}">${fmtDate(i.due_date)}</td>
+        <td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;${strike}">${rup2(i.amount)}</td>
+        <td style="padding:7px 10px;border:1px solid #e5e7eb;text-transform:capitalize">${statusCell}</td>
+      </tr>`;
+  }).join('') || `<tr><td colspan="4" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment — no installments</td></tr>`;
 
   const bankRows = [];
   if (inv.bank_name) bankRows.push(['Bank Name', inv.bank_name]);
@@ -143,7 +183,7 @@ function renderInvoiceHtml(inv) {
       </div>
       <div style="text-align:right">
         <div style="font-size:24px;font-weight:800;letter-spacing:3px">INVOICE</div>
-        <div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>${esc(inv.invoice_number)}</b></div>
+        <div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>${esc(inv.invoice_number)}</b>${Number(inv.revision) > 1 ? ` <span style="opacity:.9">(Rev ${Number(inv.revision)})</span>` : ''}</div>
         <div style="font-size:12px;opacity:.85">Date: ${fmtDate(inv.invoice_date)}</div>
         <div style="font-size:12px;opacity:.85">Due: ${fmtDate(inv.due_date)}</div>
       </div>
@@ -164,7 +204,7 @@ function renderInvoiceHtml(inv) {
           <th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:right">Amount</th>
         </tr></thead>
         <tbody>
-          <tr><td style="padding:7px 10px;border:1px solid #e5e7eb">${courseLabel}</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right">${rup2(inv.base_fee)}</td></tr>
+          ${chargeRows}
           ${Number(inv.center_discount_amount) > 0 ? `<tr><td style="padding:7px 10px;border:1px solid #e5e7eb;color:#dc2626">Center Discount</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;color:#dc2626">− ${rup2(inv.center_discount_amount)}</td></tr>` : ''}
           ${Number(inv.manual_discount_amount) > 0 ? `<tr><td style="padding:7px 10px;border:1px solid #e5e7eb;color:#dc2626">Additional Discount</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;color:#dc2626">− ${rup2(inv.manual_discount_amount)}</td></tr>` : ''}
           <tr><td style="padding:7px 10px;border:1px solid #e5e7eb;font-weight:600">Taxable Amount</td><td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;font-weight:600">${rup2(inv.taxable_amount)}</td></tr>
@@ -218,7 +258,7 @@ async function buildInvoicePdf(invoiceNumber) {
 
 // ─── RECEIPT ────────────────────────────────────────────────────────────────
 async function getReceiptData(installmentId) {
-  return db.prepare(`
+  const row = await db.prepare(`
     SELECT i.*,
       u.name as student_name, s.student_code, s.phone as student_phone,
       u.email as student_email,
@@ -235,11 +275,40 @@ async function getReceiptData(installmentId) {
     LEFT JOIN courses co ON b.course_id=co.id
     LEFT JOIN centers ctr ON s.center_id=ctr.id
     WHERE i.id=?`).get(installmentId);
+  if (!row) return row;
+  // At admission time a batch (and thus its course) isn't assigned yet, so the
+  // real "what was this fee for" lives on the student's invoice — pull the
+  // combined course name and per-course fee items from the latest invoice.
+  try {
+    const inv = await db.prepare(
+      "SELECT course_name, course_items FROM invoices WHERE student_id=? ORDER BY id DESC LIMIT 1"
+    ).get(row.student_id);
+    if (inv) {
+      if (!row.course_name && inv.course_name) row.course_name = inv.course_name;
+      row.invoice_course_name = inv.course_name || null;
+      row.course_items = inv.course_items || null;
+    }
+  } catch (e) { /* non-fatal: receipt still renders without the course list */ }
+  return row;
 }
 
 function renderReceiptHtml(i) {
   const recNum = i.receipt_number || ('REC-2026-' + String(i.id).padStart(4, '0'));
   const paidDate = fmtDate(i.paid_date || new Date());
+  // Courses this fee covers (from the invoice) — shown as context. The amount
+  // paid stays a single installment figure; a payment isn't split per course.
+  let recItems = [];
+  try { recItems = i.course_items ? (typeof i.course_items === 'string' ? JSON.parse(i.course_items) : i.course_items) : []; } catch (e) { recItems = []; }
+  if (!Array.isArray(recItems)) recItems = [];
+  const courseDisplay = i.invoice_course_name || i.course_name || (recItems.length ? recItems.map(x => x.name).join(' + ') : '--');
+  const coursesBlock = recItems.length ? `
+    <div style="padding:14px 20px;border-bottom:1px solid #e5e7eb">
+      <div style="font-size:11px;font-weight:700;color:#1e1b4b;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Courses Enrolled</div>
+      <table style="border-collapse:collapse;width:100%;font-size:12px">
+        <thead><tr style="background:#f9fafb"><th style="padding:6px 8px;border:1px solid #e5e7eb;text-align:left">Course</th><th style="padding:6px 8px;border:1px solid #e5e7eb;text-align:right">Course Fee</th></tr></thead>
+        <tbody>${recItems.map(x => `<tr><td style="padding:6px 8px;border:1px solid #e5e7eb">${esc(x.name || 'Course')}</td><td style="padding:6px 8px;border:1px solid #e5e7eb;text-align:right">\u20b9${Math.round(Number(x.fee)||0).toLocaleString('en-IN')}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : '';
   const amtNum = Math.round(i.amount || 0);
   const amtWords = numberToWords(amtNum);
   const amtFmt = '₹' + amtNum.toLocaleString('en-IN');
@@ -272,12 +341,13 @@ function renderReceiptHtml(i) {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px">
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Received From</div><div style="font-weight:700;margin-top:2px">${esc(i.student_name || '--')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Student ID</div><div style="margin-top:2px">${esc(i.student_code || '--')}</div></div>
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Course</div><div style="margin-top:2px">${esc(i.course_name || '--')}</div></div>
+        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Course</div><div style="margin-top:2px">${esc(courseDisplay)}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Batch</div><div style="margin-top:2px">${esc(i.batch_name || '--')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Center</div><div style="margin-top:2px">${esc(i.center_name || 'Rooman Technologies')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Contact</div><div style="margin-top:2px">${esc(i.student_phone || i.student_email || '--')}</div></div>
       </div>
     </div>
+    ${coursesBlock}
     <div style="padding:16px 20px;border-bottom:1px solid #e5e7eb;background:#fffef0">
       <div style="font-size:11px;font-weight:700;color:#1e1b4b;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">Payment Details</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;margin-bottom:14px">

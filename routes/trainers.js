@@ -3,6 +3,7 @@ const router = express.Router();
 const { body, validationResult } = require('express-validator');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { checkFieldEdits } = require('../middleware/perm');
 router.use(authenticate);
 
 function validate(req, res) {
@@ -341,8 +342,14 @@ router.post('/',
 router.put('/:id', async (req, res) => {
   try {
     const { name, email, expertise, phone, center_id, shift, module_ids } = req.body;
-    const existing = await db.prepare('SELECT t.id, t.user_id FROM trainers t WHERE t.id=?').get(req.params.id);
+    const existing = await db.prepare(`SELECT t.id, t.user_id, t.expertise, t.phone, t.center_id, t.shift, u.name, u.email
+      FROM trainers t JOIN users u ON t.user_id=u.id WHERE t.id=?`).get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Trainer not found' });
+    // Field-level Edit vs Update: filling a blank field needs "Update Trainers",
+    // changing a field that already has a value needs "Edit Trainers" (admins pass).
+    const _fp = await checkFieldEdits(req.user.role, { edit: 'edit_trainers', update: 'update_trainers' }, existing,
+      { name, email, expertise, phone, center_id, shift });
+    if (!_fp.ok) return res.status(403).json({ error: _fp.error });
     // Check email uniqueness if changing email
     if (email) {
       const emailConflict = await db.prepare('SELECT id FROM users WHERE email=? AND id!=?').get(email, existing.user_id);

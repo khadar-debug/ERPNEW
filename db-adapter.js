@@ -43,6 +43,7 @@ const NO_ID_TABLES = new Set([
   'role_settings',       // role TEXT PRIMARY KEY
   'escalation_settings', // scope_key TEXT PRIMARY KEY
   'escalation_ladders',  // raiser_role TEXT PRIMARY KEY
+  'call_number_users',   // PRIMARY KEY(virtual_number_id, user_id)
 ]);
 
 function needsReturningId(sql) {

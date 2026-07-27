@@ -7,7 +7,7 @@ const { trainerScope, inClause } = require('../middleware/trainer-scope');
 const notify = require('../notifications');
 const { getAttendanceStats, getAttendanceBreakdown } = require('../lib/attendance-stats');
 const router = express.Router();
-const SECRET = process.env.JWT_SECRET || 'rooman-erp-secret-2026';
+const SECRET = require('../lib/secret');
 router.use(authenticate);
 
 router.get('/', async (req, res) => {

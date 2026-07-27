@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const router = express.Router();
-const SECRET = process.env.JWT_SECRET || 'rooman-erp-secret-2026';
+const SECRET = require('../lib/secret');
 router.use(authenticate);
 
 router.get('/', async (req, res) => {

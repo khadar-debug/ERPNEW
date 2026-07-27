@@ -185,7 +185,43 @@ function requirePerm(perm) {
   };
 }
 
+// ── Field-level Edit vs Update enforcement ───────────────────────────────────
+// Business model: when editing an EXISTING record,
+//   • filling a field that was BLANK        -> needs the module's UPDATE permission
+//   • changing a field that ALREADY had data -> needs the module's EDIT permission
+// Unchanged fields need no permission; admins always pass.
+//
+// `perms` names the exact permission keys to check ({ edit, update }) because some
+// modules use non-standard keys — e.g. Students has no `edit_students`; its "edit"
+// capability is the core `edit_records`, while its "update" is `update_students`.
+//
+// Returns { ok:true } when allowed, or { ok:false, error } with a clear message
+// naming the missing permission and the offending fields (caller returns 403).
+function _fpEmpty(v) { return v === null || v === undefined || String(v).trim() === ''; }
+
+async function checkFieldEdits(role, perms, existingRow, changes) {
+  if (role === 'admin') return { ok: true };
+  const fill = [];    // blank -> value      (needs UPDATE)
+  const change = [];  // value -> new value  (needs EDIT)
+  for (const [field, rawNew] of Object.entries(changes || {})) {
+    if (rawNew === undefined) continue;                 // not part of this save
+    const newVal = _fpEmpty(rawNew) ? '' : String(rawNew).trim();
+    if (newVal === '') continue;                        // no value being set (blank/COALESCE keeps old)
+    const oldRaw = existingRow ? existingRow[field] : undefined;
+    const oldVal = _fpEmpty(oldRaw) ? '' : String(oldRaw).trim();
+    if (oldVal === '') fill.push(field);                // filling a previously-empty field
+    else if (newVal !== oldVal) change.push(field);     // changing an existing value
+  }
+  if (change.length && !(await can(role, perms.edit))) {
+    return { ok: false, error: 'Your role lacks the "Edit" permission required to change existing values (' + change.join(', ') + '). "Edit" allows modifying fields that already have a value.' };
+  }
+  if (fill.length && !(await can(role, perms.update))) {
+    return { ok: false, error: 'Your role lacks the "Update" permission required to fill empty fields (' + fill.join(', ') + '). "Update" allows adding data to fields that are currently blank.' };
+  }
+  return { ok: true };
+}
+
 module.exports = {
-  requirePerm, loadMatrix, invalidateCache, can,
+  requirePerm, loadMatrix, invalidateCache, can, checkFieldEdits,
   PERMS, ROLES, DEFAULTS, MODULES, OPS, CORE_PERMS, STAFF_ROLES, loadRoles
 };

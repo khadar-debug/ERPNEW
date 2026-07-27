@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const SECRET = process.env.JWT_SECRET || 'rooman-erp-secret-2026';
+const SECRET = require('../lib/secret');
 
 function authenticate(req, res, next) {
   const auth = req.headers.authorization;

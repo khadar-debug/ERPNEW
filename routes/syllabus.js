@@ -6,71 +6,86 @@ const XLSX = require('xlsx');
 const mammoth = require('mammoth');
 const { db } = require('../database');
 const { uploadBuffer } = require('../lib/s3');
-const { generateModuleTopics, extractModulesFromText } = require('../lib/ai');
+const { generateModuleTopics, extractModulesFromText, generateCourseModules } = require('../lib/ai');
+const { authenticate } = require('../middleware/auth');
+const { requirePerm } = require('../middleware/perm');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-// Header names are matched fuzzily (case/punctuation-insensitive) since staff-prepared
-// templates vary in exact wording (e.g. "Module Name" vs "Module", "No. of Sessions" vs "Sessions").
+// Every syllabus route requires a valid session. These are internal
+// curriculum-authoring endpoints (including AI generation, file uploads, and a
+// destructive course delete) — previously the whole router was reachable
+// anonymously over the internet. Authenticate first; write/destructive routes
+// add a permission check below.
+router.use(authenticate);
+
+// Header names are matched case/punctuation-insensitively (e.g. "Session ID" -> "sessionid").
 function normalizeHeaderKey(key) {
   return String(key || '').toLowerCase().replace(/[^a-z]/g, '');
 }
 
+// The Create-Syllabus spreadsheet/CSV template has EXACTLY three columns, in the
+// order the sample download uses:  Session ID | Topic | Description
+// The sheet is validated strictly against these headers so a mis-formatted file
+// (an extra column, a renamed column, or a missing column) is rejected up front
+// instead of being silently mis-parsed. Only these three columns are read.
+const SESSION_TEMPLATE_COLUMNS = ['Session ID', 'Topic', 'Description'];
+
+function validationError(message) {
+  const e = new Error(message);
+  e.status = 400;
+  return e;
+}
+
 function parseSpreadsheetModules(rows, courseName) {
-  if (!Array.isArray(rows) || !rows.length) return [];
-
-  // Detect the sheet shape from its column headers.
-  //  - MODULE-WISE: one row per module (columns: Module Name, No. of Sessions, Topics)
-  //  - SESSION-WISE: one row per session (columns: Session ID, Topic, Description)
-  let hasModuleCol = false, hasTopicCol = false;
-  for (const key of Object.keys(rows[0])) {
-    const nk = normalizeHeaderKey(key);
-    if (nk.includes('module') || nk.includes('title') || (nk.includes('name') && !nk.includes('session'))) hasModuleCol = true;
-    if (nk.includes('topic') || nk.includes('cover')) hasTopicCol = true;
+  if (!Array.isArray(rows) || !rows.length) {
+    throw validationError('The uploaded sheet is empty. Use a file with exactly these columns: Session ID, Topic, Description.');
   }
 
-  // SESSION-WISE: each row is one session/topic with an optional description.
-  // There's no module-grouping column, so collapse all rows into a single module
-  // titled after the course. Description (when present) is appended to the topic.
-  if (hasTopicCol && !hasModuleCol) {
-    const topics = [];
-    for (const row of rows) {
-      let topic, description;
-      for (const [key, value] of Object.entries(row)) {
-        const nk = normalizeHeaderKey(key);
-        if (nk.includes('topic') || nk.includes('cover')) topic = value;
-        else if (nk.includes('desc')) description = value;
-      }
-      const t = String(topic == null ? '' : topic).trim();
-      if (!t) continue;
-      const d = String(description == null ? '' : description).trim();
-      topics.push(d ? `${t} — ${d}` : t);
-    }
-    if (!topics.length) return [];
-    return [{
-      title: String(courseName || '').trim() || 'Syllabus',
-      no_of_sessions: topics.length,
-      topics,
-    }];
+  // Real header names from the first data object. XLSX injects synthetic "__EMPTY"
+  // keys for trailing empty cells — those aren't intentional columns, so drop them.
+  const rawHeaders = Object.keys(rows[0]).filter((h) => {
+    const s = String(h == null ? '' : h).trim();
+    return s && !/^__EMPTY/i.test(s);
+  });
+
+  const expectedNorm = SESSION_TEMPLATE_COLUMNS.map(normalizeHeaderKey); // sessionid, topic, description
+  const foundNorm = rawHeaders.map(normalizeHeaderKey);
+
+  const missing = SESSION_TEMPLATE_COLUMNS.filter((_, i) => !foundNorm.includes(expectedNorm[i]));
+  const extra = rawHeaders.filter((h) => !expectedNorm.includes(normalizeHeaderKey(h)));
+
+  if (missing.length || extra.length) {
+    let msg = 'Invalid template. The sheet must have exactly three columns: Session ID, Topic, Description.';
+    if (missing.length) msg += ' Missing column(s): ' + missing.join(', ') + '.';
+    if (extra.length) msg += ' Unexpected column(s): ' + extra.join(', ') + '.';
+    msg += ' Please use the "Download sample template" file and do not add or remove columns.';
+    throw validationError(msg);
   }
 
-  // MODULE-WISE (original behaviour): one row per module.
-  const modules = [];
+  // Map each expected column back to its actual header key so we read the right cells.
+  const keyOf = (target) => rawHeaders.find((h) => normalizeHeaderKey(h) === target);
+  const topicKey = keyOf('topic');
+  const descKey = keyOf('description');
+
+  // One row per session. Topic is required per row; Description is appended when present.
+  const topics = [];
   for (const row of rows) {
-    let title, sessions, topicsRaw;
-    for (const [key, value] of Object.entries(row)) {
-      const nk = normalizeHeaderKey(key);
-      if (nk.includes('module') || nk.includes('name') || nk.includes('title')) title = value;
-      else if (nk.includes('session')) sessions = value;
-      else if (nk.includes('topic')) topicsRaw = value;
-    }
-    if (!title || String(title).trim() === '') continue;
-    const topics = topicsRaw
-      ? String(topicsRaw).split(/[\n,;|]/).map((t) => t.trim()).filter(Boolean)
-      : [];
-    modules.push({ title: String(title).trim(), no_of_sessions: Number(sessions) || 0, topics });
+    const t = String(row[topicKey] == null ? '' : row[topicKey]).trim();
+    if (!t) continue; // skip blank rows
+    const d = String(row[descKey] == null ? '' : row[descKey]).trim();
+    topics.push(d ? `${t} — ${d}` : t);
   }
-  return modules;
+  if (!topics.length) {
+    throw validationError('No sessions found. Add at least one row with a value in the Topic column.');
+  }
+
+  // No module-grouping column, so collapse all sessions into a single module named after the course.
+  return [{
+    title: String(courseName || '').trim() || 'Syllabus',
+    no_of_sessions: topics.length,
+    topics,
+  }];
 }
 
 // GET /modules?course_id=X — list modules for a course
@@ -124,10 +139,20 @@ router.get('/modules/:id/topics', async (req, res) => {
 });
 
 // PUT /topics/:id — update topic status (covered/pending) and/or edit its title
-router.put('/topics/:id', async (req, res) => {
+router.put('/topics/:id', requirePerm('manage_batches'), async (req, res) => {
   try {
 
     const { status, covered_date, title } = req.body;
+
+    // Read the current topic first so we know the OLD title (needed to keep the
+    // sessions' planned-topic text in sync when the title is edited) and its module.
+    let before;
+    try {
+      before = await db.prepare('SELECT id, module_id, title FROM syllabus_topics WHERE id = ?').get(req.params.id);
+    } catch (e) {
+      return res.status(404).json({ error: 'Topic not found or table does not exist' });
+    }
+    if (!before) return res.status(404).json({ error: 'Topic not found' });
 
     let result;
     try {
@@ -141,7 +166,34 @@ router.put('/topics/:id', async (req, res) => {
     }
 
     if (result.changes === 0) return res.status(404).json({ error: 'Topic not found' });
-    res.json({ success: true });
+
+    // ── Keep sessions in sync ──────────────────────────────────────────────
+    // When a topic's text is renamed, reflect it in the sessions that planned this
+    // topic. Sessions store planned_topic as the topic text (one, or several joined
+    // by " | "), so we swap the old title for the new one inside that field for every
+    // session tied to this topic's module — across all batches of the course.
+    let sessions_synced = 0;
+    const newTitle = (title != null) ? String(title).trim() : '';
+    const oldTitle = String(before.title || '').trim();
+    if (newTitle && newTitle !== oldTitle && before.module_id != null) {
+      try {
+        const rows = await db.prepare('SELECT id, planned_topic FROM sessions WHERE module_id = ?').all(before.module_id);
+        for (const s of rows) {
+          if (!s.planned_topic) continue;
+          const parts = String(s.planned_topic).split(' | ');
+          let touched = false;
+          const next = parts.map(p => { if (p === oldTitle) { touched = true; return newTitle; } return p; });
+          if (touched) {
+            await db.prepare('UPDATE sessions SET planned_topic = ? WHERE id = ?').run(next.join(' | '), s.id);
+            sessions_synced++;
+          }
+        }
+      } catch (e) {
+        console.error('topic->session sync error:', e.message);
+      }
+    }
+
+    res.json({ success: true, sessions_synced });
   } catch (err) {
     console.error('PUT /syllabus/topics/:id error:', err.message);
     res.status(500).json({ error: 'Failed to update topic' });
@@ -150,7 +202,7 @@ router.put('/topics/:id', async (req, res) => {
 
 // POST /drafts/:token/files — upload PDF(s) for a not-yet-saved module; stores in S3
 // and extracts text so AI topic generation can use it as reference material.
-router.post('/drafts/:token/files', upload.array('files', 10), async (req, res) => {
+router.post('/drafts/:token/files', requirePerm('manage_batches'), upload.array('files', 10), async (req, res) => {
   try {
     const { token } = req.params;
     if (!req.files || req.files.length === 0) return res.status(400).json({ error: 'No files uploaded' });
@@ -191,7 +243,7 @@ router.post('/drafts/:token/files', upload.array('files', 10), async (req, res) 
 
 // POST /parse-template — read an uploaded syllabus template (Excel/CSV/Word/PDF) and
 // extract module name + no. of sessions + topics (preview only, nothing persisted)
-router.post('/parse-template', upload.single('file'), async (req, res) => {
+router.post('/parse-template', requirePerm('manage_batches'), upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
@@ -243,12 +295,12 @@ router.post('/parse-template', upload.single('file'), async (req, res) => {
     res.json({ modules });
   } catch (err) {
     console.error('POST /syllabus/parse-template error:', err.message);
-    res.status(500).json({ error: err.message || 'Failed to parse template' });
+    res.status(err.status || 500).json({ error: err.message || 'Failed to parse template' });
   }
 });
 
 // POST /generate-topics — AI-generate session topics for a module (preview, not persisted)
-router.post('/generate-topics', async (req, res) => {
+router.post('/generate-topics', requirePerm('manage_batches'), async (req, res) => {
   try {
     const { course_name, module_title, no_of_sessions, hours_per_session, draft_token } = req.body;
     if (!module_title || !no_of_sessions) {
@@ -276,11 +328,83 @@ router.post('/generate-topics', async (req, res) => {
   }
 });
 
-// POST / — create a full syllabus (one or more modules) for a course
-router.post('/', async (req, res) => {
+// POST /generate — course-level AI generation. Proposes the whole syllabus for a course,
+// either as modules (each with topics) or as a single flat list of topics (no modules).
+// Grounds on any reference files uploaded under the given draft_token. Nothing is persisted.
+router.post('/generate', requirePerm('manage_batches'), async (req, res) => {
   try {
-    const { course_id, modules } = req.body;
+    const { course_id, course_name, total_sessions, draft_token, flat } = req.body;
+
+    let courseName = course_name || '';
+    let totalSessions = Number(total_sessions) || 0;
+    if (course_id) {
+      const course = await db.prepare('SELECT * FROM courses WHERE id = ?').get(course_id);
+      if (course) {
+        if (!courseName) courseName = course.name || '';
+        if (!totalSessions) totalSessions = Number(course.total_sessions) || 0;
+      }
+    }
+    if (!courseName) return res.status(400).json({ error: 'A course is required to generate a syllabus' });
+
+    let referenceText = '';
+    if (draft_token) {
+      const files = await db.prepare('SELECT extracted_text FROM syllabus_module_files WHERE draft_token = ?').all(draft_token);
+      referenceText = files.map(f => f.extracted_text).filter(Boolean).join('\n\n');
+    }
+
+    const result = await generateCourseModules({
+      courseName,
+      totalSessions,
+      referenceText,
+      flat: !!flat,
+    });
+
+    res.json(result);
+  } catch (err) {
+    console.error('POST /syllabus/generate error:', err.message);
+    res.status(500).json({ error: err.message || 'Failed to generate syllabus' });
+  }
+});
+
+// POST / — create a full syllabus (one or more modules) for a course
+router.post('/', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const { course_id, modules, flat, topics: flatTopicsRaw } = req.body;
     if (!course_id) return res.status(400).json({ error: 'course_id is required' });
+
+    // ── Flat mode: a syllabus with NO modules, just a list of session topics. ──
+    // Stored as a single container row (is_flat = TRUE) so topics have a parent,
+    // but the UI renders/edits it as a plain session list with no module grouping.
+    if (flat) {
+      const flatTopics = Array.isArray(flatTopicsRaw) ? flatTopicsRaw.map(t => String(t || '').trim()).filter(Boolean) : [];
+      if (!flatTopics.length) return res.status(400).json({ error: 'At least one topic is required' });
+
+      const course = await db.prepare('SELECT * FROM courses WHERE id = ?').get(course_id);
+      if (!course) return res.status(404).json({ error: 'Course not found' });
+
+      const existingFlat = await db.prepare('SELECT COALESCE(MAX(module_number), 0) as max_num FROM syllabus_modules WHERE course_id = ?').get(course_id);
+      const flatModuleNumber = (Number(existingFlat.max_num) || 0) + 1;
+
+      await db.exec('BEGIN');
+      try {
+        const containerTitle = (course.name || 'Session Plan');
+        const modResult = await db.prepare(`
+          INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session, is_flat)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(course_id, null, flatModuleNumber, containerTitle, flatTopics.length, flatTopics.length, 1, true);
+        const containerId = modResult.lastInsertRowid;
+        for (let i = 0; i < flatTopics.length; i++) {
+          await db.prepare(`INSERT INTO syllabus_topics (module_id, topic_number, title) VALUES (?, ?, ?)`).run(containerId, i + 1, flatTopics[i]);
+        }
+        await db.exec('COMMIT');
+      } catch (e) {
+        await db.exec('ROLLBACK');
+        throw e;
+      }
+
+      return res.status(201).json({ course_id, flat: true, topics_count: flatTopics.length });
+    }
+
     if (!Array.isArray(modules) || modules.length === 0) {
       return res.status(400).json({ error: 'At least one module is required' });
     }
@@ -314,17 +438,11 @@ router.post('/', async (req, res) => {
         const topics = Array.isArray(m.topics) ? m.topics.filter(Boolean) : [];
         const title = m.title.trim();
 
-        // Auto-sync with the Settings → Modules master list: match by name
-        // (case-insensitive), create if missing, and keep course_modules in sync.
-        let master = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(title);
-        if (!master) {
-          const moduleHours = Number(m.no_of_sessions) * Number(m.hours_per_session);
-          await db.prepare('INSERT INTO modules (name, hours) VALUES (?,?) ON CONFLICT (name) DO NOTHING').run(title, moduleHours || null);
-          master = await db.prepare('SELECT id FROM modules WHERE LOWER(name)=LOWER(?)').get(title);
-        }
-        if (master) {
-          await db.prepare('INSERT INTO course_modules (course_id, module_id) VALUES (?,?) ON CONFLICT (course_id, module_id) DO NOTHING').run(course_id, master.id);
-        }
+        // NOTE: Syllabus creation does NOT auto-create or link Settings → Modules
+        // master modules. Syllabus modules are stored standalone (master_module_id
+        // stays NULL) so nothing appears in Settings → Modules unless added there
+        // explicitly.
+        const master = null;
 
         const modResult = await db.prepare(`
           INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session)
@@ -356,6 +474,137 @@ router.post('/', async (req, res) => {
   } catch (err) {
     console.error('POST /syllabus error:', err.message);
     res.status(500).json({ error: err.message || 'Failed to create syllabus' });
+  }
+});
+
+// PUT /course/:courseId — REPLACE an existing syllabus for a course. Unlike DELETE,
+// this is NOT blocked by mapped batches, because editing/replacing an existing
+// syllabus is a legitimate operation (the Edit Syllabus flow re-opens the Create
+// modal pre-populated, lets the user change modules/topics or upload a new template,
+// and saves the whole thing back). Everything runs in ONE transaction: the old
+// modules/topics/draft files for this course are cleared, then the new syllabus is
+// inserted. Accepts the same body shape as POST / (flat mode or module mode).
+router.put('/course/:courseId', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const courseId = req.params.courseId;
+    if (!courseId) return res.status(400).json({ error: 'course_id is required' });
+
+    const { modules, flat, topics: flatTopicsRaw } = req.body;
+
+    const course = await db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+
+    // Validate the incoming payload BEFORE clearing anything.
+    let flatTopics = null;
+    if (flat) {
+      flatTopics = Array.isArray(flatTopicsRaw) ? flatTopicsRaw.map(t => String(t || '').trim()).filter(Boolean) : [];
+      if (!flatTopics.length) return res.status(400).json({ error: 'At least one topic is required' });
+    } else {
+      if (!Array.isArray(modules) || modules.length === 0) {
+        return res.status(400).json({ error: 'At least one module is required' });
+      }
+      for (const m of modules) {
+        if (!m.title || !m.title.trim()) return res.status(400).json({ error: 'Every module must have a name' });
+        if (!m.no_of_sessions || Number(m.no_of_sessions) <= 0) return res.status(400).json({ error: `Module "${m.title}" must have a number of sessions` });
+        if (!m.hours_per_session || Number(m.hours_per_session) <= 0) return res.status(400).json({ error: `Module "${m.title}" must have hours per session` });
+      }
+      const requiredHours = Number(course.total_sessions) || 0;
+      const totalHours = modules.reduce((sum, m) => sum + Number(m.no_of_sessions) * Number(m.hours_per_session), 0);
+      if (requiredHours && totalHours !== requiredHours) {
+        return res.status(400).json({
+          error: `Total planned hours (${totalHours}) do not match the course duration (${requiredHours} hrs). Adjust sessions/hours per module.`,
+        });
+      }
+    }
+
+    const oldModIds = (await db.prepare('SELECT id FROM syllabus_modules WHERE course_id = ?').all(courseId)).map(r => r.id);
+
+    await db.exec('BEGIN');
+    try {
+      // Clear the existing syllabus for this course.
+      for (const id of oldModIds) {
+        await db.prepare('DELETE FROM syllabus_topics WHERE module_id = ?').run(id);
+        try { await db.prepare('DELETE FROM syllabus_module_files WHERE module_id = ?').run(id); } catch (e) {}
+      }
+      await db.prepare('DELETE FROM syllabus_modules WHERE course_id = ?').run(courseId);
+
+      if (flat) {
+        const containerTitle = (course.name || 'Session Plan');
+        const modResult = await db.prepare(`
+          INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session, is_flat)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(courseId, null, 1, containerTitle, flatTopics.length, flatTopics.length, 1, true);
+        const containerId = modResult.lastInsertRowid;
+        for (let i = 0; i < flatTopics.length; i++) {
+          await db.prepare(`INSERT INTO syllabus_topics (module_id, topic_number, title) VALUES (?, ?, ?)`).run(containerId, i + 1, flatTopics[i]);
+        }
+      } else {
+        let moduleNumber = 0;
+        for (const m of modules) {
+          moduleNumber += 1;
+          const topics = Array.isArray(m.topics) ? m.topics.filter(Boolean) : [];
+          const title = m.title.trim();
+          const modResult = await db.prepare(`
+            INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).run(courseId, null, moduleNumber, title, topics.length, Number(m.no_of_sessions), Number(m.hours_per_session));
+          const moduleId = modResult.lastInsertRowid;
+          for (let i = 0; i < topics.length; i++) {
+            await db.prepare(`INSERT INTO syllabus_topics (module_id, topic_number, title) VALUES (?, ?, ?)`).run(moduleId, i + 1, topics[i]);
+          }
+          if (m.draft_token) {
+            await db.prepare('UPDATE syllabus_module_files SET module_id = ? WHERE draft_token = ?').run(moduleId, m.draft_token);
+          }
+        }
+      }
+
+      await db.exec('COMMIT');
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
+
+    res.json({ replaced: true, course_id: courseId, flat: !!flat });
+  } catch (err) {
+    console.error('PUT /syllabus/course/:courseId error:', err.message);
+    res.status(500).json({ error: err.message || 'Failed to update syllabus' });
+  }
+});
+
+// DELETE /course/:courseId — remove an entire syllabus (all its modules, topics and
+// draft files) for a course. Guarded: refuses if the course has any batches, so a
+// syllabus that is already mapped to/used by a batch cannot be deleted by accident.
+// Does NOT touch Settings → Modules master modules.
+router.delete('/course/:courseId', requirePerm('delete_batches'), async (req, res) => {
+  try {
+    const courseId = req.params.courseId;
+    if (!courseId) return res.status(400).json({ error: 'course_id is required' });
+
+    const batchCount = Number((await db.prepare('SELECT COUNT(*) AS c FROM batches WHERE course_id = ?').get(courseId)).c) || 0;
+    if (batchCount > 0) {
+      return res.status(409).json({ error: `This syllabus can't be deleted because the course has ${batchCount} batch(es) mapped to it. Remove or reassign those batches first.` });
+    }
+
+    const modIds = (await db.prepare('SELECT id FROM syllabus_modules WHERE course_id = ?').all(courseId)).map(r => r.id);
+    if (!modIds.length) return res.status(404).json({ error: 'No syllabus found for this course' });
+
+    await db.exec('BEGIN');
+    try {
+      for (const id of modIds) {
+        await db.prepare('DELETE FROM syllabus_topics WHERE module_id = ?').run(id);
+        try { await db.prepare('DELETE FROM syllabus_module_files WHERE module_id = ?').run(id); } catch (e) {}
+      }
+      await db.prepare('DELETE FROM syllabus_modules WHERE course_id = ?').run(courseId);
+      await db.exec('COMMIT');
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
+
+    res.json({ deleted: true, course_id: courseId, modules_deleted: modIds.length });
+  } catch (err) {
+    console.error('DELETE /syllabus/course/:courseId error:', err.message);
+    res.status(500).json({ error: err.message || 'Failed to delete syllabus' });
   }
 });
 

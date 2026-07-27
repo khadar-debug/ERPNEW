@@ -1,5 +1,8 @@
 .env
 node_modules
+apps/*/dist
+test-results/
+playwright-report/
 *.db
 backups/
 data.sql
@@ -14,3 +17,4 @@ uploads/
 *.db-journal
 *.bak-*
 C*Users*rooman-erp/
+*.tsbuildinfo

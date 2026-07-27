@@ -19,7 +19,7 @@ try { fs.mkdirSync(PHOTO_DIR, { recursive: true }); } catch (e) {}
 try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
 
 const router = express.Router();
-const SECRET = process.env.JWT_SECRET || 'rooman-erp-secret-2026';
+const SECRET = require('../lib/secret');
 
 // One-time idempotent migration for profile photo support
 let _profMigrated = false;

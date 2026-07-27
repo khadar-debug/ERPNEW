@@ -77,7 +77,10 @@ html { overflow-x: hidden; }
   background: #fff; color: var(--gray-700);
   border: 1px solid var(--gray-300);
 }
-.btn-outline:hover { background: var(--gray-50); }
+.btn-outline:hover { background: var(--gray-50); color: var(--primary); border-color: var(--primary); }
+.btn.qa-action:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
+.qa-sub { color: var(--gray-500); }
+.btn.qa-action:hover .qa-sub { color: rgba(255,255,255,0.85); }
 .btn-sm { padding: 5px 10px; font-size: 12px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
