@@ -2,7 +2,7 @@
  * Rooman ERP — Server-side PDF generation for invoices & receipts.
  *
  * Renders the SAME visual layout the browser shows (openInvoice /
- * openReceiptByInstallmentId in public/index.html) to a real PDF using
+ * openReceiptByInstallmentId in frontend/legacy/index.html) to a real PDF using
  * headless Chrome via puppeteer-core. The produced Buffers are used for:
  *   • download endpoints (open in-browser + Save)  and
  *   • email attachments (invoice + receipt in one mail to the student).
@@ -23,7 +23,7 @@ let _logoDataUri = null;
 function logoDataUri() {
   if (_logoDataUri === null) {
     try {
-      const buf = fs.readFileSync(path.join(__dirname, 'public', 'logo.png'));
+      const buf = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'legacy', 'logo.png'));
       _logoDataUri = 'data:image/png;base64,' + buf.toString('base64');
     } catch (e) {
       _logoDataUri = ''; // no logo on file — templates fall back to empty img

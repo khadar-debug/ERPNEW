@@ -21,7 +21,7 @@ let _multer;
 try { _multer = require('multer'); } catch (e) {}
 const _memUpload = _multer ? _multer({ storage: _multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }) : null;
 const _docMw = _memUpload ? _memUpload.single('document') : (req, res, next) => next();
-const DOC_DIR = path.join(__dirname, '..', 'uploads', 'user-docs');
+const DOC_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-docs');
 try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
 async function _ensureDocTable() {
   await db.exec(`CREATE TABLE IF NOT EXISTS user_documents (

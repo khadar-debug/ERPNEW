@@ -9,7 +9,7 @@ let multer;
 try { multer = require('multer'); } catch (e) { /* optional */ }
 
 // Attachments live under public/ so they are served statically at /uploads/email-attachments/<file>.
-const UPLOAD_DIR = path.join(__dirname, '..', 'public', 'uploads', 'email-attachments');
+const UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'public', 'email-attachments');
 try { fs.mkdirSync(UPLOAD_DIR, { recursive: true }); } catch (e) { /* ignore */ }
 
 const upload = multer ? multer({

@@ -636,7 +636,7 @@ const doc = new Document({
 });
 
 // ── WRITE FILE ────────────────────────────────────────────────────────────────
-const outPath = path.join(__dirname, 'rooman-erp-status-report.docx');
+const outPath = path.join(__dirname, '..', '..', 'rooman-erp-status-report.docx');
 Packer.toBuffer(doc).then(buf => {
   fs.writeFileSync(outPath, buf);
   console.log('\n✅  Document created: ' + outPath);

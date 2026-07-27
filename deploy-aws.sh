@@ -21,8 +21,8 @@ echo "==> Rooman ERP deployment starting"
 echo "    App directory: $APP_DIR"
 
 # ---- 0. sanity checks --------------------------------------------------------
-if [ ! -f "$APP_DIR/server.js" ] || [ ! -f "$APP_DIR/package.json" ]; then
-  echo "ERROR: run this script from inside the rooman-erp folder (server.js not found)." >&2
+if [ ! -f "$APP_DIR/backend/server.js" ] || [ ! -f "$APP_DIR/package.json" ]; then
+  echo "ERROR: run this script from inside the rooman-erp folder (backend/server.js not found)." >&2
   exit 1
 fi
 
@@ -92,14 +92,14 @@ DB_FILE="$DATA_DIR/rooman.db"
 if [ -f "$DB_FILE" ]; then
   echo "==> Existing database found at $DB_FILE — skipping seed (data preserved)"
 else
-  echo "==> No database found — seeding sample data (node seed.js)"
-  node seed.js
+  echo "==> No database found — seeding sample data (node backend/scripts/seed.js)"
+  node backend/scripts/seed.js
 fi
 
 # ---- 8. start / restart the app under PM2 -----------------------------------
 echo "==> Starting app under PM2"
 pm2 delete "$APP_NAME" >/dev/null 2>&1 || true
-pm2 start server.js --name "$APP_NAME" --update-env
+pm2 start backend/server.js --name "$APP_NAME" --update-env
 pm2 save
 # configure PM2 to start on boot
 STARTUP_CMD="$(pm2 startup 2>/dev/null | grep -E '^sudo' || true)"

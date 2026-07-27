@@ -141,6 +141,18 @@ app.use('/api/email-templates', require('./routes/email-templates'));
 })();
 // ── END HOLIDAYS ─────────────────────────────────────────────────────────────
 
+// ── Static roots ─────────────────────────────────────────────────────────────
+// The frontend lives outside backend/, so every static path is resolved from
+// one place rather than being spelled out at each call site.
+//
+//   frontend/legacy   the original SPA shell + the marketing pages
+//   frontend/web/dist the migrated React app, served at /app (built artefact)
+//   backend/uploads   runtime data, NOT frontend — split by who may read it:
+//                       public/   served statically at /uploads
+//                       private/  served only through authenticated sendFile
+//                                 handlers in routes/ (profile photos, documents)
+const LEGACY_DIR = path.join(__dirname, '..', 'frontend', 'legacy');
+
 // Serve user-uploaded files with a correct Content-Type so the browser can
 // PREVIEW them inline instead of downloading. The default static handler labels
 // unknown extensions (e.g. .avif, .heic) as "application/octet-stream", which —
@@ -154,7 +166,7 @@ const UPLOAD_MIME = {
   '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.bmp': 'image/bmp',
   '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
 };
-app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
+app.use('/uploads', express.static(path.join(__dirname, 'uploads', 'public'), {
   setHeaders: (res, filePath) => {
     const ext = path.extname(filePath).toLowerCase();
     if (ext === '.svg') {
@@ -171,22 +183,22 @@ app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
 
 // Serve static assets; force HTML to always revalidate so clients never run a stale SPA build.
 // index:false so "/" is NOT auto-served as index.html — the root is the public landing page.
-app.use(express.static(path.join(__dirname, 'public'), {
+app.use(express.static(LEGACY_DIR, {
   index: false,
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
   }
 }));
-// ── Migrated SPA (apps/web) ──────────────────────────────────────────────────
-// The new React app is built to apps/web/dist and served under /app/*, so it
-// runs side-by-side with public/index.html on the same origin. Same origin
+// ── Migrated SPA (frontend/web) ──────────────────────────────────────────────────
+// The new React app is built to frontend/web/dist and served under /app/*, so it
+// runs side-by-side with frontend/legacy/index.html on the same origin. Same
 // means the same localStorage session, so crossing between a legacy screen and
 // a migrated one never asks the user to log in again.
 //
-// Entirely additive and self-disabling: if apps/web/dist doesn't exist (nobody
+// Entirely additive and self-disabling: if frontend/web/dist does not exist (nobody
 // has run the build), these handlers are not registered and /app/* falls
 // through to the legacy shell exactly as it does today.
-const WEB_DIST = path.join(__dirname, 'apps', 'web', 'dist');
+const WEB_DIST = path.join(__dirname, '..', 'frontend', 'web', 'dist');
 if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
   app.use('/app', express.static(WEB_DIST, {
     index: false,
@@ -203,7 +215,7 @@ if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(WEB_DIST, 'index.html'));
   });
-  console.log('[web] Serving apps/web/dist at /app');
+  console.log('[web] Serving frontend/web/dist at /app');
 }
 
 // ── Public marketing pages ───────────────────────────────────────────────────
@@ -221,7 +233,7 @@ const marketingPages = {
 Object.entries(marketingPages).forEach(([route, file]) => {
   app.get(route, (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(__dirname, 'public', file));
+    res.sendFile(path.join(LEGACY_DIR, file));
   });
 });
 // ── END marketing pages ───────────────────────────────────────────────────────
@@ -233,7 +245,7 @@ app.get('*', (req, res) => {
     return res.status(404).json({ error: 'API endpoint not found: ' + req.path });
   }
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(LEGACY_DIR, 'index.html'));
 });
 
 app.use((err, req, res, next) => {

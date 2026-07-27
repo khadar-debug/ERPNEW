@@ -11,7 +11,7 @@ try { multer = require('multer'); } catch (e) {}
 const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 10 } }) : null;
 const uploadMw = upload ? upload.array('documents', 10) : (req, res, next) => next();
 
-const DOC_DIR = path.join(__dirname, '..', 'uploads', 'user-docs');
+const DOC_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-docs');
 try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
 
 const router = express.Router();

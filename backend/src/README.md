@@ -29,7 +29,7 @@ and that is the real migration, not the folder move.
 So this layout is deliberately **a strict prefix of the service split, not an
 alternative to it**. Every module below has the identical internal shape the
 diagram specifies for a service (`api/` → `domain/` → `infrastructure/`, with
-its own `db/migrations/`). When one genuinely needs to scale out, it lifts out
+its own `backend/migrations/`). When one genuinely needs to scale out, it lifts out
 of `src/modules/<name>/` into `services/<name>-service/` unchanged. Nothing
 here forecloses the microservices path; it front-loads the part that has to
 happen either way and defers the part that costs quarters.
@@ -84,7 +84,7 @@ they become the 241 decisions above.
 `CREATE TABLE IF NOT EXISTS` for the same table), `user_centers` (`users.js`),
 `call_virtual_numbers` and `call_number_users` (`settings.js`). Runtime DDL in
 a request path means the schema depends on which endpoint happens to be hit
-first. These belong in `db/migrations/`.
+first. These belong in `backend/migrations/`.
 
 **`email_tracking` is never created anywhere.** `routes/leads.js` and
 `routes/track.js` both query it; no file in the repo contains a `CREATE TABLE`

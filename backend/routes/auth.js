@@ -13,8 +13,8 @@ const memUpload = multer ? multer({ storage: multer.memoryStorage(), limits: { f
 const photoMw = memUpload ? memUpload.single('photo') : (req, res, next) => next();
 const docMw = memUpload ? memUpload.single('document') : (req, res, next) => next();
 
-const PHOTO_DIR = path.join(__dirname, '..', 'uploads', 'user-photos');
-const DOC_DIR = path.join(__dirname, '..', 'uploads', 'user-docs');
+const PHOTO_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-photos');
+const DOC_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-docs');
 try { fs.mkdirSync(PHOTO_DIR, { recursive: true }); } catch (e) {}
 try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
 

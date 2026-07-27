@@ -8,7 +8,7 @@ const DATA_DIR = process.env.ERP_DATA_DIR || path.join(os.homedir(), '.rooman-er
 const DB_PATH = path.join(DATA_DIR, 'rooman.db');
 if (fs.existsSync(DB_PATH)) { fs.unlinkSync(DB_PATH); console.log('Old database deleted.'); }
 
-const { db, initDb } = require('./database');
+const { db, initDb } = require('../database');
 initDb();
 
 function run() {

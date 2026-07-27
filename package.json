@@ -2,11 +2,11 @@
   "name": "rooman-erp",
   "version": "1.0.0",
   "description": "Rooman Technologies Student ERP",
-  "main": "server.js",
+  "main": "backend/server.js",
   "scripts": {
-    "start": "node --no-warnings server.js",
-    "seed": "node --no-warnings seed.js",
-    "dev": "node --no-warnings server.js"
+    "start": "node --no-warnings backend/server.js",
+    "seed": "node --no-warnings backend/scripts/seed.js",
+    "dev": "node --no-warnings backend/server.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1083.0",

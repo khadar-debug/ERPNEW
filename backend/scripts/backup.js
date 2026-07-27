@@ -9,8 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const SRC = path.join(__dirname, 'public', 'index.html');
-const BACKUP_DIR = path.join(__dirname, 'backups');
+const SRC = path.join(__dirname, '..', '..', 'frontend', 'legacy', 'index.html');
+const BACKUP_DIR = path.join(__dirname, '..', '..', 'backups');
 const MAX_BACKUPS = 20;
 
 function timestamp() {

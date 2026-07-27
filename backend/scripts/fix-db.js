@@ -8,7 +8,7 @@
  * 3. Converts Ravi/Santosh's pending leave → approved, covering today, with substitutes
  */
 
-const { db, initDb } = require('./database');
+const { db, initDb } = require('../database');
 initDb();
 
 console.log('\n=== Rooman ERP — DB Patch ===\n');

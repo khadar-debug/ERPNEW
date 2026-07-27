@@ -38,7 +38,7 @@ infrastructure/         the only place the outside world is touched
 ├── publishers/         outbox writes, when the event bus exists
 └── clients/            typed calls to other modules. Empty here by design.
 
-db/migrations/          versioned, up + down. 0001_create_audit_logs.sql
+                        (migrations live in backend/migrations/ — one folder for the whole backend)
 ```
 
 ## Why this module is the easy one — and where it stops being representative

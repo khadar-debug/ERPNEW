@@ -10,4 +10,4 @@ COPY . .
 ENV NODE_ENV=production
 EXPOSE 3000
 
-CMD ["node", "--no-warnings", "server.js"]
+CMD ["node", "--no-warnings", "backend/server.js"]

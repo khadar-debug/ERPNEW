@@ -2,7 +2,7 @@
  * seed-all-data.js — Run once to populate sample data
  * Usage: node seed-all-data.js
  */
-const { db } = require('./database');
+const { db } = require('../database');
 
 let added = { leads:0, sessions:0, attendance:0, assessments:0, timeSlots:0, templates:0 };
 

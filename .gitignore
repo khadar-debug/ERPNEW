@@ -1,6 +1,6 @@
 .env
 node_modules
-apps/*/dist
+frontend/*/dist
 test-results/
 playwright-report/
 *.db

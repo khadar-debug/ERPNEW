@@ -26,7 +26,7 @@ echo    Setting up database...
 echo  ==========================================
 echo.
 
-node --no-warnings seed.js
+node --no-warnings backend/scripts/seed.js
 
 echo.
 echo  ==========================================
@@ -38,5 +38,5 @@ echo  Login:  admin@rooman.net / Admin@123
 echo  Ctrl+C to stop.
 echo.
 
-node --no-warnings server.js
+node --no-warnings backend/server.js
 pause

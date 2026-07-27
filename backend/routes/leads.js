@@ -23,7 +23,7 @@ const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { file
 // ── Custom fields (admin-defined extra fields on leads) ───────────────────────
 const path = require('path');
 const fs = require('fs');
-const CF_DIR = path.join(__dirname, '..', 'public', 'uploads', 'lead-fields');
+const CF_DIR = path.join(__dirname, '..', 'uploads', 'public', 'lead-fields');
 try { fs.mkdirSync(CF_DIR, { recursive: true }); } catch(e) {}
 const cfUpload = multer ? multer({
   storage: multer.diskStorage({

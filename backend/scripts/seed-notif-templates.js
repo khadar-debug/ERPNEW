@@ -1,5 +1,5 @@
 // One-time seed script for notification_templates
-const { db } = require('./database');
+const { db } = require('../database');
 
 const templates = [
   {

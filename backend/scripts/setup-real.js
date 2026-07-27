@@ -20,7 +20,7 @@ if (fs.existsSync(DB_PATH)) {
   console.log('Old database deleted.\n');
 }
 
-const { db, initDb } = require('./database');
+const { db, initDb } = require('../database');
 initDb();
 
 // Remove default-seeded courses inserted by database.js on first init

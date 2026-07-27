@@ -4,7 +4,7 @@
  * Run once: node restore-db.js
  */
 require('dotenv').config();
-const { db, initDb } = require('./database');
+const { db, initDb } = require('../database');
 initDb();
 
 console.log('\n========================================');

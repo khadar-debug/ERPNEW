@@ -686,7 +686,7 @@ async function initDb() {
 
     // Files/images attached to a ticket (on the original request or a reply).
     // followup_id is NULL for attachments made with the ticket itself. Files are
-    // stored in S3 when configured, otherwise on local disk under public/uploads;
+    // stored in S3 when configured, otherwise on local disk under backend/uploads/public;
     // file_url is what the browser loads either way.
     `CREATE TABLE IF NOT EXISTS ticket_attachments (
       id SERIAL PRIMARY KEY,
