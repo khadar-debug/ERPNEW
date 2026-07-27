@@ -1,0 +1,15 @@
+{
+  "name": "@shana/marketing",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shana public marketing site — landing, programs, contact, referral",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^5.4.8"
+  }
+}
