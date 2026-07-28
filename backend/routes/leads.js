@@ -147,68 +147,10 @@ router.get('/pipeline', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// ── Mass Transfer (admin only) ───────────────────────────────────────────────
-// Reassign the owner (counsellor) of many leads at once, Zoho-style.
-// Whitelisted filter fields → real columns (guards against SQL injection).
-const MT_FIELDS = {
-  owner: "COALESCE(u.name,'Unassigned')",
-  name: 'l.name', email: 'l.email', phone: 'l.phone',
-  course: 'l.course_interest', source: 'l.source', stage: 'l.stage',
-  created: 'l.created_at', last_contact: 'l.last_contact', next_contact: 'l.next_contact'
-};
-const MT_DATE_FIELDS = new Set(['created', 'last_contact', 'next_contact']);
-function buildMtWhere(from_user_id, conditions, params) {
-  let sql = ' WHERE 1=1';
-  // Owner filter: 'unassigned' → no owner; a numeric id → that owner; blank → any owner.
-  if (from_user_id === 'unassigned' || from_user_id === 'null') {
-    sql += ' AND l.assigned_to IS NULL';
-  } else if (from_user_id !== undefined && from_user_id !== null && String(from_user_id).trim() !== '') {
-    sql += ' AND l.assigned_to=?'; params.push(Number(from_user_id));
-  }
-  for (const c of (Array.isArray(conditions) ? conditions : [])) {
-    const col = MT_FIELDS[c && c.field];
-    if (!col) continue;
-    const op = c.op, val = c.value;
-    if (val === undefined || val === null || String(val).trim() === '') continue;
-    const isDate = MT_DATE_FIELDS.has(c.field);
-    // Date operators only apply to date columns; guards against casting text to date.
-    if (op === 'before' || op === 'after' || op === 'on') {
-      if (!isDate) continue;
-      if (op === 'before')     { sql += ' AND ' + col + '::date < ?'; params.push(val); }
-      else if (op === 'after') { sql += ' AND ' + col + '::date > ?'; params.push(val); }
-      else                     { sql += ' AND ' + col + '::date = ?'; params.push(val); }
-    }
-    else if (op === 'is')      { sql += ' AND ' + col + '=?'; params.push(val); }
-    else if (op === 'is_not')  { sql += ' AND (' + col + ' IS NULL OR ' + col + '!=?)'; params.push(val); }
-    else if (op === 'contains'){ sql += ' AND ' + col + ' ILIKE ?'; params.push('%' + val + '%'); }
-    else if (op === 'starts')  { sql += ' AND ' + col + ' ILIKE ?'; params.push(val + '%'); }
-  }
-  // Converted leads are closed deals (enrolled) — hide them from mass transfer
-  // unless the admin explicitly filters on stage.
-  const hasStageCond = (Array.isArray(conditions) ? conditions : [])
-    .some(c => c && c.field === 'stage' && c.value != null && String(c.value).trim() !== '');
-  if (!hasStageCond) {
-    sql += " AND (l.stage IS NULL OR l.stage != 'converted')";
-  }
-  return sql;
-}
-
-// POST /leads/mass-transfer/search — preview leads matching owner + criteria
-router.post('/mass-transfer/search', requireRole('admin'), async (req, res) => {
-  try {
-    const { from_user_id, conditions, limit } = req.body || {};
-    const params = [];
-    let q = 'SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id';
-    q += buildMtWhere(from_user_id, conditions, params);
-    q += ' ORDER BY l.created_at DESC';
-    const cap = Math.min(Math.max(parseInt(limit, 10) || 1000, 1), 2000);
-    q += ' LIMIT ' + cap;
-    const rows = await db.prepare(q).all(...params);
-    res.json({ count: rows.length, leads: rows });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// POST /leads/mass-transfer — reassign selected leads to a new counsellor
+// POST /leads/mass-transfer — reassign selected leads to a new counsellor.
+// NOTE: the "Mass Transfer" screen was removed, but this endpoint is still live —
+// it backs the "Change Owner" bulk action on the Leads list (submitChangeOwner()
+// in the frontend). Do not delete it with the mass-transfer UI.
 router.post('/mass-transfer', requireRole('admin'), async (req, res) => {
   try {
     const { to_user_id, ids } = req.body || {};

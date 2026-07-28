@@ -5469,7 +5469,12 @@ async function submitForcedPwdChange() {
   }
 }
 
+// Tracks whether we've loaded the initial landing page's data for this login, so
+// the post-refresh repaint in applyRoleAccessAPI() doesn't reload it.
+let _landedInitialPage = false;
+
 function showApp() {
+  _landedInitialPage = false;
   const ls = document.getElementById('login-screen');
   ls.style.transition = 'opacity 0.4s ease';
   ls.style.opacity = '0';
@@ -6223,6 +6228,7 @@ function doLogoutAPI() {
 
 function showAppAPI() {
   try {
+    _landedInitialPage = false;
     const ls = document.getElementById('login-screen');
     if(ls) { ls.style.transition = 'opacity 0.4s ease'; ls.style.opacity = '0'; setTimeout(() => { ls.style.display = 'none'; }, 400); }
     const sb = document.getElementById('sidebar'); if(sb) sb.style.display = '';
@@ -6520,6 +6526,18 @@ async function applyRoleAccessAPI() {
   paintRoleAccessAPI();
   await refreshMyPerms();
   paintRoleAccessAPI();
+  // Load the landing page's data ONCE, and only now — after refreshMyPerms() has
+  // made currentUser.role authoritative from /auth/me. Doing it earlier (on the
+  // cached first paint) can dispatch the wrong dashboard (e.g. a trainer briefly
+  // carrying a stale manager role would load the manager/regional dashboard).
+  if (!_landedInitialPage) {
+    _landedInitialPage = true;
+    const active = document.querySelector('.nav-item[data-page].active');
+    const target = (active && active.style.display !== 'none')
+      ? active
+      : Array.from(document.querySelectorAll('.nav-item[data-page]')).find(n => n.style.display !== 'none');
+    if (target) showPage(target.getAttribute('data-page'), target);
+  }
 }
 
 function paintRoleAccessAPI() {
@@ -6598,12 +6616,19 @@ function paintRoleAccessAPI() {
   // Only navigate when we have to — on first paint, or when the page the user is
   // currently on just became hidden. Otherwise the post-refresh repaint would
   // yank them back to the first tab mid-work.
-  const active = document.querySelector('.nav-item[data-page].active');
-  const activeOk = active && active.style.display !== 'none';
-  if (!activeOk) {
-    const firstVisible = Array.from(document.querySelectorAll('.nav-item[data-page]'))
-      .find(n => n.style.display !== 'none');
-    if (firstVisible) showPage(firstVisible.getAttribute('data-page'), firstVisible);
+  // Mid-session repaint only: if a matrix edit just hid the page the user is on,
+  // move them to the first page still visible. We skip this during the initial
+  // login sequence (before _landedInitialPage is set) because applyRoleAccessAPI()
+  // performs the authoritative landing-page load after perms are refreshed — doing
+  // it here too would load against the cached (possibly stale) role first.
+  if (_landedInitialPage) {
+    const active = document.querySelector('.nav-item[data-page].active');
+    const activeOk = active && active.style.display !== 'none';
+    if (!activeOk) {
+      const firstVisible = Array.from(document.querySelectorAll('.nav-item[data-page]'))
+        .find(n => n.style.display !== 'none');
+      if (firstVisible) showPage(firstVisible.getAttribute('data-page'), firstVisible);
+    }
   }
 }
 
@@ -7450,6 +7475,11 @@ async function loadStudentDashboard() {
 async function loadTrainerDashboard() {
   const page = document.getElementById('page-dashboard');
   if (!page) return;
+  // Never leave another role's dashboard view showing, and make sure the base
+  // KPI/grid layout we repurpose below is visible (grids[2] is hidden again later).
+  const _sdv = document.getElementById('student-dash-view'); if (_sdv) _sdv.style.display = 'none';
+  const _mdv = document.getElementById('manager-dash-view'); if (_mdv) _mdv.style.display = 'none';
+  page.querySelectorAll(':scope > .kpi-row, :scope > .grid-2').forEach(el => el.style.display = '');
   try {
     const d = await api('GET', '/trainers/my-dashboard');
     const totalStudents = (d.batches||[]).reduce((s,b) => s+(b.student_count||0), 0);

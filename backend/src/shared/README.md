@@ -34,10 +34,12 @@ built and should be ported, not rewritten. Its `AsyncLocalStorage` request
 scoping is correct, and the comment explaining why `run()` beats `enterWith()`
 for concurrent requests is the kind of thing that gets lost in a rewrite.
 
-- `pool.js` — from `db-adapter.js`, plus **`ssl.ca` pointed at
-  `global-bundle.pem`.** Today the pool sets `rejectUnauthorized: false`, so the
-  RDS certificate is not verified and the 164 KB bundle in the repo root is
-  loaded by nothing.
+- `pool.js` — from `db-adapter.js`, plus **`ssl.ca` pointed at the RDS CA
+  bundle.** Today the pool sets `rejectUnauthorized: false`, so the RDS
+  certificate is not verified. The `global-bundle.pem` that used to sit in the
+  repo root was loaded by nothing and has been deleted; re-download it from
+  `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` at deploy
+  time when the pool is changed to actually verify.
 - `unit-of-work.js` — the BEGIN/COMMIT/ROLLBACK scoping, ported
 - `base-repository.js`
 - `migrator.js` — **replaces `database.js` (947 lines).** See below.

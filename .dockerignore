@@ -1,4 +1,11 @@
 node_modules
+# A bare `node_modules` only matches the repo root, so frontend/web/node_modules
+# (120 MB, containing binaries built for the host OS) was being copied into the
+# image by `COPY . .`. The web build installs its own deps in the build stage.
+**/node_modules
+# Build output is produced by the Dockerfile's web stage, never copied from the
+# host — otherwise a stale local dist could silently ship instead of a fresh one.
+**/dist
 .env
 .env.example
 .git

@@ -79,6 +79,28 @@ echo "==> Installing app dependencies (npm install)"
 cd "$APP_DIR"
 npm install --omit=dev || npm install
 
+# ---- 5b. build the React app (frontend/web) ---------------------------------
+# server.js serves frontend/web/dist at /app, but only when that directory
+# exists. Without this step the migrated screens are in the repo but reachable
+# by nobody.
+#
+# Deliberately non-fatal: this script runs against a live server under
+# `set -e`, so a frontend build error must not abort the deploy and leave the
+# app down. If the build fails we keep the previous dist (or none at all) and
+# server.js falls through to the legacy shell — exactly today's behaviour.
+echo "==> Building web app (frontend/web)"
+if [ -f "$APP_DIR/frontend/web/package.json" ]; then
+  if ( cd "$APP_DIR/frontend/web" && npm ci && npm run build ); then
+    echo "==> Web app built — /app will serve the migrated screens"
+  else
+    echo "WARNING: web build failed — /app stays disabled and every screen is" >&2
+    echo "         served by frontend/legacy, which is the pre-existing state." >&2
+    echo "         The backend deploy continues; fix the build and re-run." >&2
+  fi
+else
+  echo "==> No frontend/web/package.json — skipping web build"
+fi
+
 # ---- 6. .env check -----------------------------------------------------------
 if [ ! -f "$APP_DIR/.env" ]; then
   echo "==> No .env found — creating from .env.example (EDIT IT before real use)"
