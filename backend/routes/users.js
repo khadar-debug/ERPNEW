@@ -157,7 +157,8 @@ router.post('/', requireRole('admin'), uploadMw, async (req, res) => {
     // notifications.sendEmail handles the "SMTP not configured" case by skipping.
     try {
       const notif = require('../notifications');
-      const loginUrl = (req.headers.origin || ('http://' + req.headers.host)) || '';
+      const { resolveBaseUrl } = require('../lib/base-url');
+      const loginUrl = resolveBaseUrl(req);
       notif.sendWelcomeCredentials({
         to: email.trim().toLowerCase(), name: name.trim(), role,
         password: DEFAULT_PASSWORD, loginUrl, mustChange: true

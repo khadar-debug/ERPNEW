@@ -50,6 +50,14 @@ router.get('/my', async (req, res) => {
 router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
     const { batch_id, title, type, due_date, total_marks } = req.body;
+    if (!batch_id) return res.status(400).json({ error: 'A batch is required' });
+    // Trainers may only create assessments for the batches they actually teach.
+    // Without this a trainer could target any batch_id via a crafted request.
+    if (req.user.role === 'trainer') {
+      const scope = await trainerScope(req.user.id);
+      const allowed = scope && scope.batchIds.includes(Number(batch_id));
+      if (!allowed) return res.status(403).json({ error: 'You can only create assessments for your own batches' });
+    }
     const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status) VALUES (?,?,?,?,?,?)').run(batch_id, title, type || 'assignment', due_date, total_marks || 100, 'open');
     res.status(201).json({ id: r.lastInsertRowid, message: 'Assessment created' });
   } catch (e) { res.status(500).json({ error: e.message }); }

@@ -6,6 +6,7 @@ const path = require('path');
 const { body, validationResult } = require('express-validator');
 const { db } = require('../database');
 const { authenticate } = require('../middleware/auth');
+const { loadMatrix, PERMS } = require('../middleware/perm');
 
 let multer;
 try { multer = require('multer'); } catch (e) {}
@@ -133,7 +134,16 @@ router.get('/me', authenticate, async (req, res) => {
      FROM users u LEFT JOIN centers c ON u.center_id = c.id
      WHERE u.id = ?`).get(req.user.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
-  res.json(user);
+  // Effective permissions for THIS user's role, so the UI can hide what the
+  // server would refuse anyway (sidebar nav, action buttons). Same matrix the
+  // requirePerm() guards read, so UI and enforcement can't drift apart.
+  // Admin is allowed everything by requirePerm(), so report that here too.
+  const perms = {};
+  const matrix = await loadMatrix();
+  for (const p of PERMS) {
+    perms[p.key] = user.role === 'admin' ? true : !!(matrix[p.key] && matrix[p.key][user.role]);
+  }
+  res.json({ ...user, perms });
 });
 
 // ── Profile photo (self-service) ──────────────────────────────────────────────

@@ -962,7 +962,6 @@
   <div class="section-hdr" style="display:flex;align-items:center;justify-content:flex-end;gap:12px">
     <div style="display:flex;align-items:center;gap:10px">
       <button id="btn-email-templates" class="btn btn-outline" style="display:none" onclick="openEmailTemplatesPage()">&#9993; Email Templates</button>
-      <button id="btn-mass-transfer" class="btn btn-primary" style="display:none" onclick="openMassTransfer()">&#8646; Mass Transfer</button>
     </div>
   </div>
   <div class="kpi-row kpi-4">
@@ -1040,67 +1039,6 @@
 </div>
 
 <!-- ========== MODAL: MASS TRANSFER ========== -->
-<div class="modal-overlay" id="modal-mass-transfer">
-  <div class="modal-box" style="max-width:920px;width:95%">
-    <div class="modal-header">
-      <h3>Mass Transfer Leads</h3>
-      <button class="modal-close" onclick="closeModal('modal-mass-transfer')">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="card" style="margin-bottom:14px">
-        <div style="display:flex;gap:16px;flex-wrap:wrap">
-          <div style="flex:1;min-width:220px">
-            <label class="form-label">Transfer From (Lead Owner)</label>
-            <select id="mt-from" class="form-control"></select>
-          </div>
-          <div style="flex:1;min-width:220px">
-            <label class="form-label">Transfer To (Counsellor)</label>
-            <select id="mt-to" class="form-control"></select>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:14px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <div style="font-weight:600;font-size:13px">Filter Criteria</div>
-          <div style="display:flex;gap:8px">
-            <button class="btn btn-outline btn-sm" onclick="mtAddCondition()">+ Add Condition</button>
-            <button class="btn btn-outline btn-sm" onclick="mtResetCriteria()">Reset</button>
-          </div>
-        </div>
-        <div id="mt-conditions"></div>
-        <div style="margin-top:12px;text-align:right">
-          <button class="btn btn-primary" onclick="mtSearch()">Search</button>
-        </div>
-      </div>
-
-      <div class="card" id="mt-results-card" style="display:none">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
-          <div style="font-weight:600;font-size:13px">Matching Leads: <span id="mt-match-count">0</span></div>
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:12px;color:var(--gray-500)">Select first</span>
-            <input type="number" id="mt-count" class="form-control" min="1" style="width:90px" placeholder="count">
-            <button class="btn btn-outline btn-sm" onclick="mtSelectCount()">Select</button>
-            <span style="font-size:12px;color:var(--gray-500)">Selected: <span id="mt-sel-count">0</span></span>
-          </div>
-        </div>
-        <div class="table-wrap" style="max-height:340px;overflow:auto">
-          <table>
-            <thead><tr>
-              <th style="width:36px"><input type="checkbox" id="mt-check-all" onclick="mtToggleAll(this)"></th>
-              <th>Name</th><th>Phone</th><th>Course</th><th>Source</th><th>Stage</th><th>Lead Owner</th>
-            </tr></thead>
-            <tbody id="mt-results-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeModal('modal-mass-transfer')">Cancel</button>
-      <button class="btn btn-primary" id="mt-transfer-btn" onclick="mtTransfer()" disabled>Transfer Selected</button>
-    </div>
-  </div>
-</div>
 
 <!-- ========== MODAL: MASS EMAIL ========== -->
 <div class="modal-overlay" id="modal-mass-email">
@@ -4464,7 +4402,14 @@ const pageTitles = {
   tickets:'Support Tickets', 'email-templates':'Email Templates'
 };
 const topbarBtns = {
-  batches:'<button class="btn btn-primary" onclick="openBatchFormAPI()">+ New Batch</button>',
+  // Trainers view their batches read-only (creating/editing batches is an
+  // admin/coordinator/manager job, enforced server-side by the manage_batches
+  // permission). Hide the "+ New Batch" button for them so the UI matches.
+  batches: function(){
+    return (currentUser && currentUser.role === 'trainer')
+      ? ''
+      : '<button class="btn btn-primary" onclick="openBatchFormAPI()">+ New Batch</button>';
+  },
   sessions:'<button class="btn btn-primary" onclick="openSessionFormAPI()">+ Schedule Session</button>',
   students:'<button class="btn btn-outline btn-sm" onclick="openBulkStudentModal()">&#11014; Bulk Import</button> <button class="btn btn-primary" onclick="openStudentFormAPI()">+ Add Student</button>',
   trainers:'<button class="btn btn-primary" onclick="openTrainerFormAPI()">+ Add Trainer</button>',
@@ -6152,7 +6097,12 @@ async function api(method, path, body) {
     }
   }
 
-  if (!r.ok) { const e = await r.json().catch(()=>({error:r.statusText})); throw new Error(e.error||r.statusText); }
+  if (!r.ok) {
+    const e = await r.json().catch(()=>({error:r.statusText}));
+    const err = new Error(e.error||r.statusText);
+    err.status = r.status;   // so callers can tell "denied" (403) from "broken" (5xx)
+    throw err;
+  }
   return r.json();
 }
 
@@ -6530,7 +6480,49 @@ async function submitProfilePassword(btn) {
   }
 }
 
-function applyRoleAccessAPI() {
+// Sidebar page -> the "view" permission that governs it in Settings -> User Roles.
+// Pages NOT listed here have no permission key of their own (dashboard, sessions,
+// syllabus, leaves, ...) and fall back to the per-role page lists below.
+const PAGE_PERM = {
+  students:     'view_students',
+  batches:      'view_batches',
+  attendance:   'view_attendance',
+  fees:         'view_fees',
+  certificates: 'view_certificates',
+  mis:          'view_reports',
+  leads:        'view_leads',
+  trainers:     'view_trainers',
+  tickets:      'view_tickets'
+};
+
+// Pull the logged-in user's effective permissions from the server so the nav
+// reflects the Settings matrix. Cached onto currentUser; refreshed on every
+// login/reload so a matrix edit shows up without needing a re-login.
+async function refreshMyPerms() {
+  try {
+    const me = await api('GET', '/auth/me');
+    if (me && me.perms) {
+      currentUser = Object.assign({}, currentUser, { role: me.role, perms: me.perms });
+      localStorage.setItem('erp_user', JSON.stringify(currentUser));
+    }
+  } catch (e) {
+    // Offline or old server without perms — applyRoleAccessAPI() falls back to
+    // the per-role page lists rather than hiding the whole sidebar.
+    console.warn('Could not load permissions:', e.message);
+  }
+}
+
+// Paints identity + sidebar immediately from the cached perms (no flash of tabs
+// the user isn't allowed to see), then refreshes perms from the server and
+// repaints so a matrix edit lands without a re-login.
+async function applyRoleAccessAPI() {
+  if (!currentUser) return;
+  paintRoleAccessAPI();
+  await refreshMyPerms();
+  paintRoleAccessAPI();
+}
+
+function paintRoleAccessAPI() {
   if (!currentUser) return;
   const role = currentUser.role;
   const name = currentUser.name;
@@ -6549,23 +6541,47 @@ function applyRoleAccessAPI() {
   if(roleEl) roleEl.textContent = roleLabel + ' · ' + name;
 
   const studentPages = ['dashboard','attendance','assessments','certificates','leaves','qr','myfees'];
-  const trainerPages = ['dashboard','batches','attendance','sessions','syllabus','assessments','certificates','leaves','trainer-schedule'];
+  // Trainers get a deliberately narrow, fixed menu: their own dashboard, the
+  // batches they teach (view only), attendance + sessions for those batches,
+  // assessments for their batch, their own leave, and the universal Support
+  // Tickets channel. Everything else (Students, Syllabus, Batch Schedule,
+  // Certificates, Fees, MIS, Leads, Trainers) is intentionally hidden. This list
+  // is authoritative for the trainer role (see the forEach below), so the module
+  // view_* matrix defaults can't widen it.
+  const trainerPages = ['dashboard','batches','attendance','sessions','assessments','leaves','tickets'];
   const coordPages = ['dashboard','batches','attendance','sessions','leaves','students','trainers','fees','leads','admissions','mis','certificates','trainer-schedule'];
   // Center/Regional managers are oversight roles: everything the coordinator sees,
   // plus the revenue view. Their data is scoped to their center(s) server-side.
   const managerPages = coordPages.concat(['revenue']);
 
+  const perms = currentUser.perms;
+
   document.querySelectorAll('.nav-item[data-page]').forEach(item => {
     const page = item.getAttribute('data-page');
     let allowed = false;
-    if(role === 'admin') allowed = true;
+    // Self-service portal tabs come FIRST and bypass the matrix: the module
+    // view_* perms deliberately default to staff roles only (see STAFF_ROLES in
+    // middleware/perm.js), so driving a student's nav from them would strip their
+    // own Attendance/Certificates tabs. These pages are scoped to the logged-in
+    // user server-side, so they are safe to grant by role.
+    // Note `parent` has no portal list — its nav is fully perm-driven, which
+    // still leaves Support Tickets visible (view_tickets defaults to every role).
+    const portalPages = role === 'student' ? studentPages : [];
+    // Trainer has a fixed, role-scoped menu that takes precedence over the matrix:
+    // its data is scoped server-side per trainer and the menu is deliberately
+    // narrow, so we don't want the module view_* defaults (which include trainer)
+    // to widen it. Checked BEFORE the perms branch for exactly that reason.
+    if(role === 'trainer') allowed = trainerPages.includes(page);
+    else if(portalPages.includes(page)) allowed = true;
+    // Otherwise: a page with its own permission key is governed by the Settings
+    // matrix, so granting/revoking a module there is immediately reflected in the
+    // sidebar. This is what makes roles with no hardcoded page list below
+    // (Telecaller, Accounts, any custom role) get the modules the admin gave them.
+    else if(perms && PAGE_PERM[page]) allowed = !!perms[PAGE_PERM[page]];
+    else if(role === 'admin') allowed = true;
     else if(role === 'coordinator') allowed = coordPages.includes(page);
     else if(role === 'center_manager' || role === 'regional_manager') allowed = managerPages.includes(page);
-    else if(role === 'trainer') allowed = trainerPages.includes(page);
     else if(role === 'student') allowed = studentPages.includes(page);
-    // Support Tickets is a universal channel — every role can raise & track
-    // their own tickets, so the tab is always visible regardless of role.
-    if(page === 'tickets') allowed = true;
     // "My Fees" is a student-only self-service tab; staff use "Fees & Dues".
     if(page === 'myfees') allowed = (role === 'student');
     // Settings is restricted to the CEO/admin only (both map to the 'admin' role
@@ -6575,7 +6591,20 @@ function applyRoleAccessAPI() {
     item.style.display = allowed ? '' : 'none';
   });
 
-  showPage('dashboard', document.querySelector('.nav-item[data-page="dashboard"]'));
+  // Land on the first page this user can actually see. Previously this always
+  // opened the dashboard, so a role whose Dashboard tab was hidden still got the
+  // dashboard (and its org-wide revenue/student KPIs) rendered on login.
+  //
+  // Only navigate when we have to — on first paint, or when the page the user is
+  // currently on just became hidden. Otherwise the post-refresh repaint would
+  // yank them back to the first tab mid-work.
+  const active = document.querySelector('.nav-item[data-page].active');
+  const activeOk = active && active.style.display !== 'none';
+  if (!activeOk) {
+    const firstVisible = Array.from(document.querySelectorAll('.nav-item[data-page]'))
+      .find(n => n.style.display !== 'none');
+    if (firstVisible) showPage(firstVisible.getAttribute('data-page'), firstVisible);
+  }
 }
 
 // ===================================================
@@ -6703,6 +6732,13 @@ async function loadTickets() {
       + '</tr>'
     ).join('');
   } catch (e) {
+    // A role without "view tickets" simply has nothing to show — surfacing the
+    // raw 403 reads as a system fault to the user and they can't act on it
+    // anyway. Show the normal empty state; keep real failures (5xx, network) red.
+    if (e.status === 403) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:24px">No tickets found.</td></tr>';
+      return;
+    }
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#b91c1c;padding:24px">' + esc(e.message || 'Failed to load tickets') + '</td></tr>';
   }
 }
@@ -7650,14 +7686,21 @@ function renderBatchRows(batches) {
       const mC = b.mode==='online' ? 'badge-green' : b.mode==='hybrid' ? 'badge-purple' : 'badge-blue';
       const pct = b.completion_pct || 0;
       const noSess = (b.sessions_count === 0 || b.sessions_count == null);
-      let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button> <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
+      // Trainers have read-only access to the batches they teach — only "View".
+      // Create/edit/delete/status changes are admin/coordinator/manager actions
+      // (enforced server-side by manage_batches), so hide those controls for them.
+      const isTrainer = currentUser && currentUser.role === 'trainer';
+      let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button>';
+      if (!isTrainer) {
+        sb += ' <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
         + (noSess ? ' <button class="btn btn-sm" style="background:#EBF4FF;color:#1E40AF;border:1px solid #93C5FD;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="promptGenerateSessions('+b.id+',\''+b.name+'\','+b.total_sessions+')">⚡ Gen Sessions</button>' : '')
         + ' <button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteBatch('+b.id+')">Delete</button>';
-      if (b.status === 'active') {
-        sb += ' <button class="btn btn-sm" style="background:#D1FAE5;color:#065F46;border:1px solid #10B981;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'completed\')">&#10003; Complete</button>';
-        sb += ' <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1px solid #EF4444;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'cancelled\')">&#10007; Cancel</button>';
-      } else {
-        sb += ' <button class="btn btn-outline btn-sm" style="font-size:11px" onclick="changeBatchStatus('+b.id+',\'active\')">&#8635; Reactivate</button>';
+        if (b.status === 'active') {
+          sb += ' <button class="btn btn-sm" style="background:#D1FAE5;color:#065F46;border:1px solid #10B981;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'completed\')">&#10003; Complete</button>';
+          sb += ' <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1px solid #EF4444;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'cancelled\')">&#10007; Cancel</button>';
+        } else {
+          sb += ' <button class="btn btn-outline btn-sm" style="font-size:11px" onclick="changeBatchStatus('+b.id+',\'active\')">&#8635; Reactivate</button>';
+        }
       }
       return '<tr><td style="width:36px"><input type="checkbox" class="batch-row-cb" value="'+b.id+'" onchange="onBatchCheck()" style="cursor:pointer;width:15px;height:15px"></td><td><strong>' + b.name + '</strong></td><td>' + (b.course_name||'--') + '</td><td>' + (b.center_name||'--') + '</td><td><span class="badge ' + mC + '">' + mL + '</span></td><td>' + (b.start_date||'--') + '</td><td>' + (b.end_date||'--') + '</td><td>' + (b.time_slot ? b.time_slot.replace('-',' – ') : '<span style="color:var(--gray-300)">—</span>') + '</td><td>' + (b.trainer_name||'--') + '</td><td>' + (b.student_count||0) + '</td><td>' + (b.sessions_done||0) + '/' + (b.total_sessions||120) + '</td><td><div style="display:flex;align-items:center;gap:6px"><div class="progress-bar" style="width:60px"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div>' + pct + '%</div></td><td>' + statusBadge(b.status) + '</td><td style="white-space:nowrap">' + sb + '</td></tr>';
     }).join('') || '<tr><td colspan="14" style="text-align:center;color:var(--gray-400);padding:20px">No batches found</td></tr>';
@@ -14801,8 +14844,6 @@ async function massConvert(){
 
 async function loadLeads() {
   try {
-    const _mtBtn = document.getElementById('btn-mass-transfer');
-    if(_mtBtn) _mtBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     const _etBtn = document.getElementById('btn-email-templates');
     if(_etBtn) _etBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     const [leads, pipeline, overdue] = await Promise.all([
@@ -14875,155 +14916,6 @@ async function loadLeads() {
         +'</tr>';
     }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">No converted leads</td></tr>';
   } catch(e) { toast('Error loading leads: '+e.message,'error'); }
-}
-
-// ── Mass Transfer (admin only) ──────────────────────────────
-let _mtLeads = [];
-let _mtOwners = [];
-const MT_FIELD_OPTS = [
-  { v:'owner', label:'Lead Owner' },
-  { v:'name', label:'Name' }, { v:'email', label:'Email' }, { v:'phone', label:'Phone' },
-  { v:'course', label:'Course Interest' }, { v:'source', label:'Source' }, { v:'stage', label:'Stage' },
-  { v:'created', label:'Created Date' }, { v:'last_contact', label:'Last Contact' }, { v:'next_contact', label:'Next Follow-up' }
-];
-const MT_OP_OPTS = [
-  { v:'is', label:'is' }, { v:'is_not', label:'is not' }, { v:'contains', label:'contains' },
-  { v:'starts', label:'starts with' }, { v:'before', label:'before' }, { v:'after', label:'after' }, { v:'on', label:'on' }
-];
-
-async function openMassTransfer() {
-  openModal('modal-mass-transfer');
-  _mtLeads = [];
-  document.getElementById('mt-results-card').style.display = 'none';
-  document.getElementById('mt-results-tbody').innerHTML = '';
-  document.getElementById('mt-match-count').textContent = '0';
-  document.getElementById('mt-sel-count').textContent = '0';
-  document.getElementById('mt-count').value = '';
-  document.getElementById('mt-transfer-btn').disabled = true;
-  mtResetCriteria();
-  try {
-    const users = await api('GET','/users');
-    const counsellors = (users||[]).filter(u => u.role === 'admin' || u.role === 'counsellor' || u.role === 'staff');
-    const list = counsellors.length ? counsellors : (users||[]);
-    _mtOwners = list;
-    const opts = list.map(u => '<option value="'+u.id+'">'+u.name+'</option>').join('');
-    document.getElementById('mt-from').innerHTML =
-      '<option value="">— Any owner —</option><option value="unassigned">Unassigned</option>' + opts;
-    document.getElementById('mt-to').innerHTML =
-      '<option value="">— Select counsellor —</option>' + opts;
-  } catch(e) { toast('Could not load users: '+e.message,'error'); }
-}
-
-function mtValueControlHTML(field) {
-  if (field === 'owner') {
-    const opts = _mtOwners.map(u => '<option value="'+String(u.name).replace(/"/g,'&quot;')+'">'+u.name+'</option>').join('');
-    return '<select class="form-control mt-val" style="flex:1.4"><option value="Unassigned">Unassigned</option>'+opts+'</select>';
-  }
-  if (field === 'created' || field === 'last_contact' || field === 'next_contact') {
-    return '<input type="date" class="form-control mt-val" style="flex:1.4">';
-  }
-  return '<input class="form-control mt-val" style="flex:1.4" placeholder="value">';
-}
-function mtOnFieldChange(sel) {
-  const row = sel.closest('.mt-cond-row');
-  if (!row) return;
-  const oldVal = row.querySelector('.mt-val');
-  const tmp = document.createElement('div');
-  tmp.innerHTML = mtValueControlHTML(sel.value);
-  const newVal = tmp.firstChild;
-  if (oldVal && newVal) oldVal.parentNode.replaceChild(newVal, oldVal);
-}
-function mtConditionRow() {
-  const fopts = MT_FIELD_OPTS.map(o => '<option value="'+o.v+'">'+o.label+'</option>').join('');
-  const oopts = MT_OP_OPTS.map(o => '<option value="'+o.v+'">'+o.label+'</option>').join('');
-  const div = document.createElement('div');
-  div.className = 'mt-cond-row';
-  div.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;align-items:center';
-  div.innerHTML =
-    '<select class="form-control mt-field" style="flex:1" onchange="mtOnFieldChange(this)">'+fopts+'</select>'
-    +'<select class="form-control mt-op" style="flex:1">'+oopts+'</select>'
-    + mtValueControlHTML(MT_FIELD_OPTS[0].v)
-    +'<button class="btn btn-outline btn-sm" onclick="this.parentNode.remove()">&times;</button>';
-  return div;
-}
-function mtAddCondition() { document.getElementById('mt-conditions').appendChild(mtConditionRow()); }
-function mtResetCriteria() {
-  const c = document.getElementById('mt-conditions');
-  c.innerHTML = '';
-  c.appendChild(mtConditionRow());
-}
-function mtCollectConditions() {
-  const rows = document.querySelectorAll('#mt-conditions .mt-cond-row');
-  const out = [];
-  rows.forEach(r => {
-    const field = r.querySelector('.mt-field').value;
-    const op = r.querySelector('.mt-op').value;
-    const value = r.querySelector('.mt-val').value.trim();
-    if(value !== '') out.push({ field, op, value });
-  });
-  return out;
-}
-
-async function mtSearch() {
-  const from_user_id = document.getElementById('mt-from').value;
-  const conditions = mtCollectConditions();
-  try {
-    const r = await api('POST','/leads/mass-transfer/search', { from_user_id, conditions, limit: 2000 });
-    _mtLeads = r.leads || [];
-    renderMtResults();
-    document.getElementById('mt-results-card').style.display = '';
-  } catch(e) { toast('Search failed: '+e.message,'error'); }
-}
-
-function renderMtResults() {
-  document.getElementById('mt-match-count').textContent = _mtLeads.length;
-  const tbody = document.getElementById('mt-results-tbody');
-  tbody.innerHTML = _mtLeads.map(l =>
-    '<tr>'
-    +'<td><input type="checkbox" class="mt-row-check" value="'+l.id+'" onchange="mtUpdateSelCount()"></td>'
-    +'<td>'+(l.name||'—')+'</td>'
-    +'<td>'+(l.phone||'—')+'</td>'
-    +'<td>'+(l.course_interest||'—')+'</td>'
-    +'<td>'+(l.source||'—')+'</td>'
-    +'<td>'+leadStageBadge(l.stage)+'</td>'
-    +'<td>'+(l.assigned_name||'<span style="color:var(--gray-400)">Unassigned</span>')+'</td>'
-    +'</tr>'
-  ).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:20px">No matching leads</td></tr>';
-  const chk = document.getElementById('mt-check-all'); if(chk) chk.checked = false;
-  mtUpdateSelCount();
-}
-function mtToggleAll(cb) {
-  document.querySelectorAll('.mt-row-check').forEach(c => { c.checked = cb.checked; });
-  mtUpdateSelCount();
-}
-function mtSelectCount() {
-  const n = parseInt(document.getElementById('mt-count').value, 10);
-  const checks = document.querySelectorAll('.mt-row-check');
-  if(!n || n < 1) { toast('Enter a count to select','error'); return; }
-  checks.forEach((c, i) => { c.checked = i < n; });
-  const all = document.getElementById('mt-check-all'); if(all) all.checked = (n >= checks.length && checks.length > 0);
-  mtUpdateSelCount();
-}
-function mtUpdateSelCount() {
-  const sel = document.querySelectorAll('.mt-row-check:checked').length;
-  document.getElementById('mt-sel-count').textContent = sel;
-  const to = document.getElementById('mt-to').value;
-  document.getElementById('mt-transfer-btn').disabled = !(sel > 0 && to);
-}
-
-async function mtTransfer() {
-  const to_user_id = document.getElementById('mt-to').value;
-  if(!to_user_id) { toast('Select a counsellor to transfer to','error'); return; }
-  const ids = Array.from(document.querySelectorAll('.mt-row-check:checked')).map(c => Number(c.value));
-  if(!ids.length) { toast('No leads selected','error'); return; }
-  const toName = document.getElementById('mt-to').selectedOptions[0].textContent;
-  if(!(await uiConfirm('Transfer '+ids.length+' lead(s) to '+toName+'?', {title:'Mass Transfer', okText:'Transfer'}))) return;
-  try {
-    const r = await api('POST','/leads/mass-transfer', { to_user_id, ids });
-    toast('Transferred '+r.transferred+' lead(s) to '+r.to, 'success');
-    closeModal('modal-mass-transfer');
-    loadLeads();
-  } catch(e) { toast('Transfer failed: '+e.message,'error'); }
 }
 
 // Browser-back support for the full-page lead view

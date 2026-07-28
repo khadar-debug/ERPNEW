@@ -345,7 +345,8 @@ router.post('/',
     // (auto-generated @rooman.local addresses have no real inbox). Fire-and-forget.
     if (realEmailProvided) {
       try {
-        const loginUrl = (req.headers.origin || ('http://' + req.headers.host)) || '';
+        const { resolveBaseUrl } = require('../lib/base-url');
+        const loginUrl = resolveBaseUrl(req);
         notify.sendWelcomeCredentials({ to: email, name, role: 'Student', password: 'student123', loginUrl });
       } catch (e) { /* non-fatal */ }
     }

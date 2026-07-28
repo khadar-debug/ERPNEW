@@ -253,10 +253,10 @@ router.get('/my-dashboard', async (req, res) => {
 
     // Leave summary for this trainer
     const year = String(new Date().getFullYear());
-    const myLeaves = await db.prepare(`SELECT type, status FROM leaves WHERE applicant_id=? AND to_char(start_date::date,'YYYY')=? AND status IN ('approved','pending')`).all(req.user.id, year);
+    const myLeaves = await db.prepare(`SELECT leave_type, status FROM leaves WHERE applicant_id=? AND to_char(start_date::date,'YYYY')=? AND status IN ('approved','pending')`).all(req.user.id, year);
     const leaveSummary = {
-      casual_used: myLeaves.filter(l => l.type === 'casual' && l.status === 'approved').length,
-      medical_used: myLeaves.filter(l => l.type === 'medical' && l.status === 'approved').length,
+      casual_used: myLeaves.filter(l => l.leave_type === 'casual' && l.status === 'approved').length,
+      medical_used: myLeaves.filter(l => l.leave_type === 'medical' && l.status === 'approved').length,
       pending_count: myLeaves.filter(l => l.status === 'pending').length,
       casual_total: 12, medical_total: 6
     };
@@ -331,7 +331,8 @@ router.post('/',
     // sendWelcomeCredentials skips itself when SMTP isn't configured.
     try {
       const notif = require('../notifications');
-      const loginUrl = (req.headers.origin || ('http://' + req.headers.host)) || '';
+      const { resolveBaseUrl } = require('../lib/base-url');
+      const loginUrl = resolveBaseUrl(req);
       notif.sendWelcomeCredentials({ to: email, name, role: 'Trainer', password: 'Trainer@123', loginUrl });
     } catch (e) { /* non-fatal */ }
     res.status(201).json({ id: trainerRow.lastInsertRowid, trainer_code: trainerCode, message: 'Trainer created. Default password: Trainer@123' });
