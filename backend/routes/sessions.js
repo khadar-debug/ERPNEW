@@ -11,7 +11,9 @@ router.get('/', async (req, res) => {
     const { batch_id, date, trainer_id } = req.query;
     let q = `SELECT s.*, b.name as batch_name,
       COALESCE(u.name, ub.name) as trainer_name,
-      COALESCE(s.topic_covered, s.planned_topic) as display_topic
+      COALESCE(s.topic_covered, s.planned_topic) as display_topic,
+      (SELECT COUNT(*) FROM attendance a WHERE a.session_id=s.id) as attendance_total,
+      (SELECT COUNT(*) FROM attendance a WHERE a.session_id=s.id AND a.status='present') as attendance_present
       FROM sessions s
       LEFT JOIN batches b ON s.batch_id=b.id
       LEFT JOIN trainers t ON s.trainer_id=t.id

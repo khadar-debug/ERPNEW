@@ -9132,7 +9132,12 @@ function renderSessionRows(sessions) {
       const qrBtn = isToday
         ? '<button class="btn btn-outline btn-sm" onclick="openSessionQRAPI(' + s.id + ')">QR</button>'
         : '<button class="btn btn-outline btn-sm" style="opacity:.55" onclick="qrNotAvailable(\'' + (s.date||'') + '\')">QR</button>';
-      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
+      const attTotal = Number(s.attendance_total || 0);
+      const attPresent = Number(s.attendance_present || 0);
+      const attDisplay = attTotal > 0
+        ? '<span title="' + attPresent + ' present of ' + attTotal + ' marked" style="font-weight:600">' + attPresent + '/' + attTotal + '</span>'
+        : '--';
+      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
 }
 
