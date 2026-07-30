@@ -2,11 +2,14 @@ const { db } = require('../database');
 
 // Roles whose data is restricted to their assigned center(s).
 // - Single-center roles use users.center_id.
-// - regional_manager oversees MANY centers, mapped in the user_centers table.
+// - Multi-center roles oversee MANY centers, mapped in the user_centers table
+//   (falling back to users.center_id when no explicit mapping exists yet).
+// Coordinator (regional_manager) is a SINGLE-center role; HO Manager (coordinator),
+// Center Manager, Accounts and Telecaller (counselor) may span multiple centers.
 // Admins always see everything; a scoped user with NO center assigned also sees
 // everything (matches the pre-existing convention — assignment is a setup step).
-const SINGLE_CENTER_ROLES = ['coordinator', 'counselor', 'accounts', 'center_manager'];
-const MULTI_CENTER_ROLES = ['regional_manager'];
+const SINGLE_CENTER_ROLES = ['regional_manager'];
+const MULTI_CENTER_ROLES = ['coordinator', 'counselor', 'accounts', 'center_manager'];
 const CENTER_SCOPED_ROLES = [...SINGLE_CENTER_ROLES, ...MULTI_CENTER_ROLES];
 
 // ── Optional per-role scope overrides (Settings → User Roles) ────────────────

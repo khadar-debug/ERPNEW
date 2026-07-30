@@ -48,7 +48,7 @@ function validate(req, res) {
 }
 
 router.post('/login',
-  body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }).withMessage('Valid email required'),
   body('password').isLength({ min: 4 }).withMessage('Password too short'),
   async (req, res) => {
     if (!validate(req, res)) return;

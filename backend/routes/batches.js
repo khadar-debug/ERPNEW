@@ -381,6 +381,33 @@ router.put('/:id', requirePerm('manage_batches'), async (req, res) => {
 
     await db.prepare('UPDATE batches SET name=COALESCE(?,name), status=COALESCE(?,status), trainer_id=COALESCE(?,trainer_id), center_id=COALESCE(?,center_id), room=COALESCE(?,room), meet_link=COALESCE(?,meet_link), start_date=COALESCE(?,start_date), end_date=COALESCE(?,end_date), time_slot=COALESCE(?,time_slot), hours_per_day=COALESCE(?,hours_per_day), days_per_week=COALESCE(?,days_per_week), total_sessions=COALESCE(?,total_sessions), schedule_mode=COALESCE(?,schedule_mode), mode=COALESCE(?,mode) WHERE id=?').run(name||null, status||null, trainer_id||null, center_id||null, room||null, meet_link||null, start_date||null, finalEnd, time_slot||null, hours_per_day||null, days_per_week||null, sessionsToStore, (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : null, ['offline','online','hybrid'].includes(mode) ? mode : null, req.params.id);
     if (coverIds) await saveBatchModules(req.params.id, coverIds);
+
+    // Re-sync FUTURE non-completed sessions when the batch time slot changes, so
+    // trainer/student schedules reflect the edited timing. Past and completed
+    // sessions keep their historical times (they already happened). Per-module
+    // overrides in batch_module_trainers take precedence over the batch time_slot,
+    // mirroring the logic in POST /:id/sessions/generate.
+    if (time_slot !== undefined && time_slot) {
+      try {
+        const todayIST = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+        const overrides = await db.prepare('SELECT module_id, time_slot FROM batch_module_trainers WHERE batch_id = ?').all(req.params.id);
+        const ovByModule = {};
+        for (const o of overrides) ovByModule[o.module_id] = o.time_slot;
+        const splitSlot = (slot) => {
+          if (slot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(slot)) { const [s, e] = slot.split('-'); return [s, e]; }
+          return [null, null];
+        };
+        const futureSessions = await db.prepare("SELECT id, module_id FROM sessions WHERE batch_id=? AND date >= ? AND status <> 'completed'").all(req.params.id, todayIST);
+        for (const s of futureSessions) {
+          const slot = (s.module_id && ovByModule[s.module_id]) || time_slot;
+          const [st, en] = splitSlot(slot);
+          if (st && en) {
+            await db.prepare('UPDATE sessions SET start_time=?, end_time=? WHERE id=?').run(st, en, s.id);
+          }
+        }
+      } catch (e) { /* non-fatal: session re-sync is best-effort */ }
+    }
+
     res.json({ message: 'Updated', end_date: finalEnd });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

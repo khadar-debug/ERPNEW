@@ -146,9 +146,14 @@ router.post('/code-checkin', async (req, res) => {
     if (!session) return res.status(404).json({ error: 'Invalid code. Please check and try again.' });
     const today = new Date().toISOString().split('T')[0];
     if (session.date !== today) return res.status(400).json({ error: 'This code is for ' + session.date + ', not today.' });
-    const student = await db.prepare('SELECT * FROM students WHERE user_id = ?').get(req.user.id);
-    if (!student) return res.status(403).json({ error: 'No student record is linked to your account.' });
-    if (student.batch_id !== session.batch_id) return res.status(403).json({ error: 'This session does not belong to your batch.' });
+    // A user can have more than one students row (multiple enrollments, or legacy
+    // duplicate/orphan rows with a null batch_id). Match the row for THIS session's
+    // batch directly instead of grabbing an arbitrary row and comparing — otherwise
+    // a null-batch duplicate is picked and check-in wrongly fails.
+    const anyStudent = await db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id);
+    if (!anyStudent) return res.status(403).json({ error: 'No student record is linked to your account.' });
+    const student = await db.prepare('SELECT * FROM students WHERE user_id = ? AND batch_id = ?').get(req.user.id, session.batch_id);
+    if (!student) return res.status(403).json({ error: 'This session does not belong to your batch.' });
     const existing = await db.prepare('SELECT id FROM attendance WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
     if (existing) return res.json({ message: 'Already marked present', already: true, session_number: session.session_number, batch: session.batch_name, date: session.date });
     // marked_by references users(id) — use the logged-in user's id, not the students-table id

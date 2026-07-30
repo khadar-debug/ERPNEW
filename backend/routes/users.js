@@ -31,8 +31,9 @@ async function managedRoles() {
   } catch (e) { return MANAGED_ROLES; }
 }
 // Roles that own MANY centers: their assignments live in the user_centers table
-// (not the single users.center_id column).
-const MULTI_CENTER_ROLES = ['regional_manager'];
+// (a single primary is still mirrored to users.center_id for backward compatibility).
+// Coordinator (regional_manager) is intentionally NOT here — it is a single-center role.
+const MULTI_CENTER_ROLES = ['coordinator', 'center_manager', 'accounts', 'counselor'];
 const DEFAULT_PASSWORD = 'User@123';
 
 // Parse a center_ids payload that may arrive as a JSON string, a comma list,

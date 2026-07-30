@@ -24,6 +24,7 @@
 #  custom-field files break:
 #     routes/auth.js   PHOTO_DIR/DOC_DIR : uploads/...        (not uploads/private/...)
 #     routes/leads.js  CF_DIR            : public/uploads/... (not uploads/public/...)
+#     pdf-docs.js      logo              : public/logo.png    (not ../frontend/legacy/logo.png)
 #  FLAT_SED below reproduces those, and the script aborts if a substitution
 #  stops matching (i.e. someone moved the constants upstream).
 #
@@ -44,25 +45,57 @@ SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o Bat
 cd "$(dirname "$0")"
 
 # remote_path <TAB> local_source <TAB> flat?  (flat => apply FLAT_SED)
+#
+# lib/base-url.js is a DEPENDENCY of the flat routes/{trainers,users,students}.js
+# (they `require('../lib/base-url')`, which from routes/ resolves to <root>/lib/).
+# It has no upload-path constants, so it is a plain copy. All changed files are
+# swapped in before the single pm2 restart, so listing order does not affect
+# runtime module resolution — but it MUST be present or the welcome-email path
+# throws MODULE_NOT_FOUND when first exercised.
 MAP="
 routes/auth.js	backend/routes/auth.js	flat
 backend/routes/auth.js	backend/routes/auth.js	-
 routes/leads.js	backend/routes/leads.js	flat
 backend/routes/leads.js	backend/routes/leads.js	-
+lib/base-url.js	backend/lib/base-url.js	-
+backend/lib/base-url.js	backend/lib/base-url.js	-
+middleware/center-scope.js	backend/middleware/center-scope.js	-
+backend/middleware/center-scope.js	backend/middleware/center-scope.js	-
+routes/trainers.js	backend/routes/trainers.js	-
+backend/routes/trainers.js	backend/routes/trainers.js	-
+routes/assessments.js	backend/routes/assessments.js	-
+backend/routes/assessments.js	backend/routes/assessments.js	-
+routes/attendance.js	backend/routes/attendance.js	-
+backend/routes/attendance.js	backend/routes/attendance.js	-
+routes/sessions.js	backend/routes/sessions.js	-
+backend/routes/sessions.js	backend/routes/sessions.js	-
+routes/batches.js	backend/routes/batches.js	-
+backend/routes/batches.js	backend/routes/batches.js	-
+routes/users.js	backend/routes/users.js	flat
+backend/routes/users.js	backend/routes/users.js	-
+routes/students.js	backend/routes/students.js	flat
+backend/routes/students.js	backend/routes/students.js	-
+pdf-docs.js	backend/pdf-docs.js	flat
+backend/pdf-docs.js	backend/pdf-docs.js	-
 public/index.html	frontend/legacy/index.html	-
 frontend/legacy/index.html	frontend/legacy/index.html	-
+public/qrcodegen.js	frontend/legacy/qrcodegen.js	-
+frontend/legacy/qrcodegen.js	frontend/legacy/qrcodegen.js	-
 "
 
 flatten() {  # flatten <src> <dst> — rewrite nested upload paths to the flat layout
   sed -e "s|'uploads', 'private', 'user-photos'|'uploads', 'user-photos'|" \
       -e "s|'uploads', 'private', 'user-docs'|'uploads', 'user-docs'|" \
       -e "s|'uploads', 'public', 'lead-fields'|'public', 'uploads', 'lead-fields'|" \
+      -e "s|'\.\.', 'frontend', 'legacy', 'logo\.png'|'public', 'logo.png'|" \
       "$1" > "$2"
   # If the source no longer contains a nested constant, the flat copy would
   # silently inherit the wrong path — fail loudly instead.
   case "$1" in
     *auth.js)  grep -q "'uploads', 'user-photos'" "$2" || { echo "ERROR: PHOTO_DIR substitution failed in $1" >&2; return 1; } ;;
     *leads.js) grep -q "'public', 'uploads', 'lead-fields'" "$2" || { echo "ERROR: CF_DIR substitution failed in $1" >&2; return 1; } ;;
+    *users.js|*students.js) grep -q "'uploads', 'user-docs'" "$2" || { echo "ERROR: DOC_DIR substitution failed in $1" >&2; return 1; } ;;
+    *pdf-docs.js) grep -q "'public', 'logo.png'" "$2" || { echo "ERROR: logo path substitution failed in $1" >&2; return 1; } ;;
   esac
 }
 
@@ -75,7 +108,10 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # ---- 1. build desired content + collect remote md5s --------------------------
 REMOTE_PATHS="$(printf '%s' "$MAP" | awk 'NF{printf "%s ", $1}')"
-REMOTE_MD5="$($SSH "$HOST" "cd $APP_DIR && md5sum $REMOTE_PATHS 2>/dev/null")"
+# NB: md5sum exits non-zero if any listed file is absent (e.g. a brand-new file
+# like lib/base-url.js on first deploy). Tolerate that with `|| true` — a missing
+# remote file simply yields no md5, so it is correctly flagged as WILL UPDATE.
+REMOTE_MD5="$($SSH "$HOST" "cd $APP_DIR && md5sum $REMOTE_PATHS 2>/dev/null" || true)"
 
 CHANGED=""
 while IFS=$'\t' read -r rpath lsrc flat; do
@@ -109,14 +145,29 @@ $SSH "$HOST" "APP='$APP_DIR' STAMP='$STAMP' RDIR='$RDIR' CHANGED='$CHANGED' bash
 set -u
 cd "$APP" || exit 1
 BK="$APP/backups/deploy-$STAMP"
-restore() { for f in $CHANGED; do [ -f "$BK/$f" ] && cp -p "$BK/$f" "$f"; done; }
+# Rollback: restore files that existed before (have a backup); delete files that
+# were brand-new this deploy (listed in .newfiles) so the prior state is exact.
+restore() {
+  for f in $CHANGED; do
+    if [ -f "$BK/$f" ]; then cp -p "$BK/$f" "$f"
+    elif grep -qxF "$f" "$BK/.newfiles" 2>/dev/null; then rm -f "$f"; fi
+  done
+}
 
 echo "==> Backing up to $BK"
-for f in $CHANGED; do mkdir -p "$BK/$(dirname "$f")"; cp -p "$f" "$BK/$f" || exit 1; done
+mkdir -p "$BK"
+for f in $CHANGED; do
+  if [ -f "$f" ]; then
+    mkdir -p "$BK/$(dirname "$f")"; cp -p "$f" "$BK/$f" || exit 1
+  else
+    echo "$f" >> "$BK/.newfiles"          # new file — nothing to back up; note it for rollback
+  fi
+done
 
 echo "==> Installing"
 for f in $CHANGED; do
-  cp -p "$f" "$f.perm-ref"                 # keep original mode/owner
+  mkdir -p "$(dirname "$f")"               # ensure target dir exists (new files)
+  [ -f "$f" ] && cp -p "$f" "$f.perm-ref"  # keep original mode/owner where present
   cat "$RDIR/$f" > "$f" || { echo "   write failed: $f"; restore; exit 1; }
   rm -f "$f.perm-ref"
   echo "   updated $f"

@@ -41,6 +41,19 @@ router.post('/:id/qr', requireRole('admin', 'coordinator', 'trainer'), async (re
       LEFT JOIN batches b ON s.batch_id = b.id WHERE s.id = ?`).get(req.params.id);
     if (!sess) return res.status(404).json({ error: 'Session not found' });
 
+    // Attendance QR is valid only ON the session's own date — no early codes for
+    // future sessions and no re-opening past ones. Compare against today's date
+    // in IST (UTC+5:30) so the cut-off matches the local calendar day regardless
+    // of the server's timezone.
+    const todayIST = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    if ((sess.date || '') !== todayIST) {
+      const when = sess.date < todayIST ? 'a past session' : 'a future session';
+      return res.status(400).json({
+        error: 'QR codes can only be generated on the session date. This is ' + when
+          + ' (dated ' + (sess.date || 'unknown') + '); today is ' + todayIST + '.'
+      });
+    }
+
     // Build a deterministic, human-readable code from session data
     const batchPart = (sess.batch_name || 'SES').replace(/[^A-Z0-9]/gi, '').substring(0, 6).toUpperCase();
     const datePart  = (sess.date || '').replace(/-/g, '').substring(2); // YYMMDD

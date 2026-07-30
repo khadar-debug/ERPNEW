@@ -135,7 +135,7 @@ router.get('/:id', async (req, res) => {
     let invoices = [];
     try {
       invoices = await db.prepare(
-        'SELECT invoice_number, invoice_date, total, course_name, course_items, is_cancelled, cancelled_reason, cancelled_at, cancels_invoice_id FROM invoices WHERE student_id=? ORDER BY id DESC'
+        'SELECT id, revision, invoice_number, invoice_date, total, course_name, course_items, is_cancelled, cancelled_reason, cancelled_at, cancels_invoice_id FROM invoices WHERE student_id=? ORDER BY id DESC'
       ).all(s.id);
     } catch (e) { invoices = []; }
     // Real enrolled course comes from the admission invoice (the batch is not a
@@ -178,8 +178,18 @@ router.post('/',
   async (req, res) => {
   if (!validate(req, res)) return;
   try {
-    let { name, email, phone, batch_id, center_id, total_fee, fee_plan, admission_date, parent_phone, address,
-      base_fee, manual_discount, manual_discount_type, gst_applied, course_name, course_items, custom_installments } = req.body;
+    let { name, email, phone, batch_id, batch_ids, center_id, total_fee, fee_plan, admission_date, parent_phone, address,
+      base_fee, manual_discount, manual_discount_type, gst_applied, course_name, course_items, custom_installments,
+      guardian_name, guardian_email } = req.body;
+    // A student may join several batches at once. Normalise batch_ids to a clean list
+    // and default the primary batch_id to the first when not explicitly provided.
+    const batchIdList = Array.isArray(batch_ids)
+      ? [...new Set(batch_ids.map(b => parseInt(b) || 0).filter(Boolean))] : [];
+    if (!batch_id && batchIdList.length) batch_id = batchIdList[0];
+    // Guardian email is stored in the students.parent_email column; guardian_name in students.guardian_name.
+    // Accept parent_email as an alias for callers that send that key.
+    guardian_email = (guardian_email || req.body.parent_email || '').trim() || null;
+    guardian_name = (guardian_name || '').trim() || null;
     // Per-course breakup for the invoice's itemised charges: [{ name, fee }, ...].
     // Stored as JSON so each course shows its own fee line. Falls back gracefully
     // to the single combined course_name line when not supplied.
@@ -280,24 +290,62 @@ router.post('/',
     }
     // Auto-generate student code: STU + YYMMDD + running count (e.g. STU260714145).
     // A manually-supplied unique student_code is respected as an override.
-    const code = await require('../codegen').resolveCode({
-      table: 'students', prefix: name, provided: req.body.student_code, fromName: true
-    });
     const admDate = admission_date || new Date().toISOString().slice(0, 10);
     const plan = fee_plan || '3-installment';
-    const stuRes = await db.prepare(
-      `INSERT INTO students (student_code,user_id,batch_id,center_id,phone,total_fee,fee_plan,admission_date,parent_phone,
-        base_fee,center_discount_amount,manual_discount_amount,gst_applied,gst_amount)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(code, userId, batch_id||null, center_id||null, phone||null, total_fee||null, plan, admDate, parent_phone||null,
-      feeBreakup.base||null, feeBreakup.centerDisc||0, feeBreakup.manualDisc||0, feeBreakup.gstApplied||0, feeBreakup.gstAmt||0);
-    const stuId = stuRes.lastInsertRowid;
-    if (batch_id) {
-      await db.prepare("INSERT INTO enrollments (student_id,batch_id,status) VALUES (?,?,'active') ON CONFLICT (student_id,batch_id) DO NOTHING").run(stuId, batch_id);
+    // Reuse the existing student record for a RETURNING person (matched by email →
+    // same user account) so additional courses attach as new invoices/installments
+    // to ONE student, instead of spawning duplicate student rows. A brand-new
+    // person still gets a fresh student record + code.
+    let stuId, code, reusedStudent = false;
+    const priorStudent = existing
+      ? await db.prepare('SELECT * FROM students WHERE user_id=? ORDER BY id ASC LIMIT 1').get(userId)
+      : null;
+    if (priorStudent) {
+      reusedStudent = true;
+      stuId = priorStudent.id;
+      code = priorStudent.student_code;
+      // Accumulate this admission's fee footprint onto the existing record; keep the
+      // primary batch/centre if one is already set (the new batch is still linked
+      // via the enrollments row below).
+      await db.prepare(`UPDATE students SET
+          total_fee = COALESCE(total_fee,0) + ?,
+          base_fee = COALESCE(base_fee,0) + ?,
+          center_discount_amount = COALESCE(center_discount_amount,0) + ?,
+          manual_discount_amount = COALESCE(manual_discount_amount,0) + ?,
+          gst_amount = COALESCE(gst_amount,0) + ?,
+          batch_id = COALESCE(batch_id, ?),
+          center_id = COALESCE(center_id, ?)
+        WHERE id = ?`).run(
+        total_fee||0, feeBreakup.base||0, feeBreakup.centerDisc||0, feeBreakup.manualDisc||0, feeBreakup.gstAmt||0,
+        batch_id||null, center_id||null, stuId);
+    } else {
+      code = await require('../codegen').resolveCode({
+        table: 'students', prefix: name, provided: req.body.student_code, fromName: true
+      });
+      const stuRes = await db.prepare(
+        `INSERT INTO students (student_code,user_id,batch_id,center_id,phone,total_fee,fee_plan,admission_date,parent_phone,
+          parent_email,guardian_name,
+          base_fee,center_discount_amount,manual_discount_amount,gst_applied,gst_amount)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      ).run(code, userId, batch_id||null, center_id||null, phone||null, total_fee||null, plan, admDate, parent_phone||null,
+        guardian_email, guardian_name,
+        feeBreakup.base||null, feeBreakup.centerDisc||0, feeBreakup.manualDisc||0, feeBreakup.gstApplied||0, feeBreakup.gstAmt||0);
+      stuId = stuRes.lastInsertRowid;
+    }
+    // Create an enrollment row for every selected batch (primary + any extras).
+    const enrolBatches = [...new Set([...(batch_id ? [parseInt(batch_id) || 0] : []), ...batchIdList].filter(Boolean))];
+    for (const bId of enrolBatches) {
+      await db.prepare(`INSERT INTO enrollments (student_id,batch_id,status,ended_date) VALUES (?,?,'active',NULL)
+        ON CONFLICT (student_id,batch_id) DO UPDATE SET status='active', ended_date=NULL`).run(stuId, bId);
     }
     // Auto-generate installments based on fee_plan (built from the NET payable in total_fee)
     if (total_fee && plan !== 'no-fee') {
       const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status) VALUES (?,?,?,?,?)');
+      // When reusing an existing student, continue numbering after their current
+      // schedule so a new course's installments never collide with earlier ones.
+      const startNum = reusedStudent
+        ? Number((await db.prepare('SELECT COALESCE(MAX(installment_number),0) AS n FROM installments WHERE student_id=?').get(stuId)).n)
+        : 0;
       // Custom plan: honour the exact, possibly-unequal schedule sent by the client.
       const cleanCustom = (plan === 'custom' && Array.isArray(custom_installments))
         ? custom_installments
@@ -311,7 +359,7 @@ router.post('/',
         for (let i = 0; i < cleanCustom.length; i++) {
           let due = cleanCustom[i].due;
           if (!due) { const d = new Date(admDate); d.setMonth(d.getMonth() + i); due = d.toISOString().slice(0, 10); }
-          await insertInst.run(stuId, i + 1, cleanCustom[i].amount, due, 'pending');
+          await insertInst.run(stuId, startNum + i + 1, cleanCustom[i].amount, due, 'pending');
         }
       } else {
         const planCounts = { 'lump-sum': 1, '3-installment': 3, '6-installment': 6 };
@@ -321,7 +369,7 @@ router.post('/',
         for (let i = 0; i < numInst; i++) {
           const due = new Date(admDate);
           due.setMonth(due.getMonth() + i);
-          await insertInst.run(stuId, i + 1, baseAmt, due.toISOString().slice(0, 10), 'pending');
+          await insertInst.run(stuId, startNum + i + 1, baseAmt, due.toISOString().slice(0, 10), 'pending');
         }
       }
     }
@@ -341,16 +389,39 @@ router.post('/',
         feeBreakup.gstApplied, feeBreakup.gstAmt, feeBreakup.total, plan, admDate, dueDate);
       invoice = { invoice_number: invNo, invoice_date: admDate, due_date: dueDate, ...feeBreakup };
     }
-    // Welcome email with credentials — only when a real email was supplied
-    // (auto-generated @rooman.local addresses have no real inbox). Fire-and-forget.
-    if (realEmailProvided) {
-      try {
-        const { resolveBaseUrl } = require('../lib/base-url');
-        const loginUrl = resolveBaseUrl(req);
+    // Welcome email with credentials. The student login is always `email` (the
+    // real address if supplied, otherwise the auto-generated @rooman.local one —
+    // which is still a valid login even though it has no inbox). We send:
+    //   • to the student — only when a real inbox was supplied
+    //   • to the guardian — whenever a guardian email was supplied
+    // Both messages carry the SAME student login. Fire-and-forget (non-fatal).
+    try {
+      const { resolveBaseUrl } = require('../lib/base-url');
+      const loginUrl = resolveBaseUrl(req);
+      if (realEmailProvided && !reusedStudent) {
         notify.sendWelcomeCredentials({ to: email, name, role: 'Student', password: 'student123', loginUrl });
-      } catch (e) { /* non-fatal */ }
-    }
-    res.status(201).json({ id: stuId, student_code: code, email, invoice, fee_breakup: feeBreakup, message: 'Student added. Default password: student123' });
+      }
+      if (guardian_email && !reusedStudent) {
+        // Guardian gets the student's login details (not their own address), so we
+        // build a tailored message rather than the generic welcome helper.
+        notify.sendEmail(
+          guardian_email,
+          'Rooman ERP — Login Details for ' + name,
+          '<p>Dear ' + (guardian_name || 'Guardian') + ',</p>'
+          + '<p>A student account has been created for <strong>' + name + '</strong> on the Rooman ERP. '
+          + 'Please keep these login details safe.</p>'
+          + '<p>' + (loginUrl ? '<strong>Login:</strong> <a href="' + loginUrl + '">' + loginUrl + '</a><br>' : '')
+          + '<strong>Email:</strong> ' + email + '<br>'
+          + '<strong>Temporary password:</strong> student123</p>'
+          + '<p>Please ask your ward to change this password after their first sign-in.</p>'
+          + '<p>— Rooman Technologies</p>'
+        ).catch(() => {});
+      }
+    } catch (e) { /* non-fatal */ }
+    res.status(201).json({ id: stuId, student_code: code, email, invoice, fee_breakup: feeBreakup, reused: reusedStudent,
+      message: reusedStudent
+        ? 'Course added to existing student ' + code + '. A new invoice was raised.'
+        : 'Student added. Default password: student123' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -358,7 +429,11 @@ router.post('/',
 // joined with student name + the center's saved bank details.
 router.get('/invoice/:invoiceNumber', async (req, res) => {
   try {
-    const inv = await db.prepare(`
+    // By default we return the LATEST revision of this number. When a specific row id
+    // is supplied (?id=), return exactly that invoice instead — this lets the UI open a
+    // cancelled invoice or a superseded older revision precisely, for audit/reprint.
+    const wantId = req.query && req.query.id != null && !isNaN(Number(req.query.id)) ? parseInt(req.query.id) : null;
+    const baseSelect = `
       SELECT inv.*, u.name AS student_name, s.student_code, s.phone AS student_phone, s.admission_date,
         u.email AS student_email,
         ctr.name AS center_name, ctr.code AS center_code, ctr.city AS center_city, ctr.state AS center_state,
@@ -367,9 +442,10 @@ router.get('/invoice/:invoiceNumber', async (req, res) => {
       FROM invoices inv
       JOIN students s ON inv.student_id = s.id
       JOIN users u ON s.user_id = u.id
-      LEFT JOIN centers ctr ON inv.center_id = ctr.id
-      WHERE inv.invoice_number = ?
-      ORDER BY inv.revision DESC, inv.id DESC LIMIT 1`).get(req.params.invoiceNumber);
+      LEFT JOIN centers ctr ON inv.center_id = ctr.id`;
+    const inv = wantId != null
+      ? await db.prepare(baseSelect + ` WHERE inv.id = ? AND inv.invoice_number = ?`).get(wantId, req.params.invoiceNumber)
+      : await db.prepare(baseSelect + ` WHERE inv.invoice_number = ? ORDER BY inv.revision DESC, inv.id DESC LIMIT 1`).get(req.params.invoiceNumber);
     if (!inv) return res.status(404).json({ error: 'Invoice not found' });
     // Installment schedule for this student
     inv.installments = await db.prepare('SELECT id, installment_number, amount, due_date, status, is_cancelled, cancelled_reason, cancelled_at, cancels_installment_id, receipt_number FROM installments WHERE student_id=? ORDER BY installment_number').all(inv.student_id);
@@ -575,11 +651,15 @@ router.post('/email-docs', async (req, res) => {
 // The Students module has no `edit_students` key, so its "edit" is the core perm.
 router.put('/:id', async (req, res) => {
   try {
-    const { name, email, phone, batch_id, center_id, total_fee, admission_date, status } = req.body;
+    const { name, email, phone, batch_id, batch_ids, center_id, total_fee, admission_date, status, fee_plan,
+      course_items, course_name } = req.body;
+    // Guardian details: guardian_email maps to the parent_email column.
+    const guardian_name = req.body.guardian_name;
+    const guardian_email = (req.body.guardian_email !== undefined) ? req.body.guardian_email : req.body.parent_email;
     // Load current values (name/email live on the users row) so we can tell a
     // blank-fill (Update) apart from a change-to-existing (Edit).
     const stu = await db.prepare(`SELECT s.user_id, s.batch_id, s.phone, s.total_fee, s.center_id,
-        s.admission_date, s.status, u.name, u.email
+        s.admission_date, s.status, s.fee_plan, s.parent_email, s.guardian_name, u.name, u.email
       FROM students s JOIN users u ON s.user_id=u.id WHERE s.id=?`).get(req.params.id);
     if (!stu) return res.status(404).json({ error: 'Student not found' });
     const _fp = await checkFieldEdits(req.user.role, { edit: 'edit_records', update: 'update_students' }, stu,
@@ -599,6 +679,11 @@ router.put('/:id', async (req, res) => {
     if (total_fee     !== undefined) { fields.push('total_fee=?');      vals.push(total_fee     ?? null); }
     if (admission_date!== undefined) { fields.push('admission_date=?'); vals.push(admission_date|| null); }
     if (status        !== undefined) { fields.push('status=?');         vals.push(status        || null); }
+    // fee_plan updates the stored plan only; existing installments are NOT
+    // regenerated here so recorded payments are never disturbed.
+    if (fee_plan      !== undefined && fee_plan !== '') { fields.push('fee_plan=?'); vals.push(fee_plan); }
+    if (guardian_name !== undefined) { fields.push('guardian_name=?');  vals.push(guardian_name || null); }
+    if (guardian_email!== undefined) { fields.push('parent_email=?');   vals.push(guardian_email|| null); }
     if (fields.length) {
       vals.push(req.params.id);
       await db.prepare(`UPDATE students SET ${fields.join(',')} WHERE id=?`).run(...vals);
@@ -616,13 +701,122 @@ router.put('/:id', async (req, res) => {
           ON CONFLICT (student_id,batch_id) DO UPDATE SET status='active', ended_date=NULL`).run(req.params.id, batch_id);
       }
     }
+    // Ticked batches to distribute: the primary batch stays on THIS record; matching
+    // batches are handed to the new per-course records below; anything left over
+    // becomes an additive enrolment on this record.
+    const tickedBatchIds = Array.isArray(batch_ids)
+      ? [...new Set(batch_ids.map(b => parseInt(b) || 0).filter(Boolean))] : [];
+
+    // ── Add NEW courses selected on the edit form ─────────────────────────────
+    // Each newly-selected course becomes its OWN student record for the same person
+    // (same user_id / email), mirroring how multi-course students like Sanvi are
+    // stored. This lets the profile show per-course batch, fee and installments
+    // cleanly. Courses the person already holds (on ANY of their records) are skipped.
+    const addedCourses = [];
+    const consumedBatchIds = new Set();
+    try {
+      const norm = x => String(x || '').trim().toLowerCase();
+      // Courses already held across ALL of this person's records (by user_id).
+      const prior = await db.prepare(
+        `SELECT i.course_name, i.course_items FROM invoices i
+           JOIN students s2 ON i.student_id = s2.id
+          WHERE s2.user_id = ?`).all(stu.user_id);
+      const enrolled = new Set();
+      for (const p of prior) {
+        let items = [];
+        try { items = p.course_items ? (typeof p.course_items === 'string' ? JSON.parse(p.course_items) : p.course_items) : []; } catch (e) { items = []; }
+        if (Array.isArray(items) && items.length) items.forEach(it => { if (it && it.name) enrolled.add(norm(it.name)); });
+        else if (p.course_name) String(p.course_name).split('+').forEach(n => enrolled.add(norm(n)));
+      }
+      // Incoming selection: prefer itemised {name, fee}; fall back to "A + B" name.
+      let incoming = [];
+      if (Array.isArray(course_items) && course_items.length) {
+        incoming = course_items.map(it => ({ name: String(it && it.name || '').trim(), fee: Number(it && it.fee) || 0 })).filter(it => it.name);
+      } else if (course_name) {
+        incoming = String(course_name).split('+').map(n => ({ name: n.trim(), fee: 0 })).filter(it => it.name);
+      }
+      // Keep only courses not already enrolled (and unique within this request).
+      const seen = new Set();
+      const newCourses = incoming.filter(c => {
+        const k = norm(c.name);
+        if (!k || enrolled.has(k) || seen.has(k)) return false;
+        seen.add(k); return true;
+      });
+      if (newCourses.length) {
+        const codegen = require('../codegen');
+        const plan = (fee_plan && fee_plan !== '') ? fee_plan : (stu.fee_plan || '3-installment');
+        const admDate = (stu.admission_date || new Date().toISOString().slice(0, 10));
+        const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status) VALUES (?,?,?,?,?)');
+        // Map each ticked batch to its course so a new course can claim its own batch.
+        const batchByCourse = new Map();
+        if (tickedBatchIds.length) {
+          const rows = await db.prepare(`SELECT id, course_id FROM batches WHERE id IN (${tickedBatchIds.map(() => '?').join(',')})`).all(...tickedBatchIds);
+          for (const r of rows) { if (r.course_id != null && !batchByCourse.has(Number(r.course_id))) batchByCourse.set(Number(r.course_id), r.id); }
+        }
+        for (const nc of newCourses) {
+          const fee = Number(nc.fee) || 0;
+          // Resolve the course id by name so we can grab a matching ticked batch.
+          const courseRow = await db.prepare('SELECT id FROM courses WHERE LOWER(name)=?').get(norm(nc.name));
+          let newBatchId = null;
+          if (courseRow && batchByCourse.has(Number(courseRow.id))) {
+            newBatchId = batchByCourse.get(Number(courseRow.id));
+            consumedBatchIds.add(newBatchId);
+          }
+          // New student record for this single course (same person / email).
+          const newCode = await codegen.resolveCode({ table: 'students', prefix: stu.name, fromName: true });
+          const insRes = await db.prepare(
+            `INSERT INTO students (student_code,user_id,batch_id,center_id,phone,total_fee,base_fee,fee_plan,admission_date,parent_email,guardian_name)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+          ).run(newCode, stu.user_id, newBatchId, (center_id ?? stu.center_id) || null, stu.phone || null,
+            fee, fee, plan, admDate, stu.parent_email || null, stu.guardian_name || null);
+          const newSid = insRes.lastInsertRowid;
+          // Invoice for this course on the new record.
+          const invNo = await nextInvoiceNumber();
+          const idue = new Date(admDate); idue.setDate(idue.getDate() + 7);
+          await db.prepare(
+            `INSERT INTO invoices (invoice_number,student_id,center_id,course_name,course_items,base_fee,
+              center_discount_amount,manual_discount_amount,discount_total,taxable_amount,
+              gst_applied,gst_amount,total,fee_plan,invoice_date,due_date)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          ).run(invNo, newSid, (center_id ?? stu.center_id) || null, nc.name,
+            JSON.stringify([{ name: nc.name, fee }]), fee, 0, 0, 0, fee, 0, 0, fee, plan,
+            admDate, idue.toISOString().slice(0, 10));
+          // Installments on the new record, numbered from 1.
+          if (fee > 0 && plan !== 'no-fee') {
+            const planCounts = { 'full': 1, 'lump-sum': 1, '3-installment': 3, '6-installment': 6 };
+            const numInst = planCounts[plan] || 1;
+            const feeWithExtra = plan === '6-installment' ? fee * 1.03 : fee;
+            const baseAmt = Math.round(feeWithExtra / numInst);
+            for (let i = 0; i < numInst; i++) {
+              const d = new Date(admDate); d.setMonth(d.getMonth() + i);
+              await insertInst.run(newSid, i + 1, baseAmt, d.toISOString().slice(0, 10), 'pending');
+            }
+          }
+          // Enrolment for the batch assigned to this course record.
+          if (newBatchId) {
+            await db.prepare(`INSERT INTO enrollments (student_id,batch_id,status,ended_date) VALUES (?,?,'active',NULL)
+              ON CONFLICT (student_id,batch_id) DO UPDATE SET status='active', ended_date=NULL`).run(newSid, newBatchId);
+          }
+          addedCourses.push(nc.name);
+        }
+      }
+    } catch (e) { /* course-add is best-effort; core edit already saved */ }
+
+    // Any ticked batches NOT claimed by a new course become additive enrolments on
+    // the edited record (its primary batch is already handled above).
+    for (const bId of tickedBatchIds) {
+      if (consumedBatchIds.has(bId) || (batch_id ?? null) === bId) continue;
+      await db.prepare(`INSERT INTO enrollments (student_id,batch_id,status,ended_date) VALUES (?,?,'active',NULL)
+        ON CONFLICT (student_id,batch_id) DO UPDATE SET status='active', ended_date=NULL`).run(req.params.id, bId);
+    }
+
     // Return updated record so front-end can verify
     const updated = await db.prepare(`SELECT s.*, u.name, b.name as batch_name, ctr.name as center_name
       FROM students s JOIN users u ON s.user_id=u.id
       LEFT JOIN batches b ON s.batch_id=b.id
       LEFT JOIN centers ctr ON s.center_id=ctr.id
       WHERE s.id=?`).get(req.params.id);
-    res.json({ message: 'Updated', student: updated });
+    res.json({ message: 'Updated', student: updated, added_courses: addedCourses });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -746,6 +940,10 @@ let _XLSX;
 try { _XLSX = require('xlsx'); } catch (e) {}
 const _bulkMw = _memUpload ? _memUpload.single('file') : (req, res, next) => next();
 const BULK_COLS = ['Name', 'Email', 'Phone', 'Course', 'Centre', 'Total Fee', 'Fee Plan', 'Admission Date', 'Parent Phone'];
+// Only these column headers MUST be present. Everything else (Course, Centre,
+// Total Fee, Fee Plan, Admission Date, Parent Phone) is optional, so a minimal
+// Name/Email/Phone sheet imports cleanly.
+const BULK_REQUIRED_COLS = ['Name', 'Email', 'Phone'];
 
 function _pick(row, key) {
   // case-insensitive lookup with a couple of common aliases
@@ -790,9 +988,9 @@ router.post('/bulk-import',
         'Fee Plan': ['fee plan', 'plan', 'fee_plan'], 'Admission Date': ['admission date', 'admission_date', 'date of admission', 'doa'],
         'Parent Phone': ['parent phone', 'parent_phone', 'guardian phone']
       };
-      const missing = BULK_COLS.filter(c => !(aliasMap[c] || [c.toLowerCase()]).some(a => present.has(a)));
+      const missing = BULK_REQUIRED_COLS.filter(c => !(aliasMap[c] || [c.toLowerCase()]).some(a => present.has(a)));
       if (missing.length) {
-        return res.status(400).json({ error: 'The file does not match the template. Missing column(s): ' + missing.join(', ') + '. Please download the sample template and use the same column headers.' });
+        return res.status(400).json({ error: 'The file is missing required column(s): ' + missing.join(', ') + '. Name, Email and Phone are mandatory. Please add the missing header(s) and try again.' });
       }
 
       // ── Reference data for name → id mapping ──
@@ -814,6 +1012,10 @@ router.post('/bulk-import',
       const seenPhones = new Set();
       const imported = [], duplicates = [], errors = [];
 
+      // Login URL for the welcome/credentials email sent to each imported student.
+      const { resolveBaseUrl } = require('../lib/base-url');
+      const loginUrl = resolveBaseUrl(req);
+
       const bcrypt = require('bcryptjs');
       const codegen = require('../codegen');
       const validPlans = ['full', 'lump-sum', '3-installment', '6-installment', 'no-fee'];
@@ -833,7 +1035,10 @@ router.post('/bulk-import',
         const admissionRaw = String(_pick(row, 'Admission Date') || '').trim();
         const parentPhone = String(_pick(row, 'Parent Phone') || '').trim();
 
-        if (!name) { errors.push({ row: excelRow, name: '', reason: 'Name is required' }); continue; }
+        // Name, Email and Phone are mandatory — skip and report rows missing any of them.
+        if (!name)     { errors.push({ row: excelRow, name: '',   reason: 'Name is required' }); continue; }
+        if (!rawEmail) { errors.push({ row: excelRow, name,       reason: 'Email is required' }); continue; }
+        if (!phone)    { errors.push({ row: excelRow, name,       reason: 'Phone is required' }); continue; }
 
         // Resolve fee plan
         if (plan && !validPlans.includes(plan)) {
@@ -911,6 +1116,16 @@ router.post('/bulk-import',
               const due = new Date(admDate); due.setMonth(due.getMonth() + k);
               await insertInst.run(stuId, k + 1, baseAmt, due.toISOString().slice(0, 10), 'pending');
             }
+          }
+
+          // Welcome email with login credentials — mirrors the single-create flow.
+          // Only sent when the row carried a REAL email; auto-generated
+          // @rooman.local addresses have no inbox. Fire-and-forget (non-fatal).
+          if (rawEmail) {
+            try {
+              notify.sendWelcomeCredentials({ to: rawEmail, name, role: 'Student', password: 'student123', loginUrl })
+                .catch(() => {});
+            } catch (e) { /* non-fatal */ }
           }
 
           seenEmails.add(email);

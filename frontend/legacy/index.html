@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <script src="jsQR.js"></script>
+<script src="qrcodegen.js"></script>
 </head>
 <body>
 
@@ -346,6 +347,9 @@
     </select>
     <select id="bf-trainer" class="form-control" style="width:180px;font-size:13px" onchange="filterBatches()">
       <option value="">All Trainers</option>
+    </select>
+    <select id="bf-center" class="form-control" style="width:180px;font-size:13px" onchange="filterBatches()">
+      <option value="">All Centres</option>
     </select>
     <button class="btn btn-outline btn-sm" onclick="clearBatchFilters()" style="font-size:12px">✕ Clear</button>
     <span id="bf-count" style="font-size:12px;color:var(--gray-500);margin-left:4px"></span>
@@ -694,7 +698,7 @@
     </select>
     <select class="form-control" id="student-status-filter" style="width:150px" onchange="filterStudents()">
       <option value="">All Status</option>
-      <option>Active</option><option>At Risk</option><option>Completed</option>
+      <option>Active</option><option>At Risk</option><option>Completed</option><option>Inactive</option>
     </select>
   </div>
   <div class="card">
@@ -2857,7 +2861,7 @@
       <button class="modal-close" onclick="uiConfirmResolve(false)">×</button>
     </div>
     <div class="modal-body">
-      <p id="confirm-message" style="margin:0;font-size:14px;color:var(--gray-700);line-height:1.5"></p>
+      <p id="confirm-message" style="margin:0;font-size:14px;color:var(--gray-700);line-height:1.5;white-space:pre-wrap"></p>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" id="confirm-cancel-btn" onclick="uiConfirmResolve(false)">Cancel</button>
@@ -3432,8 +3436,8 @@
     <div class="modal-header"><h3>Bulk Import Students</h3><button class="modal-close" onclick="closeModal('modal-bulk-students')">&#215;</button></div>
     <div class="modal-body">
       <div style="background:var(--gray-50);border-radius:8px;padding:12px;font-size:12px;color:var(--gray-600);margin-bottom:14px">
-        <strong>Required column:</strong> Name<br>
-        <strong>Optional:</strong> Email, Phone, Fee Plan, Admission Date, Parent Phone<br>
+        <strong>Required columns:</strong> Name, Email, Phone<br>
+        <strong>Optional:</strong> Course, Fee Plan, Admission Date, Parent Phone<br>
         <strong>Fee Plan values:</strong> full, 3-installment, 6-installment, lump-sum, no-fee (pick from the dropdown in the template)<br>
         Supported: .xlsx, .xls, .csv<br>
         <a href="#" onclick="downloadStudentSampleFile();return false;" style="display:inline-block;margin-top:8px;color:var(--primary);font-weight:600;text-decoration:none">&#11015; Download sample template</a>
@@ -3791,11 +3795,44 @@
       </div>
       <div class="form-group"><label class="form-label">Email *</label><input type="email" class="form-control" id="as-email" placeholder="student@email.com"></div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Batch *</label><select class="form-control" id="as-batch"><option value="">-- Select Batch --</option></select></div>
-        <div class="form-group"><label class="form-label">Centre</label><select class="form-control" id="as-center"><option value="">-- Select Centre --</option></select></div>
+        <div class="form-group"><label class="form-label">Guardian Name *</label><input type="text" class="form-control" id="as-guardian-name" placeholder="Parent / guardian name"></div>
+        <div class="form-group"><label class="form-label">Guardian Email *</label><input type="email" class="form-control" id="as-guardian-email" placeholder="guardian@email.com"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Total Fee (₹)</label><input type="number" class="form-control" id="as-fee" placeholder="25000"></div>
+        <div class="form-group"><label class="form-label">Centre</label><select class="form-control" id="as-center" onchange="onStudentCenterChange()"><option value="">-- Select Centre --</option></select></div>
+        <div class="form-group" id="as-course-wrap" style="position:relative"><label class="form-label">Course</label>
+          <div id="as-course-toggle" class="form-control" tabindex="0" onclick="toggleStudentCourseMenu()" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span id="as-course-label" style="color:var(--gray-500)">-- Select Course(s) --</span>
+            <span style="color:var(--gray-400);font-size:11px">&#9662;</span>
+          </div>
+          <div id="as-course-menu" style="display:none;position:absolute;z-index:60;left:0;right:0;top:100%;margin-top:4px;max-height:240px;overflow:auto;background:#fff;border:1px solid var(--gray-200);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);padding:6px"></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group" id="as-batch-wrap" style="position:relative"><label class="form-label">Batch</label>
+          <div id="as-batch-toggle" class="form-control" tabindex="0" onclick="toggleStudentBatchMenu()" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span id="as-batch-label" style="color:var(--gray-500)">-- Select Batch(es) --</span>
+            <span style="color:var(--gray-400);font-size:11px">&#9662;</span>
+          </div>
+          <div id="as-batch-menu" style="display:none;position:absolute;z-index:60;left:0;right:0;top:100%;margin-top:4px;max-height:240px;overflow:auto;background:#fff;border:1px solid var(--gray-200);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);padding:6px"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Installment Plan</label><select class="form-control" id="as-fee-plan" onchange="onStudentFeePlanChange()"><option value="">-- Select --</option><option value="full">Full Payment</option><option value="3-installment">3 Installments</option><option value="6-installment">6 Installments</option><option value="custom">Custom</option></select></div>
+      </div>
+      <!-- Custom installment schedule (shown only when Installment Plan = Custom) -->
+      <div id="as-custom-inst" style="display:none;margin-top:4px;background:var(--gray-50);border:1px solid var(--gray-200);border-radius:8px;padding:12px 14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <label class="form-label" style="margin:0">Number of Installments</label>
+          <input type="number" class="form-control" id="as-custom-count" min="1" max="24" value="3" style="width:110px" oninput="buildStudentCustomRows()">
+        </div>
+        <p style="font-size:11px;color:var(--gray-500);margin:6px 0 10px">Set each installment's amount and due date. Amounts can be unequal, but together they must add up to the Total Fee.</p>
+        <div id="as-custom-rows"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;font-size:13px;font-weight:600">
+          <button type="button" class="btn btn-outline btn-sm" onclick="distributeStudentCustomEven()">Split evenly</button>
+          <span id="as-custom-summary"></span>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Total Fee (₹)</label><input type="number" class="form-control" id="as-fee" placeholder="25000" oninput="updateStudentCustomSummary()"></div>
         <div class="form-group"><label class="form-label">Admission Date</label><input type="date" class="form-control" id="as-admission-date"></div>
       </div>
       <div class="form-group" id="as-docs-section" style="display:none;border-top:1px solid var(--gray-200);padding-top:14px;margin-top:4px">
@@ -4336,7 +4373,11 @@ function uiConfirm(message, opts) {
     okBtn.textContent = opts.okText || 'OK';
     okBtn.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary');
   }
-  if (cancelBtn) cancelBtn.textContent = opts.cancelText || 'Cancel';
+  // alertOnly = informational popup with a single button (no Cancel).
+  if (cancelBtn) {
+    cancelBtn.textContent = opts.cancelText || 'Cancel';
+    cancelBtn.style.display = opts.alertOnly ? 'none' : '';
+  }
   openModal('modal-confirm');
   return new Promise(resolve => { _uiConfirmResolver = resolve; });
 }
@@ -4410,7 +4451,13 @@ const topbarBtns = {
       ? ''
       : '<button class="btn btn-primary" onclick="openBatchFormAPI()">+ New Batch</button>';
   },
-  sessions:'<button class="btn btn-primary" onclick="openSessionFormAPI()">+ Schedule Session</button>',
+  // Scheduling sessions is a coordinator/admin job; trainers only log content on
+  // sessions that already exist. Hide the "+ Schedule Session" button for them.
+  sessions: function(){
+    return (currentUser && currentUser.role === 'trainer')
+      ? ''
+      : '<button class="btn btn-primary" onclick="openSessionFormAPI()">+ Schedule Session</button>';
+  },
   students:'<button class="btn btn-outline btn-sm" onclick="openBulkStudentModal()">&#11014; Bulk Import</button> <button class="btn btn-primary" onclick="openStudentFormAPI()">+ Add Student</button>',
   trainers:'<button class="btn btn-primary" onclick="openTrainerFormAPI()">+ Add Trainer</button>',
   admissions:'<button class="btn btn-primary" onclick="openAdmissionModal()">+ New Admission</button>',
@@ -5801,6 +5848,7 @@ async function cancelReceipt() {
 // ===== QR CODE GENERATOR =====
 let qrTimerInterval = null;
 let qrSecondsLeft = 900;
+let _qrSessionId = null;   // session whose QR is currently displayed (for Regenerate)
 
 function openSessionQR(sessionNum, batch, date, topic) {
   document.getElementById('qr-session-info').textContent = '#'+sessionNum+' — '+topic;
@@ -5822,57 +5870,36 @@ function drawQRCode(code) {
   const canvas = document.getElementById('qr-canvas');
   if(!canvas) return;
   const ctx = canvas.getContext('2d');
-  const size = 200;
-  const modules = 21;
-  const cell = size / modules;
+  const size = canvas.width || 200;
   ctx.fillStyle = '#fff';
   ctx.fillRect(0,0,size,size);
-  // Seeded LCG pseudo-random
-  let seed = 0;
-  for(let i=0;i<code.length;i++) seed = ((seed * 31 + code.charCodeAt(i)) | 0);
-  function nextBit() {
-    seed = ((seed * 1664525 + 1013904223) | 0);
-    return (seed >>> 31) & 1;
+  if(typeof qrcodegen === 'undefined' || !code) {
+    // Encoder unavailable — show the code as text so the trainer can still read it out.
+    ctx.fillStyle = '#000';
+    ctx.font = '14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(code || 'QR unavailable', size/2, size/2);
+    ctx.textAlign = 'start';
+    return;
   }
-  // Draw data modules
-  for(let r=0;r<modules;r++) {
-    for(let c=0;c<modules;c++) {
-      const inFP1 = r<9 && c<9;
-      const inFP2 = r<9 && c>=modules-8;
-      const inFP3 = r>=modules-8 && c<9;
-      if(!inFP1 && !inFP2 && !inFP3) {
-        ctx.fillStyle = nextBit() ? '#000' : '#fff';
-        ctx.fillRect(c*cell, r*cell, cell, cell);
-      }
-    }
-  }
-  // Draw finder patterns at 3 corners
-  function drawFinder(startR, startC) {
-    for(let r=0;r<7;r++) {
-      for(let c=0;c<7;c++) {
-        const onBorder = r===0||r===6||c===0||c===6;
-        const inCenter = r>=2&&r<=4&&c>=2&&c<=4;
-        ctx.fillStyle = (onBorder||inCenter) ? '#000' : '#fff';
-        ctx.fillRect((startC+c)*cell,(startR+r)*cell,cell,cell);
-      }
-    }
-  }
-  drawFinder(0,0);
-  drawFinder(0,modules-7);
-  drawFinder(modules-7,0);
-  // White separator around finder patterns
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(7*cell,0,cell,8*cell);
-  ctx.fillRect(0,7*cell,8*cell,cell);
-  ctx.fillRect((modules-8)*cell,0,cell,8*cell);
-  ctx.fillRect((modules-8)*cell,7*cell,8*cell,cell);
-  ctx.fillRect(7*cell,(modules-8)*cell,cell,8*cell);
-  ctx.fillRect(0,(modules-8)*cell,8*cell,cell);
-  // Timing patterns
+  // Encode a REAL, scannable QR (byte mode, medium ECC). This is what the
+  // student's camera (jsQR) decodes back into the attendance code.
+  const qr = qrcodegen.QrCode.encodeText(String(code), qrcodegen.QrCode.Ecc.MEDIUM);
+  const border = 4;                       // quiet zone (spec minimum is 4 modules)
+  const n = qr.size + border * 2;
+  const cell = size / n;
   ctx.fillStyle = '#000';
-  for(let i=8;i<modules-8;i+=2) {
-    ctx.fillRect(i*cell,6*cell,cell,cell);
-    ctx.fillRect(6*cell,i*cell,cell,cell);
+  for(let y=0;y<qr.size;y++) {
+    for(let x=0;x<qr.size;x++) {
+      if(qr.getModule(x,y)) {
+        // Round outward so adjacent modules never leave anti-aliased gaps.
+        const px = Math.floor((x+border)*cell);
+        const py = Math.floor((y+border)*cell);
+        const pw = Math.ceil((x+border+1)*cell) - px;
+        const ph = Math.ceil((y+border+1)*cell) - py;
+        ctx.fillRect(px, py, pw, ph);
+      }
+    }
   }
 }
 
@@ -5900,13 +5927,19 @@ function updateQRDisplay() {
   el.style.color = qrSecondsLeft < 60 ? '#ef4444' : '#f59e0b';
 }
 
-function regenerateQR() {
-  const newCode = 'ATT-NEW-' + Date.now().toString().slice(-6);
-  const codeEl = document.getElementById('qr-code-display');
-  if(codeEl) codeEl.textContent = newCode;
-  drawQRCode(newCode);
-  startQRTimer();
-  toast('QR code regenerated. Timer reset to 15:00.', 'success');
+async function regenerateQR() {
+  // Re-ask the server for this session's attendance code. The code is derived
+  // from the session (batch + date + number) and persisted, so it stays valid
+  // for student check-in — we must NOT invent a client-side code here.
+  if(!_qrSessionId) { toast('Open a session QR first.', 'error'); return; }
+  try {
+    const qrData = await api('POST', '/sessions/' + _qrSessionId + '/qr');
+    const codeEl = document.getElementById('qr-code-display');
+    if(codeEl) codeEl.textContent = qrData.code;
+    drawQRCode(qrData.code);
+    startQRTimer();
+    toast('QR code refreshed. Timer reset to 15:00.', 'success');
+  } catch(e) { toast('Error refreshing QR: ' + e.message, 'error'); }
 }
 
 // ===== QR STUDENT CHECK-IN =====
@@ -7611,6 +7644,10 @@ async function loadBatches() {
     const trainers = [...new Set(batches.map(b=>b.trainer_name).filter(Boolean))].sort();
     const tfSel = document.getElementById('bf-trainer');
     if(tfSel) tfSel.innerHTML = '<option value="">All Trainers</option>' + trainers.map(t=>'<option value="'+t+'">'+t+'</option>').join('');
+    // Populate Centre filter
+    const centresB = [...new Set(batches.map(b=>b.center_name).filter(Boolean))].sort();
+    const cnSel = document.getElementById('bf-center');
+    if(cnSel) cnSel.innerHTML = '<option value="">All Centres</option>' + centresB.map(c=>'<option value="'+c+'">'+c+'</option>').join('');
     renderBatchRows(batches);
   } catch(e) { toast('Batches: ' + e.message, 'error'); }
   loadTrainerAvailPanel();
@@ -7621,16 +7658,18 @@ function filterBatches() {
   const course  = document.getElementById('bf-course')?.value || '';
   const mode    = document.getElementById('bf-mode')?.value || '';
   const trainer = document.getElementById('bf-trainer')?.value || '';
+  const center  = document.getElementById('bf-center')?.value || '';
   let filtered = _allBatches;
   if(status)  filtered = filtered.filter(b => b.status === status);
   if(course)  filtered = filtered.filter(b => b.course_name === course);
   if(mode)    filtered = filtered.filter(b => b.mode === mode);
   if(trainer) filtered = filtered.filter(b => b.trainer_name === trainer);
+  if(center)  filtered = filtered.filter(b => b.center_name === center);
   renderBatchRows(filtered);
 }
 
 function clearBatchFilters() {
-  ['bf-status','bf-course','bf-mode','bf-trainer'].forEach(id => {
+  ['bf-status','bf-course','bf-mode','bf-trainer','bf-center'].forEach(id => {
     const el = document.getElementById(id);
     if(el) el.value = '';
   });
@@ -9070,6 +9109,8 @@ let _sessReqGen = 0; // incremented each time we start a new sessions fetch
 function renderSessionRows(sessions) {
   const tbody = document.getElementById('sessions-tbody');
   if(!tbody) return;
+  // "Today" in IST (UTC+5:30) — QR can only be generated on the session's date.
+  const todayStr = new Date(Date.now() + 5.5*3600*1000).toISOString().slice(0,10);
   tbody.innerHTML = sessions.map(s => {
       const recBadge = s.recording_url ? badge('Available','bg') : badge('Not Available','bgr');
       const planned = (s.planned_topic || '').replace(/"/g,'&quot;');
@@ -9085,7 +9126,13 @@ function renderSessionRows(sessions) {
       const deleteBtn = s.status !== 'completed'
         ? '<button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteSessionAPI(' + s.id + ',' + (s.session_number||0) + ',\'' + (s.date||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\')">Delete</button>'
         : '';
-      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button><button class="btn btn-outline btn-sm" onclick="openSessionQRAPI(' + s.id + ')">QR</button>' + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
+      // QR is available only on the session's own date (IST). Past/future rows
+      // stay clickable but show a popup explaining why QR isn't available yet.
+      const isToday = (s.date||'') === todayStr;
+      const qrBtn = isToday
+        ? '<button class="btn btn-outline btn-sm" onclick="openSessionQRAPI(' + s.id + ')">QR</button>'
+        : '<button class="btn btn-outline btn-sm" style="opacity:.55" onclick="qrNotAvailable(\'' + (s.date||'') + '\')">QR</button>';
+      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
 }
 
@@ -9121,11 +9168,19 @@ async function loadSessions() {
       api('GET', '/trainers').catch(()=>[]),
     ]);
 
-    // Populate batch dropdown (once, preserve selected value)
+    // Rebuild the batch dropdown from the (server-scoped) list every time the page
+    // loads, preserving the current selection if it's still valid. Rebuilding — rather
+    // than filling once — guarantees a trainer only ever sees their own batches and
+    // never inherits a stale list left over from a previous account/session.
     const bSel = document.getElementById('sess-batch-filter');
-    if(bSel && bSel.options.length <= 1) {
-      bSel.innerHTML = '<option value="">All Batches</option>' +
+    if(bSel) {
+      const prev = bSel.value;
+      const opts = '<option value="">All Batches</option>' +
         batches.map(b => '<option value="' + b.id + '">' + b.name + '</option>').join('');
+      if(bSel.innerHTML !== opts) bSel.innerHTML = opts;
+      // Keep the prior selection only if it still exists in the scoped list.
+      if(prev && batches.some(b => String(b.id) === String(prev))) bSel.value = prev;
+      else bSel.value = '';
     }
     // Populate trainer dropdown (once)
     const tSel = document.getElementById('sess-trainer-filter');
@@ -9180,11 +9235,18 @@ function isSessionLogged(s) {
 async function updateRegenButtonVisibility(batchId, gen) {
   const regenBtn = document.getElementById('regen-sessions-btn');
   if (!regenBtn) return;
+  // Regenerating a schedule is destructive (deletes sessions + attendance) and is
+  // an admin/coordinator job. Never expose it to trainers.
+  if (currentUser && currentUser.role === 'trainer') { regenBtn.style.display = 'none'; return; }
   if (!batchId) { regenBtn.style.display = 'none'; return; }
   try {
     const all = await api('GET', '/sessions?batch_id=' + batchId);
     if (gen != null && gen !== _sessReqGen) return; // a newer filter change superseded this
     const hasLog = Array.isArray(all) && all.some(isSessionLogged);
+    const hasSessions = Array.isArray(all) && all.length > 0;
+    // Same visibility rule (hidden once anything is logged); only the label changes:
+    // no sessions yet => "Generate", sessions exist but unlogged => "Regenerate".
+    regenBtn.innerHTML = hasSessions ? '&#9889; Regenerate Schedule' : '&#9889; Generate Schedule';
     regenBtn.style.display = hasLog ? 'none' : '';
   } catch (e) {
     if (gen == null || gen === _sessReqGen) regenBtn.style.display = 'none';
@@ -9248,8 +9310,20 @@ async function saveLogContent() {
   } catch(e) { toast('Error: ' + e.message, 'error'); }
 }
 
+// Shown when the trainer clicks QR on a session that isn't today's — explains
+// that attendance QR codes only work on the session's own date.
+function qrNotAvailable(sessionDate) {
+  const todayStr = new Date(Date.now() + 5.5*3600*1000).toISOString().slice(0,10);
+  const when = (sessionDate && sessionDate < todayStr) ? 'a past session' : 'a future session';
+  uiConfirm(
+    'This is ' + when + ' (dated ' + (sessionDate || 'unknown') + '). Attendance QR codes can only be generated on the session\'s own date, which is today (' + todayStr + '). Please open this session on ' + (sessionDate || 'its scheduled date') + ' to generate the QR code.',
+    { title: 'QR not available for this session', okText: 'Got it', alertOnly: true }
+  );
+}
+
 async function openSessionQRAPI(sessionId) {
   try {
+    _qrSessionId = sessionId;
     const qrData = await api('POST', '/sessions/' + sessionId + '/qr');
     const infoEl  = document.getElementById('qr-session-info');
     const batchEl = document.getElementById('qr-batch-info');
@@ -9273,7 +9347,10 @@ async function openSessionQRAPI(sessionId) {
 // ===================================================
 let _userFormId = null;      // null = create mode
 let _userFormStatus = 'active';
-let _userFormCenterIds = []; // regional_manager: centers assigned
+let _userFormCenterIds = []; // multi-center roles: centers assigned
+// Roles that may be assigned MULTIPLE centers (multi-select checkbox grid).
+// Coordinator (regional_manager) is single-center; CEO (admin) sees all; Parent has none.
+const MULTI_CENTER_UI_ROLES = ['coordinator', 'center_manager', 'accounts', 'counselor'];
 let _usersCache = [];
 let _centersCache = null;
 
@@ -9345,14 +9422,17 @@ function onUserFormRoleChange() {
   const multiWrap = document.getElementById('uf-center-multi-wrap');
   const singleLabel = document.getElementById('uf-center-single-label');
   const isRegional = role === 'regional_manager';
-  const isCenterMgr = role === 'center_manager';
-  if (singleWrap) singleWrap.style.display = isRegional ? 'none' : '';
-  if (multiWrap) multiWrap.style.display = isRegional ? '' : 'none';
-  // A center manager MUST have exactly one center — make the label reflect that.
-  if (singleLabel) singleLabel.innerHTML = isCenterMgr
+  const isMulti = MULTI_CENTER_UI_ROLES.includes(role);
+  // Multi-center roles (HO Manager, Center Manager, Accounts, Telecaller) use the
+  // checkbox grid; Coordinator (regional_manager) uses the single-center dropdown;
+  // everyone else (CEO all-access, Parent) uses the single dropdown too.
+  if (singleWrap) singleWrap.style.display = isMulti ? 'none' : '';
+  if (multiWrap) multiWrap.style.display = isMulti ? '' : 'none';
+  // A Coordinator MUST have exactly one center — mark the single dropdown required.
+  if (singleLabel) singleLabel.innerHTML = isRegional
     ? 'Center <span style="color:var(--danger)">*</span>'
     : 'Center';
-  if (isRegional) loadCentersMulti(_userFormCenterIds || []);
+  if (isMulti) loadCentersMulti(_userFormCenterIds || []);
 }
 
 function setUserFormStatus(st) {
@@ -9430,8 +9510,13 @@ function openUserForm(id) {
   addUserDocRow(false); // start with one empty document row
   document.getElementById('uf-pwd-hint').style.display = u ? 'none' : '';
   setUserFormStatus(u && u.status === 'inactive' ? 'inactive' : 'active');
-  _userFormCenterIds = u && u.center_ids ? u.center_ids.slice() : [];
-  loadCentersForUserForm(u ? u.center_id : null);
+  // Seed the multi-center grid: prefer user_centers (center_ids); if a legacy user
+  // only has a single users.center_id, seed that so it shows checked.
+  _userFormCenterIds = (u && u.center_ids && u.center_ids.length) ? u.center_ids.slice()
+    : (u && u.center_id ? [Number(u.center_id)] : []);
+  // Single-center dropdown (Coordinator etc.): preselect center_id, or first assigned.
+  const preCenter = u ? (u.center_id || (u.center_ids && u.center_ids[0]) || null) : null;
+  loadCentersForUserForm(preCenter);
   onUserFormRoleChange();
   if (u) renderExistingDocs(u.id);
   openModal('modal-user-form');
@@ -9447,8 +9532,9 @@ async function submitUserForm() {
   if (!name) { toast('Please enter a name', 'error'); return; }
   if (!/^\S+@\S+\.\S+$/.test(email)) { toast('Please enter a valid email', 'error'); return; }
   if (phone && !/^\d{10}$/.test(phone.replace(/[^\d]/g, ''))) { toast('Phone should be a 10-digit number', 'error'); return; }
-  if (role === 'center_manager' && !centerId) { toast('A Center Manager must be assigned a center', 'error'); return; }
-  if (role === 'regional_manager' && !centerIds.length) { toast('A Coordinator must be assigned at least one center', 'error'); return; }
+  const isMulti = MULTI_CENTER_UI_ROLES.includes(role);
+  if (role === 'center_manager' && !centerIds.length) { toast('A Center Manager must be assigned at least one center', 'error'); return; }
+  if (role === 'regional_manager' && !centerId) { toast('A Coordinator must be assigned a center', 'error'); return; }
   // collect document rows: every row with a file must have a name, and vice versa
   const rows = Array.from(document.querySelectorAll('#uf-doc-rows .uf-doc-row'));
   const docFiles = [], docLabels = [];
@@ -9465,9 +9551,11 @@ async function submitUserForm() {
   const fd = new FormData();
   fd.append('name', name); fd.append('email', email); fd.append('phone', phone);
   fd.append('role', role); fd.append('status', _userFormStatus);
-  // Regional managers store their list in center_ids; single-center roles use center_id.
-  fd.append('center_id', role === 'regional_manager' ? '' : (centerId || ''));
-  fd.append('center_ids', JSON.stringify(role === 'regional_manager' ? centerIds : []));
+  // Multi-center roles send the full center_ids list (and mirror the first as center_id
+  // for backward compatibility). Single-center roles (Coordinator, Parent, CEO) send
+  // just center_id; the backend clears any stale user_centers rows for them.
+  fd.append('center_id', isMulti ? (centerIds[0] || '') : (centerId || ''));
+  fd.append('center_ids', JSON.stringify(isMulti ? centerIds : []));
   fd.append('doc_labels', JSON.stringify(docLabels));
   docFiles.forEach(f => fd.append('documents', f));
   try {
@@ -11915,6 +12003,10 @@ async function saveAdmissionAPI() {
 function renderInvoiceViewer(cfg) {
   var API = cfg.api, TOKEN = cfg.token, CAN_VOID = cfg.canVoid;
   var INVNO = cfg.invoiceNumber;
+  // When set, load EXACTLY this invoice row (a cancelled invoice or a superseded older
+  // revision) instead of the latest revision of the number. Cleared after a reissue so
+  // the corrected/live invoice is shown from then on.
+  var VIEWID = (cfg.invoiceId != null ? cfg.invoiceId : null);
   var rup = function(n){ return '\u20B9' + Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}); };
   var fmtDate = function(d){ if(!d) return '\u2014'; var dt=new Date(d); return isNaN(dt.getTime())?d:dt.toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'}); };
   function apiGet(path){ return fetch(API+path,{headers:{Authorization:'Bearer '+TOKEN}}).then(function(r){ if(!r.ok) return r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); return r.json(); }); }
@@ -12027,7 +12119,7 @@ function renderInvoiceViewer(cfg) {
     var be=document.getElementById('btn-edit'); if(be) be.onclick=function(){ doReissue(inv,{cancelFirst:true}); };
   }
   function load(){
-    apiGet('/students/invoice/'+encodeURIComponent(INVNO)).then(render).catch(function(e){
+    apiGet('/students/invoice/'+encodeURIComponent(INVNO)+(VIEWID!=null?('?id='+encodeURIComponent(VIEWID)):'')).then(render).catch(function(e){
       document.getElementById('viewer').innerHTML='<div style="text-align:center;padding:40px;color:#dc2626">Could not load invoice: '+(e.message||e)+'</div>';
     });
   }
@@ -12155,7 +12247,7 @@ function renderInvoiceViewer(cfg) {
         ? apiPost('/students/invoice/'+encodeURIComponent(INVNO)+'/cancel',{reason:reason}).then(function(){ return apiPost('/students/invoice/'+encodeURIComponent(INVNO)+'/reissue',payload); })
         : apiPost('/students/invoice/'+encodeURIComponent(INVNO)+'/reissue',payload);
       chain
-        .then(function(res){ document.body.removeChild(ov); alert((editing?'Invoice updated: ':'Corrected invoice issued: ')+(res.invoice_number||'')+(Number(res.revision)>1?' (Rev '+Number(res.revision)+')':'')); INVNO=res.invoice_number||INVNO; load(); })
+        .then(function(res){ document.body.removeChild(ov); alert((editing?'Invoice updated: ':'Corrected invoice issued: ')+(res.invoice_number||'')+(Number(res.revision)>1?' (Rev '+Number(res.revision)+')':'')); INVNO=res.invoice_number||INVNO; VIEWID=null; load(); })
         .catch(function(e){ btn.disabled=false; btn.textContent=editing?'Save Changes':'Issue Corrected Invoice'; alert((editing?'Update failed: ':'Reissue failed: ')+(e.message||e)); });
     };
   }
@@ -12163,11 +12255,11 @@ function renderInvoiceViewer(cfg) {
 }
 
 // Fetch a raised invoice and open it in a popup viewer (printable / Save-as-PDF).
-async function openInvoice(invoiceNumber) {
+async function openInvoice(invoiceNumber, invoiceId) {
   const canVoid = !!(currentUser && ['admin','coordinator'].includes(currentUser.role));
   const win = window.open('', '_blank');
   if (!win) { toast('Please allow popups to view the invoice', 'error'); return; }
-  const cfg = { api: API, token: token, invoiceNumber: invoiceNumber, canVoid: canVoid };
+  const cfg = { api: API, token: token, invoiceNumber: invoiceNumber, invoiceId: (invoiceId != null ? invoiceId : null), canVoid: canVoid };
   const boot = ('(' + renderInvoiceViewer.toString() + ')(' + JSON.stringify(cfg) + ');').replace(/<\/script>/gi, '<\\/script>');
   const styles = '@media print { .no-print { display:none } @page { margin:14mm } }'
     + "body { font-family: Georgia, 'Times New Roman', serif; color:#1f2937; margin:0; padding:24px; background:#f3f4f6 }"
@@ -12744,6 +12836,26 @@ function groupStudentsByPerson(students) {
   });
 }
 
+// Deactivate/reactivate a student profile. This only flips students.status —
+// it never deletes anything, so fees, invoices and history are all preserved and
+// the action is fully reversible. Used to retire duplicate profiles (e.g. a second
+// record created after a cancelled payment) without destroying financial records.
+async function toggleStudentActive(id, name, makeInactive) {
+  const ok = await uiConfirm(
+    makeInactive
+      ? 'Deactivate ' + name + '? Their profile stays in the system (fees, invoices and history are kept) and is marked Inactive. You can reactivate any time.'
+      : 'Reactivate ' + name + '?',
+    { title: makeInactive ? 'Deactivate Student' : 'Reactivate Student',
+      okText: makeInactive ? 'Deactivate' : 'Reactivate',
+      danger: makeInactive });
+  if (!ok) return;
+  try {
+    await api('PUT', '/students/' + id, { status: makeInactive ? 'inactive' : 'active' });
+    toast('Student ' + (makeInactive ? 'deactivated' : 'reactivated'), 'success');
+    loadStudents();
+  } catch (e) { toast('Could not update status: ' + e.message, 'error'); }
+}
+
 async function loadStudents() {
   const tbody = document.getElementById('students-table');
   if(tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:20px">Loading students...</td></tr>';
@@ -12766,8 +12878,14 @@ async function loadStudents() {
       const s = g.latest;                       // name/phone/actions from the latest admission
       const multi = g.count > 1;
       const pct = s.attendance_pct || 0;
-      const statusLabel = pct < 70 && pct > 0 ? 'At Risk' : (s.status || 'active');
-      const sbdg = statusLabel === 'At Risk' ? badge('At Risk','br') : statusLabel === 'completed' ? badge('Completed','bp') : badge('Active','bg');
+      const isInactive = (s.status || '').toLowerCase() === 'inactive';
+      // Inactive takes priority over the derived "At Risk" label so a deactivated
+      // profile always reads as Inactive.
+      const statusLabel = isInactive ? 'Inactive' : (pct < 70 && pct > 0 ? 'At Risk' : (s.status || 'active'));
+      const sbdg = isInactive ? badge('Inactive','bgr')
+                 : statusLabel === 'At Risk' ? badge('At Risk','br')
+                 : statusLabel === 'completed' ? badge('Completed','bp')
+                 : badge('Active','bg');
       const safeName = (s.name||'').replace(/'/g,"\\'");
       const courseBadge = multi ? ' <span class="badge badge-blue" style="font-size:10px">'+g.count+' courses</span>' : '';
       const codeCell = multi ? (s.student_code||'--')+' <span style="color:var(--gray-400)">(+'+(g.count-1)+')</span>' : (s.student_code||'--');
@@ -12788,6 +12906,9 @@ async function loadStudents() {
         +'<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>'
         +'<button class="btn btn-sm" style="background:#25d366;color:#fff;border-radius:6px;padding:4px 8px" onclick="sendStudentWhatsApp('+s.id+',\''+safeName+'\',\''+(s.phone||'')+'\')">💬</button>'
         +'<button class="btn btn-sm" style="background:#1a73e8;color:#fff;border-radius:6px;padding:4px 8px" onclick="sendStudentEmail('+s.id+',\''+safeName+'\',\''+(s.user_email||'')+'\')">✉️</button>'
+        +(isInactive
+          ? '<button class="btn btn-sm" style="background:#065f46;color:#fff;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',false)">Reactivate</button>'
+          : '<button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',true)">Deactivate</button>')
         +'</div></td></tr>';
     }).join('');
   } catch(e) {
@@ -12821,17 +12942,318 @@ function filterStudents() {
   placeholder.style.display = (visible === 0) ? '' : 'none';
 }
 
+// ── Add/Edit Student — Centre → Course → Batch cascade ──────────────────────
+// Mirrors the New Admission flow: pick a centre, its mapped courses appear; pick
+// a course, its fee auto-fills and only that course's batches are offered.
+let _stuBatches = [], _stuCenters = [], _stuCourses = [], _stuCenterCourses = [];
+
+// A single student can be enrolled in MULTIPLE courses in one admission, so the
+// Course field is a checkbox dropdown. This set holds the currently-ticked course
+// ids (as strings). renderStudentCourses() rebuilds the checkbox menu; the DOM
+// checkboxes are the source of truth thereafter (see onStudentCourseChange).
+let _stuSelectedCourseIds = new Set();
+
+// Courses available for the selected centre (falls back to all when none chosen
+// or when the centre has no explicit course mapping). `keepValue` seeds the
+// selection: a single id (edit), an array of ids, or '' to clear.
+// Course names the student is ALREADY enrolled in (from their live invoices). On
+// Edit these render pre-ticked AND locked (disabled) so it's clear what they hold;
+// ticking any UNLOCKED course adds it. Empty on a new admission.
+let _stuEnrolledNames = [];
+
+function renderStudentCourses(keepValue) {
+  const menu = document.getElementById('as-course-menu');
+  if(!menu) return;
+  if(keepValue === '') {
+    _stuSelectedCourseIds = new Set();
+  } else if(keepValue != null) {
+    _stuSelectedCourseIds = new Set((Array.isArray(keepValue) ? keepValue : [keepValue])
+      .map(v=>String(v)).filter(Boolean));
+  }
+  const norm = x => String(x||'').trim().toLowerCase();
+  const enrolledSet = new Set((_stuEnrolledNames||[]).map(norm));
+  const centerId = parseInt(document.getElementById('as-center')?.value||'0')||0;
+  let list = _stuCourses || [];
+  if(centerId) {
+    const allowed = new Set(_stuCenterCourses.filter(cc=>Number(cc.center_id)===centerId).map(cc=>Number(cc.course_id)));
+    if(allowed.size) list = list.filter(co=>allowed.has(Number(co.id)));
+  }
+  // Always surface already-enrolled courses, even if the centre mapping would hide
+  // them (so the "Enrolled" ticks never disappear on Edit).
+  const listNames = new Set(list.map(co=>norm(co.name)));
+  const extras = [];
+  (_stuEnrolledNames||[]).forEach(nm=>{
+    if(listNames.has(norm(nm))) return;
+    const match = (_stuCourses||[]).find(co=>norm(co.name)===norm(nm));
+    extras.push(match || {id:'', name:nm, fee_amount:0});
+  });
+  const renderList = list.concat(extras);
+  // Drop any previously-selected NEW course no longer valid for this centre.
+  const validIds = new Set(renderList.map(co=>String(co.id)).filter(Boolean));
+  _stuSelectedCourseIds = new Set([..._stuSelectedCourseIds].filter(id=>validIds.has(id)));
+  menu.innerHTML = renderList.length ? renderList.map(co=>{
+        const locked = enrolledSet.has(norm(co.name));
+        const fee = Number(co.fee_amount)||0;
+        const checked = (locked || _stuSelectedCourseIds.has(String(co.id))) ? 'checked' : '';
+        const feeLbl = fee ? ' <span style="color:var(--gray-400)">(₹'+fee.toLocaleString('en-IN')+')</span>' : '';
+        const badge = locked ? ' <span style="background:#dcfce7;color:#15803d;font-size:10px;font-weight:700;padding:1px 6px;border-radius:10px">Enrolled</span>' : '';
+        return '<label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:'+(locked?'default':'pointer')+';font-size:13px'+(locked?';opacity:.9':'')+'" '
+          +'onmouseover="this.style.background=\'var(--gray-50)\'" onmouseout="this.style.background=\'\'">'
+          +'<input type="checkbox" value="'+co.id+'" data-fee="'+fee+'" data-name="'+esc(co.name||'')+'" '+checked+(locked?' disabled data-locked="1"':'')+' onchange="onStudentCourseChange()">'
+          +'<span>'+esc(co.name||'Course')+feeLbl+badge+'</span></label>';
+      }).join('') : '<div style="padding:8px;color:var(--gray-400);font-size:13px">No courses available for this centre</div>';
+  updateStudentCourseLabel();
+  populateStudentBatches();
+}
+
+// Open/close the course checkbox menu.
+function toggleStudentCourseMenu(forceOpen) {
+  const menu = document.getElementById('as-course-menu');
+  if(!menu) return;
+  const open = (forceOpen != null) ? forceOpen : (menu.style.display === 'none' || !menu.style.display);
+  menu.style.display = open ? '' : 'none';
+}
+
+// Close the menu when clicking anywhere outside the course field.
+document.addEventListener('click', function(e){
+  const wrap = document.getElementById('as-course-wrap');
+  const menu = document.getElementById('as-course-menu');
+  if(!wrap || !menu || menu.style.display === 'none') return;
+  if(!wrap.contains(e.target)) menu.style.display = 'none';
+});
+
+// Courses to ADD, as [{id, name, fee}, …] — only the newly-ticked ones, never the
+// locked/already-enrolled ticks (those must not create duplicate invoices).
+function getSelectedStudentCourses() {
+  const menu = document.getElementById('as-course-menu');
+  if(!menu) return [];
+  return [...menu.querySelectorAll('input[type=checkbox]:checked')]
+    .filter(b=>b.getAttribute('data-locked')!=='1')
+    .map(b=>({ id: b.value, name: b.getAttribute('data-name')||'', fee: Number(b.getAttribute('data-fee'))||0 }));
+}
+
+// Refresh the collapsed toggle label to reflect enrolled (locked) + new ticks.
+function updateStudentCourseLabel() {
+  const lbl = document.getElementById('as-course-label');
+  if(!lbl) return;
+  const menu = document.getElementById('as-course-menu');
+  const locked = menu ? menu.querySelectorAll('input[data-locked="1"]').length : 0;
+  const sel = getSelectedStudentCourses();
+  if(sel.length && locked) { lbl.textContent = locked+' enrolled · +'+sel.length+' to add'; lbl.style.color = ''; }
+  else if(sel.length) { lbl.textContent = sel.length === 1 ? sel[0].name : sel.length + ' courses selected'; lbl.style.color = ''; }
+  else if(locked) { lbl.textContent = locked+' course'+(locked>1?'s':'')+' enrolled — tick to add more'; lbl.style.color = ''; }
+  else { lbl.textContent = '-- Select Course(s) --'; lbl.style.color = 'var(--gray-500)'; }
+}
+
+// A student can join MULTIPLE batches (e.g. one per course), so the Batch field is
+// also a checkbox dropdown. This set holds the currently-ticked batch ids (strings).
+let _stuSelectedBatchIds = new Set();
+
+// Batches belonging to ANY of the selected courses (and the centre when set),
+// rendered as a checkbox menu showing each batch's timing. `keepValue` seeds the
+// selection: a single id (edit), an array of ids, or '' to clear.
+function populateStudentBatches(keepValue) {
+  const menu = document.getElementById('as-batch-menu');
+  if(!menu) return;
+  if(keepValue === '') {
+    _stuSelectedBatchIds = new Set();
+  } else if(keepValue != null) {
+    _stuSelectedBatchIds = new Set((Array.isArray(keepValue) ? keepValue : [keepValue])
+      .map(v=>String(v)).filter(Boolean));
+  }
+  const editing = !!(document.getElementById('as-student-id')?.value);
+  const courseIds = new Set([..._stuSelectedCourseIds].map(Number));
+  const centerId = parseInt(document.getElementById('as-center')?.value||'0')||0;
+  let list = (_stuBatches||[]).filter(b=>b.status!=='completed');
+  // On ADD, narrow batches to the selected course(s). On EDIT, keep the full centre
+  // list so ticking an extra course never drops the student's current primary batch.
+  if(courseIds.size && !editing) list = list.filter(b=>courseIds.has(Number(b.course_id)));
+  if(centerId) list = list.filter(b=>!b.center_id || Number(b.center_id)===centerId);
+  // Keep any ticked batch that's still valid for the current filter.
+  const validIds = new Set(list.map(b=>String(b.id)));
+  _stuSelectedBatchIds = new Set([..._stuSelectedBatchIds].filter(id=>validIds.has(id)));
+  menu.innerHTML = list.length ? list.map(b=>{
+        const checked = _stuSelectedBatchIds.has(String(b.id)) ? 'checked' : '';
+        const slot = (b.time_slot||'').trim();
+        const timeLbl = slot ? ' <span style="color:var(--gray-400)">('+esc(slot)+')</span>' : '';
+        return '<label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px" '
+          +'onmouseover="this.style.background=\'var(--gray-50)\'" onmouseout="this.style.background=\'\'">'
+          +'<input type="checkbox" value="'+b.id+'" '+checked+' onchange="onStudentBatchChange()">'
+          +'<span>'+esc(b.name||b.batch_code||b.id)+timeLbl+'</span></label>';
+      }).join('') : '<div style="padding:8px;color:var(--gray-400);font-size:13px">No batches available — pick a course first</div>';
+  updateStudentBatchLabel();
+}
+
+// Open/close the batch checkbox menu.
+function toggleStudentBatchMenu(forceOpen) {
+  const menu = document.getElementById('as-batch-menu');
+  if(!menu) return;
+  const open = (forceOpen != null) ? forceOpen : (menu.style.display === 'none' || !menu.style.display);
+  menu.style.display = open ? '' : 'none';
+}
+
+// Close the batch menu when clicking outside the field.
+document.addEventListener('click', function(e){
+  const wrap = document.getElementById('as-batch-wrap');
+  const menu = document.getElementById('as-batch-menu');
+  if(!wrap || !menu || menu.style.display === 'none') return;
+  if(!wrap.contains(e.target)) menu.style.display = 'none';
+});
+
+// The ticked batch ids as an array of numbers.
+function getSelectedStudentBatchIds() {
+  const menu = document.getElementById('as-batch-menu');
+  if(!menu) return [];
+  return [...menu.querySelectorAll('input[type=checkbox]:checked')].map(b=>parseInt(b.value)||0).filter(Boolean);
+}
+
+// Sync the ticked-state set and refresh the label.
+function onStudentBatchChange() {
+  _stuSelectedBatchIds = new Set(getSelectedStudentBatchIds().map(String));
+  updateStudentBatchLabel();
+}
+
+// Refresh the collapsed toggle label to reflect what's ticked.
+function updateStudentBatchLabel() {
+  const lbl = document.getElementById('as-batch-label');
+  if(!lbl) return;
+  const menu = document.getElementById('as-batch-menu');
+  const checked = menu ? [...menu.querySelectorAll('input[type=checkbox]:checked')] : [];
+  if(checked.length === 1) {
+    const span = checked[0].parentElement.querySelector('span');
+    lbl.textContent = span ? span.textContent : '1 batch selected';
+    lbl.style.color = '';
+  } else if(checked.length > 1) {
+    lbl.textContent = checked.length + ' batches selected'; lbl.style.color = '';
+  } else {
+    lbl.textContent = '-- Select Batch(es) --'; lbl.style.color = 'var(--gray-500)';
+  }
+}
+
+function onStudentCenterChange() {
+  renderStudentCourses();
+  populateStudentBatches();
+}
+
+// Ticking/unticking courses auto-fills the Total Fee with the SUM of the selected
+// courses' fees and narrows the batch list to those courses.
+function onStudentCourseChange() {
+  const editing = !!(document.getElementById('as-student-id')?.value);
+  const selected = getSelectedStudentCourses();
+  _stuSelectedCourseIds = new Set(selected.map(c=>String(c.id)));
+  const sumFee = selected.reduce((t,c)=>t+(Number(c.fee)||0),0);
+  // Auto-fill Total Fee from the picked courses ONLY when adding a new student.
+  // On EDIT we must never overwrite the stored total: a student created via New
+  // Admission can span multiple courses and/or carry a discount (e.g. base 51000
+  // − 6000 = 45000 net), so recomputing from fee_amount would wrongly clobber it
+  // and desync from the invoice/installments.
+  if(!editing && sumFee > 0) { setVal('as-fee', sumFee); updateStudentCustomSummary(); }
+  updateStudentCourseLabel();
+  populateStudentBatches();
+}
+
+// ── Custom installment schedule (Installment Plan = Custom) ─────────────────
+// Mirrors the New Admission custom builder, but keyed off the Total Fee field.
+function _stuNetFee() { return Math.round(parseFloat(document.getElementById('as-fee')?.value||'0')||0); }
+
+function onStudentFeePlanChange() {
+  const plan = document.getElementById('as-fee-plan')?.value||'';
+  const box = document.getElementById('as-custom-inst');
+  const isCustom = plan === 'custom';
+  if(box) box.style.display = isCustom ? '' : 'none';
+  if(isCustom) {
+    const rows = document.getElementById('as-custom-rows');
+    if(rows && !rows.children.length) { buildStudentCustomRows(); distributeStudentCustomEven(); }
+    else updateStudentCustomSummary();
+  }
+}
+
+function buildStudentCustomRows() {
+  const rowsEl = document.getElementById('as-custom-rows');
+  if(!rowsEl) return;
+  let count = parseInt(document.getElementById('as-custom-count')?.value||'0',10)||0;
+  count = Math.max(1, Math.min(24, count));
+  const prev = Array.from(rowsEl.querySelectorAll('.as-cust-row')).map(r=>({
+    amount:(r.querySelector('.as-cust-amt')||{}).value||'',
+    due:(r.querySelector('.as-cust-due')||{}).value||''
+  }));
+  const baseDate = document.getElementById('as-admission-date')?.value || new Date().toISOString().slice(0,10);
+  let html='';
+  for(let i=0;i<count;i++){
+    const d=new Date(baseDate+'T00:00:00'); d.setMonth(d.getMonth()+i);
+    const dueDefault=(prev[i]&&prev[i].due)?prev[i].due:d.toISOString().slice(0,10);
+    const amtVal=(prev[i]&&prev[i].amount!=='')?prev[i].amount:'';
+    html += '<div class="as-cust-row form-row" style="margin-bottom:6px;align-items:flex-end">'
+      + '<div class="form-group" style="margin:0"><label class="form-label" style="font-size:11px">Installment #'+(i+1)+' Amount (\u20b9)</label>'
+      + '<input type="number" class="form-control as-cust-amt" min="0" step="0.01" value="'+amtVal+'" placeholder="0" oninput="updateStudentCustomSummary()"></div>'
+      + '<div class="form-group" style="margin:0"><label class="form-label" style="font-size:11px">Due Date</label>'
+      + '<input type="date" class="form-control as-cust-due" value="'+dueDefault+'"></div>'
+      + '</div>';
+  }
+  rowsEl.innerHTML = html;
+  updateStudentCustomSummary();
+}
+
+function distributeStudentCustomEven() {
+  const rowsEl = document.getElementById('as-custom-rows');
+  if(!rowsEl) return;
+  const amts = Array.from(rowsEl.querySelectorAll('.as-cust-amt'));
+  const n = amts.length;
+  if(!n) return;
+  const net = _stuNetFee();
+  const each = Math.floor(net/n);
+  let allocated = 0;
+  amts.forEach((el,i)=>{
+    const v = (i===n-1) ? (net-allocated) : each;
+    allocated += each;
+    el.value = v>0 ? v : 0;
+  });
+  updateStudentCustomSummary();
+}
+
+function getStudentCustomInstallments() {
+  const rowsEl = document.getElementById('as-custom-rows');
+  if(!rowsEl) return [];
+  return Array.from(rowsEl.querySelectorAll('.as-cust-row')).map((r,i)=>({
+    installment_number:i+1,
+    amount:parseFloat((r.querySelector('.as-cust-amt')||{}).value||'0')||0,
+    due_date:(r.querySelector('.as-cust-due')||{}).value||''
+  }));
+}
+
+function updateStudentCustomSummary() {
+  const el = document.getElementById('as-custom-summary');
+  if(!el) return;
+  const net = _stuNetFee();
+  const rows = getStudentCustomInstallments();
+  const rup = v => '\u20b9'+Number(v||0).toLocaleString('en-IN');
+  const emptyIdx = rows.findIndex(r=>!(r.amount>0));
+  if(emptyIdx!==-1){
+    el.style.color='#dc2626';
+    el.textContent='Installment #'+(emptyIdx+1)+' has no amount \u2014 enter an amount or reduce the number of installments.';
+    return;
+  }
+  const sum = Math.round(rows.reduce((s,r)=>s+(r.amount||0),0));
+  const diff = net - sum;
+  if(Math.abs(diff)<=1){ el.style.color='#16a34a'; el.textContent='Allocated '+rup(sum)+' of '+rup(net)+' \u2713'; }
+  else if(diff>0){ el.style.color='#dc2626'; el.textContent=rup(sum)+' of '+rup(net)+' \u2014 '+rup(diff)+' still unallocated'; }
+  else { el.style.color='#dc2626'; el.textContent=rup(sum)+' of '+rup(net)+' \u2014 over by '+rup(-diff); }
+}
+
 async function openStudentFormAPI(editId) {
-  const [batches, centers] = await Promise.all([
+  const [batches, centers, courses, centerCourses] = await Promise.all([
     api('GET','/batches').catch(()=>[]),
-    api('GET','/settings/centers').catch(()=>[])
+    api('GET','/settings/centers').catch(()=>[]),
+    api('GET','/settings/courses').catch(()=>[]),
+    api('GET','/settings/center-courses').catch(()=>[])
   ]);
-  const bSel = document.getElementById('as-batch');
+  _stuBatches = batches||[];
+  _stuCenters = centers||[];
+  _stuCourses = courses||[];
+  _stuCenterCourses = centerCourses||[];
   const cSel = document.getElementById('as-center');
-  if(bSel) bSel.innerHTML = '<option value="">-- No Batch --</option>'
-    + (batches||[]).filter(b=>b.status!=='completed').map(b=>'<option value="'+b.id+'">'+(b.name||b.batch_code||b.id)+'</option>').join('');
   if(cSel) cSel.innerHTML = '<option value="">-- Select Centre --</option>'
-    + (centers||[]).map(c=>'<option value="'+c.id+'">'+c.name+'</option>').join('');
+    + _stuCenters.map(c=>'<option value="'+c.id+'">'+esc(c.name)+'</option>').join('');
   setVal('as-student-id', editId||'');
   if(editId) {
     try {
@@ -12839,10 +13261,20 @@ async function openStudentFormAPI(editId) {
       setVal('as-name', s.name);
       setVal('as-phone', s.phone);
       setVal('as-email', s.user_email);
+      setVal('as-guardian-name', s.guardian_name);
+      setVal('as-guardian-email', s.parent_email);
       setVal('as-fee', s.total_fee);
       setVal('as-admission-date', s.admission_date);
-      if(bSel) bSel.value = s.batch_id || '';
       if(cSel) cSel.value = s.center_id || '';
+      // On EDIT: pre-tick and LOCK the courses this student already holds (read from
+      // their live invoices) so it's clear what's enrolled. Ticking any UNLOCKED
+      // course adds it; the backend also skips anything already enrolled.
+      _stuEnrolledNames = _liveCourseNames(s);
+      renderStudentCourses('');
+      populateStudentBatches(s.batch_id || '');
+      const fpSel = document.getElementById('as-fee-plan');
+      if(fpSel) fpSel.value = s.fee_plan || '';
+      onStudentFeePlanChange();
       const t = document.getElementById('as-modal-title');
       if(t) t.textContent = 'Edit Student';
     } catch(e) {}
@@ -12851,8 +13283,16 @@ async function openStudentFormAPI(editId) {
     if(ds) ds.style.display = '';
     loadStudentDocuments(editId);
   } else {
-    ['as-name','as-phone','as-email','as-fee'].forEach(id=>setVal(id,''));
+    ['as-name','as-phone','as-email','as-guardian-name','as-guardian-email','as-fee'].forEach(id=>setVal(id,''));
+    if(cSel) cSel.value = '';
     setVal('as-admission-date', new Date().toISOString().slice(0,10));
+    const fpSel = document.getElementById('as-fee-plan'); if(fpSel) fpSel.value = '';
+    const custBox = document.getElementById('as-custom-inst'); if(custBox) custBox.style.display = 'none';
+    const custRows = document.getElementById('as-custom-rows'); if(custRows) custRows.innerHTML = '';
+    const custCount = document.getElementById('as-custom-count'); if(custCount) custCount.value = '3';
+    _stuEnrolledNames = [];
+    renderStudentCourses('');
+    populateStudentBatches('');
     const t = document.getElementById('as-modal-title');
     if(t) t.textContent = 'Add Student';
     const ds = document.getElementById('as-docs-section');
@@ -12963,17 +13403,46 @@ async function saveStudentAPI() {
   const phone = document.getElementById('as-phone')?.value||'';
   const total_fee = parseFloat(document.getElementById('as-fee')?.value||'0')||null;
   const admission_date = document.getElementById('as-admission-date')?.value||new Date().toISOString().slice(0,10);
-  const batch_id = parseInt(document.getElementById('as-batch')?.value||'0')||null;
+  // A student can be enrolled in multiple batches. batch_ids is the full ticked
+  // list; batch_id keeps the first one as the primary (back-compat).
+  const batch_ids = getSelectedStudentBatchIds();
+  const batch_id = batch_ids.length ? batch_ids[0] : null;
   const center_id = parseInt(document.getElementById('as-center')?.value||'0')||null;
+  const fee_plan = document.getElementById('as-fee-plan')?.value||'';
+  // Multiple courses can be selected. Build an itemised list for the invoice and a
+  // combined "A + B" name for display/back-compat.
+  const selectedCourses = getSelectedStudentCourses();
+  const course_items = selectedCourses.map(c=>({ name: c.name, fee: c.fee }));
+  const course_name = selectedCourses.map(c=>c.name).filter(Boolean).join(' + ');
+  const guardian_name = (document.getElementById('as-guardian-name')?.value||'').trim();
+  const guardian_email = (document.getElementById('as-guardian-email')?.value||'').trim();
   if(!name) { toast('Name is required','error'); return; }
+  // Guardian name + email are mandatory when creating a new student. Credentials
+  // are emailed to the guardian, so a valid guardian email is required.
+  if(!editId) {
+    if(!guardian_name) { toast('Guardian name is required','error'); return; }
+    if(!guardian_email) { toast('Guardian email is required','error'); return; }
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardian_email)) { toast('Enter a valid guardian email','error'); return; }
+  }
+  // Custom plan: collect the schedule and make sure it adds up to the Total Fee.
+  let custom_installments = null;
+  if(fee_plan === 'custom') {
+    const rows = getStudentCustomInstallments();
+    if(!rows.length || rows.some(r=>!(r.amount>0))) { toast('Each custom installment needs an amount','error'); return; }
+    const sum = Math.round(rows.reduce((s,r)=>s+(r.amount||0),0));
+    const net = Math.round(total_fee||0);
+    if(Math.abs(net - sum) > 1) { toast('Custom installments ('+sum.toLocaleString('en-IN')+') must add up to the Total Fee ('+net.toLocaleString('en-IN')+')','error'); return; }
+    custom_installments = rows;
+  }
   try {
     if(editId) {
-      const upd = await api('PUT', '/students/'+editId, {name,email,phone,total_fee,admission_date,batch_id,center_id});
+      const upd = await api('PUT', '/students/'+editId, {name,email,phone,total_fee,admission_date,batch_id,batch_ids,center_id,fee_plan,course_name,course_items,guardian_name,guardian_email});
+      const added = (upd.added_courses||[]);
       const batchConfirm = upd.student ? ' → Batch: '+(upd.student.batch_name||'None') : '';
-      toast('Student updated'+batchConfirm, 'success');
+      toast(added.length ? 'Student updated — added course'+(added.length>1?'s':'')+': '+added.join(', ') : 'Student updated'+batchConfirm, 'success');
     } else {
-      const res = await api('POST', '/students', {name,email,phone,total_fee,admission_date,batch_id,center_id});
-      toast('Student added! Code: '+res.student_code+' | Password: student123','success');
+      const res = await api('POST', '/students', {name,email,phone,total_fee,admission_date,batch_id,batch_ids,center_id,fee_plan,course_name,course_items,custom_installments,guardian_name,guardian_email});
+      toast('Student added! Code: '+res.student_code+' | Credentials emailed to guardian','success');
     }
     closeModal('modal-add-student');
     await loadStudents();
@@ -13005,16 +13474,16 @@ async function downloadStudentSampleFile() {
     const ExcelJS = await _loadExcelJS();
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Students');
-    const headers = ['Name','Email','Phone','Fee Plan','Admission Date','Parent Phone'];
+    const headers = ['Name','Email','Phone','Course','Fee Plan','Admission Date','Parent Phone'];
     ws.addRow(headers);
-    ws.addRow(['Rahul Sharma','rahul@example.com','9876543210','3-installment','2026-07-01','9800000001']);
-    ws.addRow(['Priya Nair','priya@example.com','9812345678','full','2026-07-05','']);
+    ws.addRow(['Rahul Sharma','rahul@example.com','9876543210','','3-installment','2026-07-01','9800000001']);
+    ws.addRow(['Priya Nair','priya@example.com','9812345678','','full','2026-07-05','']);
     ws.getRow(1).font = { bold: true };
     ws.columns.forEach(c => { c.width = 20; });
-    // Fee Plan dropdown (column D) for a generous range of rows
+    // Fee Plan dropdown (column E) for a generous range of rows
     const allowed = '"full,3-installment,6-installment,lump-sum,no-fee"';
     for (let r = 2; r <= 500; r++) {
-      ws.getCell('D' + r).dataValidation = {
+      ws.getCell('E' + r).dataValidation = {
         type: 'list', allowBlank: true, formulae: [allowed],
         showErrorMessage: true, errorStyle: 'error',
         errorTitle: 'Invalid Fee Plan',
@@ -13034,9 +13503,110 @@ async function downloadStudentSampleFile() {
   }
 }
 
+// Read the selected file into { headers:[...], rows:[[...]] }. Handles .xlsx/.xls
+// via ExcelJS and .csv via a light text parse — enough to validate before upload.
+async function _readStudentImportGrid(file) {
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.csv')) {
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+    const split = (l) => {
+      // minimal CSV: handles quoted fields containing commas
+      const out = []; let cur = '', q = false;
+      for (let i = 0; i < l.length; i++) {
+        const ch = l[i];
+        if (q) { if (ch === '"' && l[i+1] === '"') { cur += '"'; i++; } else if (ch === '"') { q = false; } else cur += ch; }
+        else { if (ch === '"') q = true; else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch; }
+      }
+      out.push(cur); return out.map(s => s.trim());
+    };
+    const headers = lines.length ? split(lines[0]) : [];
+    const rows = lines.slice(1).map(split);
+    return { headers, rows };
+  }
+  // xlsx / xls
+  const ExcelJS = await _loadExcelJS();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const ws = wb.worksheets[0];
+  if (!ws) throw new Error('no readable sheet');
+  const cellText = (c) => {
+    const v = c && c.value;
+    if (v == null) return '';
+    if (typeof v === 'object') return String(v.text || v.result || v.hyperlink || '').trim();
+    return String(v).trim();
+  };
+  const headers = [];
+  const hdr = ws.getRow(1);
+  hdr.eachCell({ includeEmpty: true }, (c, col) => { headers[col-1] = cellText(c); });
+  const rows = [];
+  for (let r = 2; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r); const arr = [];
+    for (let col = 1; col <= headers.length; col++) arr[col-1] = cellText(row.getCell(col));
+    if (arr.some(v => v !== '')) rows.push(arr);   // skip fully blank rows
+  }
+  return { headers, rows };
+}
+
+// Validate that the mandatory Name/Email/Phone columns exist and every data row
+// fills them. Returns { missingColumns, badRows, validCount, totalRows }.
+async function _validateStudentImport(file) {
+  const { headers, rows } = await _readStudentImportGrid(file);
+  const aliases = {
+    Name: ['name', 'student name', 'full name'],
+    Email: ['email', 'e-mail'],
+    Phone: ['phone', 'mobile', 'phone number', 'contact']
+  };
+  const norm = headers.map(h => String(h || '').trim().toLowerCase());
+  const idxOf = (key) => { for (let i = 0; i < norm.length; i++) if (aliases[key].includes(norm[i])) return i; return -1; };
+  const idx = { Name: idxOf('Name'), Email: idxOf('Email'), Phone: idxOf('Phone') };
+  const missingColumns = ['Name', 'Email', 'Phone'].filter(k => idx[k] === -1);
+  const badRows = [];
+  if (!missingColumns.length) {
+    rows.forEach((r, i) => {
+      const miss = [];
+      if (!String(r[idx.Name]  || '').trim()) miss.push('Name');
+      if (!String(r[idx.Email] || '').trim()) miss.push('Email');
+      if (!String(r[idx.Phone] || '').trim()) miss.push('Phone');
+      if (miss.length) badRows.push({ row: i + 2, missing: miss });   // +2: header is row 1
+    });
+  }
+  return { missingColumns, badRows, validCount: rows.length - badRows.length, totalRows: rows.length };
+}
+
 async function bulkImportStudents() {
   const fileInput = document.getElementById('bulk-students-file');
   if(!fileInput || !fileInput.files[0]) { toast('Please select a file','error'); return; }
+  const file = fileInput.files[0];
+
+  // ── Pre-flight validation (Name, Email, Phone are mandatory) ──────────────
+  let check;
+  try {
+    check = await _validateStudentImport(file);
+  } catch(e) {
+    await uiConfirm('Could not read the file: ' + e.message + '\n\nPlease make sure it is a valid .xlsx or .csv using the sample template, then try again.',
+      { title:'Import — File Error', okText:'OK', cancelText:'Close', danger:true });
+    return;
+  }
+  if (check.missingColumns.length) {
+    await uiConfirm('The file is missing required column' + (check.missingColumns.length>1?'s':'') + ': ' + check.missingColumns.join(', ') + '.\n\nName, Email and Phone are mandatory. Fee Plan, Admission Date and Parent Phone are optional.\n\nPlease add the missing column header' + (check.missingColumns.length>1?'s':'') + ' and try again.',
+      { title:'Import Blocked — Missing Columns', okText:'OK', cancelText:'Close', danger:true });
+    return;
+  }
+  if (!check.totalRows) {
+    await uiConfirm('The file has no data rows to import.', { title:'Nothing to Import', okText:'OK', cancelText:'Close', danger:true });
+    return;
+  }
+  if (check.badRows.length) {
+    const preview = check.badRows.slice(0,12).map(r => '  • Row ' + r.row + ' — missing ' + r.missing.join(', ')).join('\n');
+    const more = check.badRows.length > 12 ? '\n  …and ' + (check.badRows.length - 12) + ' more row(s).' : '';
+    const proceed = await uiConfirm(
+      check.badRows.length + ' of ' + check.totalRows + ' row(s) are missing a required field (Name, Email or Phone):\n\n' + preview + more +
+      '\n\nThese rows will be skipped. Import the ' + check.validCount + ' complete row(s) anyway?',
+      { title:'Some Rows Are Incomplete', okText:'Import ' + check.validCount + ' valid row' + (check.validCount===1?'':'s'), cancelText:'Cancel & fix file', danger:true });
+    if (!proceed) return;
+  }
+
   const btn = document.getElementById('bulk-students-btn');
   const resultEl = document.getElementById('bulk-students-result');
   if(btn){ btn.disabled=true; btn.textContent='Importing…'; }
@@ -13138,6 +13708,24 @@ function _collapseInstallmentChains(items) {
 }
 
 // Render one course/batch section (Info + Progress + Fee Installments + Recent Attendance)
+// Every course a student is enrolled in, read from their LIVE (non-cancelled)
+// invoices. Courses added later via Edit are extra invoices on the SAME student
+// record, so the single-record profile must aggregate them here (otherwise only
+// the newest invoice's course would show).
+function _liveCourseNames(s) {
+  const names = [], seen = new Set();
+  const push = n => { const k = String(n||'').trim(); if(k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); names.push(k); } };
+  (s.invoices||[]).forEach(inv => {
+    if(Number(inv.is_cancelled) === 1) return;
+    let items = null;
+    if(inv.course_items) { try { items = JSON.parse(inv.course_items); } catch(e) {} }
+    if(Array.isArray(items) && items.length) items.forEach(it => String(it && it.name || '').split('+').forEach(push));
+    else if(inv.course_name) String(inv.course_name).split('+').forEach(push);
+  });
+  if(!names.length && (s.enrolled_course || s.course_name)) push(s.enrolled_course || s.course_name);
+  return names;
+}
+
 function _renderStudentCourseSection(s, opts) {
   opts = opts || {};
   const pct = s.attendance_pct || 0;
@@ -13155,9 +13743,12 @@ function _renderStudentCourseSection(s, opts) {
     // is never mistaken for an active paid installment.
     if (Number(i.is_cancelled) === 1) {
       const reason = i.cancelled_reason ? String(i.cancelled_reason).replace(/</g,'&lt;').replace(/"/g,'&quot;') : 'Cancelled';
+      const voidRcptBtn = i.receipt_number
+        ? '<button class="btn btn-outline btn-sm" style="text-decoration:none" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>'
+        : '';
       return '<tr style="text-decoration:line-through;color:var(--gray-400)"><td>#'+i._displayNum+'</td><td>'+fmt(i.amount)+'</td><td>'+(i.due_date||'—')+'</td>'
         +'<td><span class="badge badge-red" style="text-decoration:none">VOID</span></td>'
-        +'<td style="text-decoration:none;color:var(--gray-400)" title="'+reason+'">Cancelled</td></tr>';
+        +'<td style="text-decoration:none;color:var(--gray-400)"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span title="'+reason+'">Cancelled</span>'+voidRcptBtn+'</div></td></tr>';
     }
     const receiptBtn = i.status === 'paid'
       ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>'
@@ -13174,6 +13765,46 @@ function _renderStudentCourseSection(s, opts) {
     '<tr><td>'+(a.date||'—')+'</td><td>'+(a.topic_covered||'—')+'</td>'
     +'<td><span class="badge '+(a.status==='present'?'badge-green':'badge-red')+'">'+a.status+'</span></td></tr>'
   ).join('');
+  // Audit trail: cancelled invoices and voided receipts for THIS record.
+  //
+  // WHY THIS BLOCK IS OPEN BY DEFAULT AND LABELLED PER DOCUMENT TYPE
+  // A voided RECEIPT is an installment, so it already appears inline in the Fee
+  // Installments table above as a struck-through VOID row. A cancelled INVOICE is
+  // not an installment, so it can never appear in that table — this block is its
+  // only home. When the block was collapsed behind one gray "Cancelled documents"
+  // line, that asymmetry read as "voided receipts show but cancelled invoices
+  // don't". So: counts are spelled out per type, the summary is styled as a red
+  // audit notice, and the block starts expanded whenever a cancelled invoice
+  // exists (receipt-only cases stay collapsed — they are already visible above).
+  const _cInvs = (s.invoices||[]).filter(v => Number(v.is_cancelled) === 1);
+  const _cInsts = (s.installments||[]).filter(v => Number(v.is_cancelled) === 1);
+  let cancelledBlock = '';
+  if (_cInvs.length || _cInsts.length) {
+    const invLines = _cInvs.map(v => {
+      const rsn = v.cancelled_reason ? String(v.cancelled_reason).replace(/</g,'&lt;').replace(/"/g,'&quot;') : 'Cancelled';
+      const revLbl = (Number(v.revision)>1) ? ' <span style="color:var(--gray-400)">Rev '+Number(v.revision)+'</span>' : '';
+      const num = String(v.invoice_number||'').replace(/'/g,"\\'");
+      return '<tr><td>'+(v.invoice_number||'--')+revLbl+'</td><td>'+fmt(v.total||0)+'</td><td style="color:var(--gray-400)" title="'+rsn+'">'+rsn+'</td>'
+        +'<td><button class="btn btn-outline btn-sm" onclick="openInvoice(\''+num+'\','+(Number(v.id)||0)+')">View Invoice</button></td></tr>';
+    }).join('');
+    const rcptLines = _cInsts.map(v => {
+      const rsn = v.cancelled_reason ? String(v.cancelled_reason).replace(/</g,'&lt;').replace(/"/g,'&quot;') : 'Cancelled';
+      const viewBtn = v.receipt_number
+        ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+v.id+')">View Receipt</button>'
+        : '<span style="color:var(--gray-400)">No receipt</span>';
+      const rcptLbl = v.receipt_number ? (' <span style="color:var(--gray-400)">'+String(v.receipt_number)+'</span>') : '';
+      return '<tr><td>#'+(v.installment_number||'--')+rcptLbl+'</td><td>'+fmt(v.amount||0)+'</td><td style="color:var(--gray-400)" title="'+rsn+'">'+rsn+'</td><td>'+viewBtn+'</td></tr>';
+    }).join('');
+    const _parts = [];
+    if (_cInvs.length) _parts.push(_cInvs.length + ' cancelled invoice' + (_cInvs.length>1?'s':''));
+    if (_cInsts.length) _parts.push(_cInsts.length + ' voided receipt' + (_cInsts.length>1?'s':''));
+    cancelledBlock = '<details'+(_cInvs.length?' open':'')+' style="margin-bottom:16px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;padding:10px 12px">'
+      + '<summary style="cursor:pointer;font-weight:700;font-size:13px;color:#b91c1c">\u26A0 Cancelled documents \u2014 '+_parts.join(', ')+'</summary>'
+      + '<div style="margin-top:8px">'
+      + (invLines ? '<div style="font-size:12px;margin-bottom:6px;color:#b91c1c;font-weight:600">Cancelled invoices</div><table style="width:100%;font-size:12px;margin-bottom:12px"><thead><tr><th style="text-align:left">Invoice</th><th style="text-align:left">Amount</th><th style="text-align:left">Reason</th><th style="text-align:left"></th></tr></thead><tbody>'+invLines+'</tbody></table>' : '')
+      + (rcptLines ? '<div style="font-size:12px;margin-bottom:6px;color:var(--gray-500)">Voided receipts / installments</div><table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left">#</th><th style="text-align:left">Amount</th><th style="text-align:left">Reason</th><th style="text-align:left"></th></tr></thead><tbody>'+rcptLines+'</tbody></table>' : '')
+      + '</div></details>';
+  }
   const header = opts.showHeader
     ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid var(--gray-100)">'
         +'<div style="font-weight:700;font-size:14px;color:var(--primary,#4f46e5)">'+(opts.index?opts.index+'. ':'')+(s.enrolled_course||s.course_name||'Course')+'</div>'
@@ -13186,7 +13817,7 @@ function _renderStudentCourseSection(s, opts) {
     +'<div style="background:var(--gray-50);padding:12px;border-radius:8px">'
     +'<div style="font-weight:700;color:var(--gray-500);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Course / Batch Info</div>'
     +(opts.hideId ? '' : '<p style="margin:4px 0"><strong>Student ID:</strong> '+(s.student_code||'--')+'</p>')
-    +'<p style="margin:4px 0"><strong>Course:</strong> '+(s.enrolled_course||s.course_name||'--')+'</p>'
+    +'<p style="margin:4px 0"><strong>Course'+(opts.courseLabel && opts.courseLabel.indexOf(',')>=0?'s':'')+':</strong> '+(opts.courseLabel||s.enrolled_course||s.course_name||'--')+'</p>'
     +'<p style="margin:4px 0"><strong>Batch:</strong> '+(s.batch_name||'<em>Not assigned</em>')+'</p>'
     +'<p style="margin:4px 0"><strong>Centre:</strong> '+(s.center_name||'--')+'</p>'
     +'<p style="margin:4px 0"><strong>Admitted:</strong> '+(s.admission_date||'--')+'</p>'
@@ -13201,6 +13832,7 @@ function _renderStudentCourseSection(s, opts) {
     +'</div>'
     +'</div>'
     +(instRows ? '<div style="margin-bottom:16px"><div style="font-weight:600;font-size:13px;margin-bottom:6px">Fee Installments</div><table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left">#</th><th style="text-align:left">Amount</th><th style="text-align:left">Due</th><th style="text-align:left">Status</th><th style="text-align:left">Documents</th></tr></thead><tbody>'+instRows+'</tbody></table></div>' : '')
+    +cancelledBlock
     +(attRows ? '<div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Recent Attendance</div><table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Topic</th><th style="text-align:left">Status</th></tr></thead><tbody>'+attRows+'</tbody></table></div>' : '')
     +'</div>';
 }
@@ -13260,7 +13892,19 @@ async function openStudentModalAPI(id) {
           +'</div>';
         html += records.map((r,idx) => _renderStudentCourseSection(r, {showHeader:true, index:idx+1, hideId:true})).join('');
       } else {
-        html = _renderStudentCourseSection(s, {showHeader:false});
+        html += '<div style="background:var(--gray-50);padding:12px;border-radius:8px;font-size:13px;margin-bottom:16px">'
+          +'<div style="font-weight:700;color:var(--gray-500);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Student Info</div>'
+          +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 20px">'
+          +'<p style="margin:4px 0"><strong>Name:</strong> '+(s.name||'--')+'</p>'
+          +'<p style="margin:4px 0"><strong>Student ID:</strong> '+(s.student_code||'--')+'</p>'
+          +'<p style="margin:4px 0"><strong>Email:</strong> '+(s.user_email||'--')+'</p>'
+          +'<p style="margin:4px 0"><strong>Phone:</strong> '+(s.phone||'--')+'</p>'
+          +'</div>'
+          +'</div>';
+        // A single student record can still hold several courses (extra invoices
+        // added via Edit). Show them all on the Course line instead of just one.
+        const liveCourses = _liveCourseNames(s);
+        html += _renderStudentCourseSection(s, {showHeader:false, courseLabel: liveCourses.join(', ')});
       }
       // Documents live on the student's account (shared across all course records).
       html += '<div style="border:1px solid var(--gray-200);border-radius:10px;padding:14px;margin-bottom:16px">'

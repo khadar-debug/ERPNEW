@@ -7,8 +7,12 @@
  *   • download endpoints (open in-browser + Save)  and
  *   • email attachments (invoice + receipt in one mail to the student).
  *
- * Chrome is expected at /usr/bin/google-chrome-stable (override with
- * env CHROME_PATH). No bundled Chromium download is required.
+ * FINDING CHROME
+ * puppeteer-core ships no browser, so a real Chrome must exist on the host. We
+ * probe the usual install locations instead of hard-coding one, because a single
+ * hard-coded path fails as a raw puppeteer "spawn ... ENOENT" that surfaces to
+ * the user as a JSON blob in the PDF tab with no hint about what to do. Set
+ * CHROME_PATH to override the probe.
  */
 
 const fs = require('fs');
@@ -16,7 +20,50 @@ const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { db } = require('./database');
 
-const CHROME_PATH = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/google-chrome-stable';
+// Ordered by preference: an explicit override first, then Google Chrome, then
+// distro Chromium, then a browser puppeteer downloaded into its own cache.
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  process.env.PUPPETEER_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/google-chrome',
+  '/opt/google/chrome/chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
+  // Windows dev machines
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+].filter(Boolean);
+
+// Anything puppeteer itself installed under ~/.cache/puppeteer/chrome/<build>/…
+function puppeteerCacheChrome() {
+  const found = [];
+  try {
+    const root = path.join(process.env.HOME || '/root', '.cache', 'puppeteer', 'chrome');
+    for (const build of fs.readdirSync(root)) {
+      for (const rel of [
+        ['chrome-linux64', 'chrome'],
+        ['chrome-linux', 'chrome'],
+        ['chrome-win64', 'chrome.exe']
+      ]) {
+        const p = path.join(root, build, ...rel);
+        if (fs.existsSync(p)) found.push(p);
+      }
+    }
+  } catch (e) { /* no cache dir — nothing to add */ }
+  return found;
+}
+
+let _chromePath;
+function chromePath() {
+  if (_chromePath !== undefined) return _chromePath;
+  for (const p of CHROME_CANDIDATES.concat(puppeteerCacheChrome())) {
+    try { fs.accessSync(p, fs.constants.X_OK); _chromePath = p; return p; } catch (e) { /* try next */ }
+  }
+  _chromePath = null;
+  return null;
+}
 
 // ─── Logo as a data URI (embedded so it renders without a live web request) ───
 let _logoDataUri = null;
@@ -33,34 +80,80 @@ function logoDataUri() {
 }
 
 // ─── Shared headless-Chrome instance (launched lazily, reused) ────────────────
+//
+// MEMORY: the app instance has under 1 GB of RAM, and Chrome wants 150–300 MB
+// per render. So renders are serialised (one page at a time, never concurrent)
+// and the whole browser is shut down after a short idle period to hand the
+// memory back. A PDF download is rare and a ~1 s cold start is cheaper than
+// carrying Chrome resident and risking the OOM killer taking out node.
+const IDLE_SHUTDOWN_MS = 60_000;
 let _browserPromise = null;
+let _idleTimer = null;
+
+function armIdleShutdown() {
+  if (_idleTimer) clearTimeout(_idleTimer);
+  _idleTimer = setTimeout(() => {
+    const p = _browserPromise;
+    _browserPromise = null;
+    _idleTimer = null;
+    if (p) p.then(b => b.close()).catch(() => {});
+  }, IDLE_SHUTDOWN_MS);
+  if (_idleTimer.unref) _idleTimer.unref(); // never hold the process open
+}
+
 async function getBrowser() {
   if (_browserPromise) {
     const b = await _browserPromise.catch(() => null);
     if (b && b.isConnected()) return b;
     _browserPromise = null;
   }
+  const exe = chromePath();
+  if (!exe) {
+    throw new Error(
+      'PDF generation is unavailable: no Chrome installed on the server. ' +
+      'Install it (Ubuntu: apt-get install -y google-chrome-stable from the Google repo, ' +
+      'or npx puppeteer browsers install chrome) or set CHROME_PATH to an existing binary.'
+    );
+  }
   _browserPromise = puppeteer.launch({
-    executablePath: CHROME_PATH,
+    executablePath: exe,
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none']
+    args: [
+      '--no-sandbox', '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',          // /dev/shm is tiny on EC2; use /tmp instead
+      '--font-render-hinting=none',
+      '--disable-gpu',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--mute-audio'
+    ]
   });
   return _browserPromise;
 }
 
+// One render at a time. Each call queues behind the previous one, so two people
+// clicking Download at the same moment cannot put two Chrome pages in memory.
+let _renderQueue = Promise.resolve();
 async function htmlToPdf(html) {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
-  try {
-    await page.setContent(html, { waitUntil: 'networkidle0' });
-    return await page.pdf({
-      format: 'A4',
-      printBackground: true,
-      margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' }
-    });
-  } finally {
-    await page.close().catch(() => {});
-  }
+  const run = async () => {
+    const browser = await getBrowser();
+    const page = await browser.newPage();
+    try {
+      await page.setContent(html, { waitUntil: 'networkidle0' });
+      return await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' }
+      });
+    } finally {
+      await page.close().catch(() => {});
+      armIdleShutdown();
+    }
+  };
+  const result = _renderQueue.then(run, run);
+  // Keep the chain alive regardless of this render's outcome.
+  _renderQueue = result.then(() => {}, () => {});
+  return result;
 }
 
 // ─── Small formatting helpers (mirror the client versions) ────────────────────
