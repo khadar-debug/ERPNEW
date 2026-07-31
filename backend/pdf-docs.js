@@ -374,12 +374,13 @@ async function getReceiptData(installmentId) {
   // combined course name and per-course fee items from the latest invoice.
   try {
     const inv = await db.prepare(
-      "SELECT course_name, course_items FROM invoices WHERE student_id=? ORDER BY id DESC LIMIT 1"
+      "SELECT invoice_number, course_name, course_items FROM invoices WHERE student_id=? ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1"
     ).get(row.student_id);
     if (inv) {
       if (!row.course_name && inv.course_name) row.course_name = inv.course_name;
       row.invoice_course_name = inv.course_name || null;
       row.course_items = inv.course_items || null;
+      row.invoice_number = inv.invoice_number || null;
     }
   } catch (e) { /* non-fatal: receipt still renders without the course list */ }
   return row;
@@ -434,17 +435,14 @@ function renderReceiptHtml(i) {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px">
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Received From</div><div style="font-weight:700;margin-top:2px">${esc(i.student_name || '--')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Student ID</div><div style="margin-top:2px">${esc(i.student_code || '--')}</div></div>
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Course</div><div style="margin-top:2px">${esc(courseDisplay)}</div></div>
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Batch</div><div style="margin-top:2px">${esc(i.batch_name || '--')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Center</div><div style="margin-top:2px">${esc(i.center_name || 'Rooman Technologies')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Contact</div><div style="margin-top:2px">${esc(i.student_phone || i.student_email || '--')}</div></div>
       </div>
     </div>
-    ${coursesBlock}
     <div style="padding:16px 20px;border-bottom:1px solid #e5e7eb;background:#fffef0">
       <div style="font-size:11px;font-weight:700;color:#1e1b4b;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">Payment Details</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;margin-bottom:14px">
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Installment</div><div style="margin-top:2px">#${esc(i.installment_number || '--')}</div></div>
+        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Invoice No</div><div style="margin-top:2px">${esc(i.invoice_number || '--')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Payment Mode</div><div style="margin-top:2px">${esc(mode.charAt(0).toUpperCase() + mode.slice(1))}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Reference No</div><div style="margin-top:2px">${esc(i.reference_number || '—')}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Payment Date</div><div style="margin-top:2px">${paidDate}</div></div>
@@ -456,10 +454,6 @@ function renderReceiptHtml(i) {
     </div>
     <div style="padding:10px 20px;border-bottom:1px solid #e5e7eb;font-size:12px;font-style:italic;color:#374151;background:#f9fafb">
       <strong>Amount in Words:</strong> ${amtWords} Rupees Only
-    </div>
-    <div style="padding:10px 20px;border-bottom:1px solid #e5e7eb;font-size:12px;color:#374151">
-      <strong>Total Paid:</strong> ₹${totalPaid.toLocaleString('en-IN')} &nbsp;·&nbsp;
-      ${instsLeft > 0 ? '<strong>Balance Remaining:</strong> ₹' + totalDue.toLocaleString('en-IN') + ' (' + instsLeft + ' installment' + (instsLeft > 1 ? 's' : '') + ' pending)' : '<strong style="color:#16a34a">✓ Fully Paid</strong>'}
     </div>
     <div style="padding:14px 20px;display:flex;justify-content:space-between;align-items:flex-end">
       <div style="font-size:11px;color:#6b7280;font-style:italic">This is a computer-generated receipt.<br>No physical signature required.</div>
