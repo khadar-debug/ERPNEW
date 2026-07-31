@@ -88,6 +88,27 @@ jobs:
 
       - run: CHECK=1 ./deploy-changes.sh
 
+  # ── infrastructure template ────────────────────────────────────────────────
+  # cfn-lint needs no AWS credentials, so the template is gated on every branch
+  # exactly like the application code. `validate-template` would be stronger but
+  # requires credentials in Actions; add it once a read-only CI role exists.
+  infra:
+    name: CloudFormation lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install cfn-lint
+
+      # Only the template we author. deployed-postgres-stack.yaml is a verbatim
+      # record of what is live, not something we control — linting it would fail
+      # the build over decisions already made in the account.
+      - run: cfn-lint infra/rooman-erp.cfn.yaml
+
   # ── container image ────────────────────────────────────────────────────────
   # Build only, never push: proves the image is still buildable on every branch
   # without publishing anything. deploy.yml owns pushing, from main only.

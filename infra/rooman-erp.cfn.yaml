@@ -1,0 +1,443 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  Rooman ERP (sahana-erp) — complete infrastructure: EC2 app host, RDS
+  PostgreSQL, S3 uploads bucket, security groups, instance role and Elastic IP.
+  Region ap-south-1 (Mumbai).
+
+  This supersedes the deployed stack "postgres", which covers only RDS + S3 + the
+  database security group and subnet group. The EC2 instance, its security group,
+  the EC2-SSM-Role instance profile and the Elastic IP were all created by hand
+  and belong to no stack. See infra/README.md before deploying — this template
+  will NOT apply cleanly to the live account without either importing the existing
+  resources or renaming them.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Network }
+        Parameters: [VpcId, AppSubnetId, DbSubnetIds, AdminCidrIp]
+      - Label: { default: Application host }
+        Parameters: [InstanceType, KeyPairName, UbuntuAmiId, RootVolumeSizeGb, EncryptRootVolume]
+      - Label: { default: Database }
+        Parameters: [DbInstanceIdentifier, DBMasterUsername, DBMasterPassword, DbInstanceClass, DbAllocatedStorage, DbEngineVersion, DbPubliclyAccessible]
+      - Label: { default: Storage }
+        Parameters: [S3BucketName, EnableS3Versioning]
+
+Parameters:
+  # ── Network ────────────────────────────────────────────────────────────────
+  # Everything currently lives in the account's DEFAULT VPC (vpc-0239196a) on
+  # default subnets, which is why there is no VPC/subnet/route-table resource
+  # here. Reproducing this stack in a fresh account means creating those first;
+  # a dedicated VPC would be the better long-term shape, but modelling one here
+  # would misrepresent what is actually running.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-0239196a
+    Description: VPC for all resources (currently the default VPC)
+
+  AppSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Default: subnet-2547f869
+    Description: Public subnet for the EC2 app host (currently ap-south-1b)
+
+  DbSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Default: subnet-2547f869,subnet-25135a4d
+    Description: >
+      At least two subnets in different AZs for the RDS subnet group. RDS
+      requires two even when MultiAZ is false.
+
+  AdminCidrIp:
+    Type: String
+    # Deliberately no default. The live security group allows SSH from
+    # 0.0.0.0/0 (and ::/0); that is the single easiest thing to fix here, and a
+    # default would let it be reproduced by accident. Supply your office/VPN CIDR.
+    Description: CIDR allowed to reach SSH (port 22). Use a specific address, never 0.0.0.0/0.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+    ConstraintDescription: Must be a valid IPv4 CIDR, e.g. 203.0.113.4/32
+
+  # ── Application host ───────────────────────────────────────────────────────
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    Description: Matches the live instance
+    AllowedValues: [t3.micro, t3.small, t3.medium, t4g.micro, t4g.small]
+
+  KeyPairName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: sahana
+    Description: >
+      EC2 key pair. NOTE: the private key for "sahana" is not on the deploy
+      machine — deploys use a separately generated key appended to the
+      instance's authorized_keys. See DEPLOY.md.
+
+  UbuntuAmiId:
+    # Resolved at deploy time from Canonical's public SSM parameter, so a new
+    # instance gets the currently patched image instead of a hardcoded ID that
+    # rots. The live instance is pinned to ami-01a00762f46d584a1
+    # (ubuntu-resolute-26.04-amd64-server-20260604).
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: SSM parameter path that resolves to the latest Ubuntu 26.04 AMI
+
+  RootVolumeSizeGb:
+    Type: Number
+    Default: 8
+    MinValue: 8
+    MaxValue: 100
+    Description: Root EBS volume size. Live is 8 GiB gp3 — small for an app that also holds uploads.
+
+  EncryptRootVolume:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Live root volume is NOT encrypted. Defaulting to true because encryption
+      cannot be added to an existing volume in place — only a replacement gets it.
+
+  # ── Database ───────────────────────────────────────────────────────────────
+  DbInstanceIdentifier:
+    Type: String
+    Default: sahana-erp-rds
+    Description: Must stay in sync with DB_HOST in .env
+
+  DBMasterUsername:
+    Type: String
+    Default: postgres
+    Description: Master username
+
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: >
+      Master password. Never stored in this template. For a real deployment
+      prefer ManageMasterUserPassword with Secrets Manager (see README).
+
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+    AllowedValues: [db.t4g.micro, db.t4g.small, db.t3.micro, db.t3.small]
+
+  DbAllocatedStorage:
+    Type: Number
+    Default: 20
+    MinValue: 20
+    MaxValue: 1000
+
+  DbEngineVersion:
+    Type: String
+    Default: '18.3'
+    Description: Live version. Note the app's global-bundle.pem must match the RDS CA in use.
+
+  DbPubliclyAccessible:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >
+      The deployed stack declares false but the LIVE instance is true — see the
+      drift section in README.md. Keep this false: the app reaches the database
+      from inside the VPC and needs no public endpoint.
+
+  # ── Storage ────────────────────────────────────────────────────────────────
+  S3BucketName:
+    Type: String
+    Default: sahana-erp-s3-bucket
+    Description: Must stay in sync with S3_BUCKET_NAME in .env
+
+  EnableS3Versioning:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Live bucket has versioning OFF. It holds user photos and documents, so an
+      overwrite or delete is currently unrecoverable. Defaulting to on.
+
+Conditions:
+  RootVolumeEncrypted: !Equals [!Ref EncryptRootVolume, 'true']
+  S3VersioningOn: !Equals [!Ref EnableS3Versioning, 'true']
+
+Resources:
+  # ── Security groups ────────────────────────────────────────────────────────
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      # Plain ASCII only: EC2 enforces a charset on group and rule descriptions
+      # that excludes en/em dashes, and rejects the whole call if one appears.
+      GroupDescription: sahana-erp app host - public HTTP/HTTPS, admin-only SSH
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        # nginx terminates TLS on the box and proxies to the app on :3000, so
+        # 3000 is deliberately NOT exposed here.
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: HTTP (nginx; redirects to HTTPS)
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS (nginx)
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AdminCidrIp
+          Description: SSH - restricted, unlike the live launch-wizard-22 group
+      SecurityGroupEgress:
+        # Unrestricted egress matches live and is needed: RDS, S3, SES/SMTP,
+        # the Gemini and WATI APIs, and apt/npm all go out from here.
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+          Description: All outbound
+      Tags:
+        - { Key: Name, Value: sahana-erp-app-sg }
+        - { Key: Application, Value: rooman-erp }
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow Postgres access from the sahana-erp app host only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        # The ONLY ingress rule. The live group has an extra 0.0.0.0/0 rule on
+        # 5432 (described "claude-sandbox-access") that exposes Postgres to the
+        # whole internet — see README.md. It is intentionally not reproduced.
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+          Description: Postgres from the app security group
+      Tags:
+        - { Key: Name, Value: sahana-erp-db-sg }
+        - { Key: Application, Value: rooman-erp }
+
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets for sahana-erp RDS instance
+      SubnetIds: !Ref DbSubnetIds
+      Tags:
+        - { Key: Name, Value: sahana-erp-db-subnet-group }
+        - { Key: Application, Value: rooman-erp }
+
+  # ── Database ───────────────────────────────────────────────────────────────
+  RdsInstance:
+    Type: AWS::RDS::DBInstance
+    Metadata:
+      cfn-lint:
+        config:
+          # W1011 wants a dynamic reference ({{resolve:secretsmanager:...}}) or
+          # ManageMasterUserPassword instead of a NoEcho parameter. Both are the
+          # better pattern and neither fits yet: the application reads
+          # DB_PASSWORD from .env on the instance and has no Secrets Manager
+          # integration, so switching the live database to a managed password
+          # would rotate it and take the app down. Suppressed knowingly, not
+          # overlooked — see the migration note in README.md.
+          ignore_checks: [W1011]
+    # Snapshot on delete, Retain on replace. Several properties below (storage
+    # type changes, engine major version) can trigger replacement, and losing
+    # the ERP database to a stack update is not a recoverable event.
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Retain
+    Properties:
+      DBInstanceIdentifier: !Ref DbInstanceIdentifier
+      Engine: postgres
+      EngineVersion: !Ref DbEngineVersion
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbAllocatedStorage
+      StorageType: gp3
+      DBName: erp
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      VPCSecurityGroups:
+        - !Ref DbSecurityGroup
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      PubliclyAccessible: !Ref DbPubliclyAccessible
+      MultiAZ: false
+      StorageEncrypted: true
+      DeletionProtection: true
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: '19:37-20:07'
+      PreferredMaintenanceWindow: 'fri:07:02-fri:07:32'
+      AutoMinorVersionUpgrade: true
+      # The app has no migration runner and applies schema changes by hand, so
+      # a surprise restart is more disruptive than usual. These windows match
+      # the live instance; keep them outside Indian business hours.
+      Tags:
+        - { Key: Name, Value: sahana-erp-rds }
+        - { Key: Application, Value: rooman-erp }
+
+  # ── Uploads bucket ─────────────────────────────────────────────────────────
+  S3Bucket:
+    Type: AWS::S3::Bucket
+    # Retain, not Delete: this holds student photos and documents. A stack
+    # delete must never take them with it.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref S3BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: !If [S3VersioningOn, Enabled, Suspended]
+      Tags:
+        - { Key: Name, Value: sahana-erp-s3-bucket }
+        - { Key: Application, Value: rooman-erp }
+
+  # ── Instance role ──────────────────────────────────────────────────────────
+  # The live EC2-SSM-Role carries ONLY AmazonSSMManagedInstanceCore — no S3
+  # permissions. So the application reaches S3 with a static IAM user's access
+  # key stored in .env on the box. This role grants scoped S3 access so those
+  # long-lived keys can be removed from disk; see README.md.
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Keeps ./scripts/ssm-run.sh working — it is the documented fallback
+        # when SSH is unavailable, and it is how the first deploy went out.
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: sahana-erp-s3-uploads
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${S3Bucket.Arn}/*'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt S3Bucket.Arn
+      Tags:
+        - { Key: Application, Value: rooman-erp }
+
+  AppInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref AppRole]
+
+  # ── Application host ───────────────────────────────────────────────────────
+  AppInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyPairName
+      SubnetId: !Ref AppSubnetId
+      SecurityGroupIds: [!Ref AppSecurityGroup]
+      IamInstanceProfile: !Ref AppInstanceProfile
+      Monitoring: false        # matches live; detailed monitoring costs extra
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref RootVolumeSizeGb
+            VolumeType: gp3
+            DeleteOnTermination: true
+            Encrypted: !If [RootVolumeEncrypted, true, false]
+      # UserData deliberately does NOT provision the app. deploy-aws.sh already
+      # installs Node 24, pm2 and nginx and is the tested path; duplicating it
+      # here would create two definitions that drift apart. This only gets the
+      # box to the point where that script can be fetched and run.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          apt-get update -y
+          apt-get install -y git curl unzip
+          # snap-based agent ships with the Ubuntu AMI; make sure it is running
+          # so ./scripts/ssm-run.sh works even if SSH never comes up.
+          snap start amazon-ssm-agent || systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent || true
+          cat > /etc/motd <<'EOF'
+          Rooman ERP host (provisioned by CloudFormation stack ${AWS::StackName}).
+          App is NOT installed yet. To provision:
+            git clone <repo> ~/rooman-erp && cd ~/rooman-erp
+            cp .env.example .env && $EDITOR .env      # DB_HOST comes from the stack outputs
+            ./deploy-aws.sh
+          See DEPLOY.md and CUTOVER.md.
+          EOF
+      Tags:
+        - { Key: Name, Value: sahana-erp }
+        - { Key: Application, Value: rooman-erp }
+
+  # ── Stable address ─────────────────────────────────────────────────────────
+  # hub.rooman.com resolves to this address. rooman.com is NOT in Route53 (the
+  # account hosts only rooman.net), so the DNS record itself cannot be managed
+  # here — it lives with whoever runs rooman.com's DNS, and must be repointed by
+  # hand if this EIP is ever reallocated.
+  AppElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: sahana-erp-eip }
+        - { Key: Application, Value: rooman-erp }
+
+  AppElasticIpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt AppElasticIp.AllocationId
+      InstanceId: !Ref AppInstance
+
+Outputs:
+  InstanceId:
+    Description: EC2 instance id (INSTANCE for ./scripts/ssm-run.sh)
+    Value: !Ref AppInstance
+
+  PublicIp:
+    Description: Elastic IP — point the hub.rooman.com A record here
+    Value: !Ref AppElasticIp
+
+  RdsEndpoint:
+    Description: DB_HOST
+    Value: !GetAtt RdsInstance.Endpoint.Address
+
+  RdsPort:
+    Description: DB_PORT
+    Value: !GetAtt RdsInstance.Endpoint.Port
+
+  RdsDatabaseName:
+    Description: DB_NAME
+    Value: erp
+
+  S3BucketNameOut:
+    Description: S3_BUCKET_NAME
+    Value: !Ref S3Bucket
+
+  S3BucketArn:
+    Description: Bucket ARN
+    Value: !GetAtt S3Bucket.Arn
+
+  AppRoleName:
+    Description: Instance role — grant further AWS access here rather than adding static keys to .env
+    Value: !Ref AppRole
+
+  EnvFragment:
+    Description: Paste into .env on the instance (password and API keys still needed)
+    Value: !Sub
+      - |
+        DB_HOST=${Addr}
+        DB_PORT=${Port}
+        DB_NAME=erp
+        DB_USER=${DBMasterUsername}
+        AWS_REGION=${AWS::Region}
+        S3_BUCKET_NAME=${Bucket}
+      - Addr: !GetAtt RdsInstance.Endpoint.Address
+        Port: !GetAtt RdsInstance.Endpoint.Port
+        Bucket: !Ref S3Bucket
