@@ -1,14 +1,37 @@
 name: Build and Deploy
 
+# WHY THE DEPLOY JOB IS BEHIND A MANUAL SWITCH
+# ------------------------------------------------------------------------------
+# Production does NOT run this image. pm2 runs `server.js` from the root of
+# /home/ubuntu/rooman-erp, serving the flat routes/ + public/ copy — files that
+# are not even tracked in this repo. See CUTOVER.md.
+#
+# So `docker compose up -d` on that box does not replace the running app. It
+# starts a SECOND app that tries to bind host port 3000, which pm2 already owns
+# (docker-compose.yml maps 3000:3000). Best case the container crash-loops on
+# EADDRINUSE; worse, it half-succeeds and two processes contend for the same RDS
+# database. Firing that automatically on every push to main is a bad trade.
+#
+# Until the cutover in CUTOVER.md is done, deploying is an explicit, deliberate
+# act: run the workflow by hand and tick `deploy`. Building and publishing the
+# image stays automatic — that part is safe and keeps the artifact fresh.
+
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Also deploy to EC2 (requires the cutover in CUTOVER.md to be complete)'
+        type: boolean
+        default: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/rooman-erp
 
 jobs:
   build:
+    name: Build and publish image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,26 +56,70 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   deploy:
+    name: Deploy to EC2
     needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
     runs-on: ubuntu-latest
+    # Attach required reviewers / branch restrictions to this environment in
+    # repo settings so a deploy cannot be triggered by anyone with push access.
+    environment: production
     permissions:
       packages: read
     steps:
+      # appleboy/ssh-action's error for an empty host is opaque ("missing server
+      # host"), and an unset secret is the single most likely failure in a repo
+      # that has just been moved. Say so plainly instead.
+      - name: Preflight — required secrets are set
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          USER: ${{ secrets.EC2_USER }}
+          KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          missing=""
+          [ -n "$HOST" ] || missing="$missing EC2_HOST"
+          [ -n "$USER" ] || missing="$missing EC2_USER"
+          [ -n "$KEY" ]  || missing="$missing EC2_SSH_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            echo "Secrets do not travel with the code — a repo moved to a new"
+            echo "remote starts with none. Add them under"
+            echo "Settings -> Secrets and variables -> Actions. See CUTOVER.md."
+            exit 1
+          fi
+
       - name: SSH and redeploy
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: GHCR_TOKEN,GHCR_ACTOR
+          envs: GHCR_TOKEN,GHCR_ACTOR,IMAGE
           script: |
+            set -euo pipefail
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
             cd ~/rooman-erp
             docker compose pull
             docker compose up -d
+            # Fail the deploy if the app is not answering, instead of reporting
+            # green because `up -d` returned. /api/health needs no auth and
+            # touches the database, so a 200 means the app is genuinely serving.
+            for i in $(seq 1 20); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/health || true)
+              [ "$code" = "200" ] && break
+              sleep 3
+            done
+            if [ "${code:-000}" != "200" ]; then
+              echo "Health check failed (last status ${code:-000}) — see: docker compose logs --tail=50"
+              docker compose logs --tail=50
+              exit 1
+            fi
+            echo "Healthy."
             docker image prune -f
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_ACTOR: ${{ github.actor }}
+          IMAGE: ${{ env.IMAGE }}

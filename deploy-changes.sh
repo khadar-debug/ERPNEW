@@ -4,6 +4,14 @@
 #
 #  Usage:  ./deploy-changes.sh              # deploy everything that differs
 #          DRY=1 ./deploy-changes.sh        # report differences, change nothing
+#          CHECK=1 ./deploy-changes.sh      # validate locally, never touch the network
+#
+#  CHECK=1 exists for CI. DRY=1 still connects (it needs the remote md5s to say
+#  what differs), so it cannot run on a GitHub runner that has no key to the
+#  instance. CHECK=1 validates only what is knowable locally — the MAP is
+#  well-formed, every local source exists, and every FLAT_SED substitution still
+#  matches — then exits before the first ssh. Those are the same assertions that
+#  would otherwise abort a real deploy halfway through.
 # ============================================================
 #
 #  WHY THIS IS CONTENT-BASED, NOT PATCH-BASED
@@ -39,6 +47,7 @@ KEY="${KEY:-$HOME/.ssh/sahana-erp}"
 HOST="${HOST:-ubuntu@hub.rooman.com}"
 APP_DIR="${APP_DIR:-/home/ubuntu/rooman-erp}"
 DRY="${DRY:-0}"
+CHECK="${CHECK:-0}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes"
 
@@ -103,10 +112,19 @@ flatten() {  # flatten <src> <dst> — rewrite nested upload paths to the flat l
   esac
 }
 
-echo "==> Target: $HOST:$APP_DIR"
-$SSH "$HOST" "test -f $APP_DIR/server.js" || {
-  echo "ERROR: cannot reach $HOST or $APP_DIR/server.js missing." >&2
-  echo "       Try:  $SSH $HOST 'ls ~'" >&2; exit 1; }
+if [ "$CHECK" = "1" ]; then
+  echo "==> CHECK=1: local validation only, no network"
+  # Every row must be exactly three tab-separated fields, or the read loop below
+  # would silently treat a malformed line as a path with an empty source.
+  printf '%s' "$MAP" | awk -F'\t' 'NF && NF!=3 {
+    printf "ERROR: MAP line %d has %d fields, expected 3: %s\n", NR, NF, $0 > "/dev/stderr"; bad=1
+  } END { exit bad }' || exit 1
+else
+  echo "==> Target: $HOST:$APP_DIR"
+  $SSH "$HOST" "test -f $APP_DIR/server.js" || {
+    echo "ERROR: cannot reach $HOST or $APP_DIR/server.js missing." >&2
+    echo "       Try:  $SSH $HOST 'ls ~'" >&2; exit 1; }
+fi
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
@@ -115,7 +133,10 @@ REMOTE_PATHS="$(printf '%s' "$MAP" | awk 'NF{printf "%s ", $1}')"
 # NB: md5sum exits non-zero if any listed file is absent (e.g. a brand-new file
 # like lib/base-url.js on first deploy). Tolerate that with `|| true` — a missing
 # remote file simply yields no md5, so it is correctly flagged as WILL UPDATE.
-REMOTE_MD5="$($SSH "$HOST" "cd $APP_DIR && md5sum $REMOTE_PATHS 2>/dev/null" || true)"
+# Under CHECK=1 there are no remote md5s, so every file reads as "not deployed";
+# that is fine because CHECK exits before anything is uploaded.
+if [ "$CHECK" = "1" ]; then REMOTE_MD5=""
+else REMOTE_MD5="$($SSH "$HOST" "cd $APP_DIR && md5sum $REMOTE_PATHS 2>/dev/null" || true)"; fi
 
 CHANGED=""
 while IFS=$'\t' read -r rpath lsrc flat; do
@@ -125,13 +146,39 @@ while IFS=$'\t' read -r rpath lsrc flat; do
   if [ "$flat" = "flat" ]; then flatten "$lsrc" "$TMP/$rpath"; else cp "$lsrc" "$TMP/$rpath"; fi
   want="$(md5sum "$TMP/$rpath" | cut -d' ' -f1)"
   have="$(printf '%s\n' "$REMOTE_MD5" | awk -v p="$rpath" '$2==p{print $1}')"
-  if [ "$want" = "$have" ]; then
+  if [ "$CHECK" = "1" ]; then
+    # flatten() has already asserted its substitutions; reaching here means the
+    # source exists and the flat copy still carries the required constants.
+    printf '   ok : %-30s <- %s%s\n' "$rpath" "$lsrc" \
+      "$([ "$flat" = "flat" ] && echo '  (flattened)' || true)"
+  elif [ "$want" = "$have" ]; then
     printf '   up to date : %s\n' "$rpath"
   else
     printf '   WILL UPDATE: %-30s %s -> %s\n' "$rpath" "${have:0:8}" "${want:0:8}"
     CHANGED="$CHANGED $rpath"
   fi
 done <<< "$(printf '%s' "$MAP")"
+
+if [ "$CHECK" = "1" ]; then
+  # Soft check, deliberately non-fatal. Adding a route to backend/ and forgetting
+  # the MAP entry means the deploy silently skips it — that has happened. But the
+  # set of files the running flat copy actually has is only knowable on the box,
+  # so an unlisted route is not provably a bug and must not fail the build.
+  # Once the flat layout is retired (see CUTOVER.md) this whole concern goes away.
+  unlisted=""
+  for f in $(git ls-files 'backend/routes/*.js' 2>/dev/null); do
+    printf '%s' "$MAP" | grep -qF "	$f	" || unlisted="$unlisted $(basename "$f")"
+  done
+  if [ -n "$unlisted" ]; then
+    echo
+    echo "NOTE: backend/routes files with no MAP entry — they will NOT be deployed:"
+    echo "     $unlisted"
+    echo "     Add a MAP row for any of these you have changed."
+  fi
+  echo
+  echo "==> CHECK passed: MAP well-formed, all sources present, all substitutions matched."
+  exit 0
+fi
 
 if [ -z "$CHANGED" ]; then echo "==> Already up to date — nothing to do."; exit 0; fi
 if [ "$DRY" = "1" ]; then echo "==> DRY=1, stopping without changes."; exit 0; fi

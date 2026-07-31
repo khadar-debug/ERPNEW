@@ -24,6 +24,44 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(morgan(IS_PROD ? 'combined' : 'dev'));
 
+// ── Health check ─────────────────────────────────────────────────────────────
+// Registered BEFORE the rate limiter and the audit middleware on purpose: a
+// monitor or a deploy loop polling every few seconds must not eat into the
+// /api/ request budget or fill the audit log with its own noise.
+//
+// It runs a real query instead of just returning 200. The app binds the port and
+// answers requests even when RDS is unreachable, so "Express is listening" and
+// "the app works" are different facts — and only the second one makes a deploy
+// safe to call successful. deploy-changes.sh had to approximate this by checking
+// that /api/auth/me returns 401, which proves only the former.
+//
+// No auth: a health probe cannot hold a credential. It therefore reveals nothing
+// beyond up/down — the underlying error is logged, not returned, in production.
+const HEALTH_TIMEOUT_MS = 5000;
+app.get('/api/health', async (req, res) => {
+  try {
+    // The pool has no connection timeout, so a host that accepts TCP but never
+    // completes a handshake would leave this pending forever and the probe would
+    // hang instead of reporting. A monitor needs an answer more than it needs
+    // the truth about which of the two failed, so bound it here. Deliberately
+    // scoped to the probe: raising it pool-wide would turn slow periods into
+    // failed writes elsewhere.
+    await Promise.race([
+      db.prepare('SELECT 1 AS ok').get(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`health query exceeded ${HEALTH_TIMEOUT_MS}ms`)), HEALTH_TIMEOUT_MS).unref()),
+    ]);
+    res.json({ status: 'ok', db: 'up', uptime: Math.round(process.uptime()) });
+  } catch (e) {
+    console.error('[health] database unreachable:', e.message);
+    res.status(503).json({
+      status: 'degraded',
+      db: 'down',
+      error: IS_PROD ? 'database unreachable' : e.message,
+    });
+  }
+});
+
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 500 });
 app.use('/api/', limiter);
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: { error: 'Too many login attempts' } });
