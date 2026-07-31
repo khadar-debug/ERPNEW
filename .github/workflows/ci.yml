@@ -1,0 +1,107 @@
+name: CI
+
+# Runs on EVERY branch, not just main. The deploy workflow is main-only, which
+# meant day-to-day work on `microservices` was never validated by anything —
+# the first check the code met was `node --check` on the production box, during
+# the deploy itself (see deploy-changes.sh "Verifying"). This moves those gates
+# to push time, where a failure costs nothing.
+on:
+  push:
+  pull_request:
+
+# A new push to the same branch makes the in-flight run obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── backend ────────────────────────────────────────────────────────────────
+  # There is no backend test suite yet, so the gate is what deploy-changes.sh
+  # already trusts: the lockfile resolves, and every file parses. That is a low
+  # bar but it is exactly the failure that currently reaches production before
+  # anyone notices it.
+  backend:
+    name: Backend — install + syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Syntax-check every backend .js
+        run: |
+          fail=0
+          # git ls-files, not a find: only tracked sources should gate the build.
+          while IFS= read -r f; do
+            node --check "$f" || { echo "::error file=$f::syntax error"; fail=1; }
+          done < <(git ls-files 'backend/*.js' 'backend/**/*.js')
+          exit $fail
+
+  # ── web app ────────────────────────────────────────────────────────────────
+  # frontend/web already ships lint, typecheck and Playwright scripts; nothing
+  # ran any of them. lint and typecheck are pure and fast, so they gate here.
+  # E2E is deliberately NOT here — it needs a live server and a disposable
+  # database (see CUTOVER.md).
+  web:
+    name: Web — lint + typecheck + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      # `npm run build` is `tsc -b && vite build` — the same command the
+      # Dockerfile's web stage runs, so a break here is a break in the image.
+      - run: npm run build
+
+  # ── deploy invariants ──────────────────────────────────────────────────────
+  # deploy-changes.sh rewrites four upload-path constants when it produces the
+  # flat copies, and aborts if a substitution stops matching. That abort used to
+  # be discoverable only mid-deploy, against production. CHECK=1 runs the same
+  # validation with no SSH and no remote side effects.
+  deploy-map:
+    name: Deploy map + flatten invariants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The soft check below diffs against the parent commit.
+          fetch-depth: 2
+
+      - run: CHECK=1 ./deploy-changes.sh
+
+  # ── container image ────────────────────────────────────────────────────────
+  # Build only, never push: proves the image is still buildable on every branch
+  # without publishing anything. deploy.yml owns pushing, from main only.
+  image:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

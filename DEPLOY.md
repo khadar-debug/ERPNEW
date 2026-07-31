@@ -1,202 +1,146 @@
-# Rooman ERP — Deployment Guide
+# Rooman ERP — Deployment
 
-## Option A: Run Locally (Test on your laptop)
+> The previous version of this file described a DigitalOcean droplet, SQLite and
+> `node seed.js`, and hardcoded a `C:\Users\Sahana\...` path. None of that is how
+> this system runs. It is replaced below. For where deployment is *going*, and
+> why it is shaped this awkwardly today, see [CUTOVER.md](CUTOVER.md).
 
-### Step 1 — Install Node.js
-Download from https://nodejs.org → choose "LTS" → install it.
+## What production actually is
 
-### Step 2 — Open Terminal
-- Windows: press `Win + R`, type `cmd`, press Enter
-- Mac: open Terminal app
+| | |
+|---|---|
+| Host | EC2 `sahana-erp` — `i-0fd5c7f32fc4bf271`, `ap-south-1` |
+| URL | https://hub.rooman.com (nginx → `localhost:3000`) |
+| Process manager | pm2, app name `rooman-erp` |
+| Entry point | **`server.js` at the root of `/home/ubuntu/rooman-erp`** |
+| Database | AWS RDS **PostgreSQL** (not SQLite) |
+| File storage | AWS S3, plus local `uploads/` |
+| Node | 24 (see [.nvmrc](.nvmrc)) |
 
-### Step 3 — Go to the ERP folder
+The public IP is **not** elastic — it has changed before (`65.1.106.140` →
+`3.111.103.4`). Always target the hostname, never an IP.
+
+## The two-copy trap — read this before deploying
+
+`/home/ubuntu/rooman-erp` contains **two copies of the application**:
+
 ```
-cd "C:\Users\Sahana\OneDrive\Documents\Claude\Projects\Student erp\rooman-erp"
+routes/ + public/ + server.js      <- what pm2 actually runs
+backend/ + frontend/legacy/        <- the restructured copy, NOT running
 ```
 
-### Step 4 — Install packages
+This repo contains only the second one. The flat copy exists **only on the
+instance** — nothing under `routes/`, `public/`, or a root `server.js` is tracked
+in git. Consequences:
+
+- **Editing `backend/` alone changes nothing users can see.**
+- The two copies are *not* byte-identical. Four upload-path constants genuinely
+  differ, and overwriting the flat copy with the nested one breaks photo,
+  document, and lead-attachment serving. [deploy-changes.sh](deploy-changes.sh)
+  reproduces those differences with `sed` and aborts if a substitution stops
+  matching.
+- A new backend file reaches production **only** if it is added to that script's
+  `MAP` table by hand.
+
+## Deploying
+
+```bash
+DRY=1 ./deploy-changes.sh     # show what differs, change nothing
+./deploy-changes.sh           # deploy
+CHECK=1 ./deploy-changes.sh   # validate locally, no network (this is what CI runs)
 ```
+
+The script is content-based, not patch-based: it builds the desired content for
+every mapped file, compares md5s, and uploads only what differs — so it is safe
+to re-run. It backs up to `backups/deploy-<timestamp>/`, runs `node --check` on
+every changed `.js`, restarts pm2, health-checks, and **rolls back automatically**
+if the app fails to come up.
+
+After deploying `index.html`, hard-refresh the browser (`Ctrl+Shift+R`) — it is
+cached client-side.
+
+### Access
+
+Deploys use `~/.ssh/sahana-erp`. The AWS key pair named `sahana` is a different
+key and is not on the deploy machine.
+
+If SSH is broken, the instance is SSM-managed:
+
+```bash
+./scripts/ssm-run.sh 'pm2 list'
+./scripts/ssm-run.sh -f some-script.sh
+```
+
+### Schema changes
+
+**There is no migration runner.** `backend/database.js` runs
+`CREATE TABLE IF NOT EXISTS` at every boot, which cannot add a column, rename
+one, or backfill data — so schema changes have been applied by hand:
+
+```bash
+psql "$DATABASE_URL" -f backend/migrations/NNNN_....sql
+```
+
+`deploy-changes.sh` ships code, never schema. Deploying a route that queries a
+column which does not exist yet gives a 500, not a failed deploy. Apply the
+migration **first**. See [backend/migrations/README.md](backend/migrations/README.md).
+
+## Running locally
+
+```bash
+cp .env.example .env      # then fill it in
 npm install
+npm start                 # http://localhost:3000
 ```
 
-### Step 5 — Create the database with sample data
-```
-node seed.js
-```
+`.env` is gitignored and is **not** in the repo — a fresh clone has none, and the
+app will not start without database credentials.
 
-### Step 6 — Start the server
-```
-npm start
-```
+To work on the React app in [frontend/web/](frontend/web/) with hot reload:
 
-### Step 7 — Open the ERP
-Open your browser and go to: **http://localhost:3000**
-
-Login credentials:
-| Role | Email | Password |
-|------|-------|----------|
-| Admin | admin@rooman.net | Admin@123 |
-| Coordinator | coord@rooman.net | Coord@123 |
-| Trainer | ravi@rooman.net | Trainer@123 |
-| Student | riya@rooman.net | Student@123 |
-
-To stop the server: press `Ctrl + C` in the terminal.
-
----
-
-## Option B: Deploy on a VPS (Live on the internet)
-
-### Recommended: DigitalOcean Droplet
-Cost: ~$6/month | Ubuntu 22.04 | 1 GB RAM
-
-### Step 1 — Create a Droplet
-1. Go to https://digitalocean.com → Create Droplet
-2. Choose Ubuntu 22.04, Basic plan, $6/mo
-3. Add your SSH key or use password login
-4. Note the droplet's IP address (e.g. 164.90.xxx.xxx)
-
-### Step 2 — Connect to the server
-```
-ssh root@YOUR_IP
+```bash
+cd frontend/web && npm install && npm run dev
 ```
 
-### Step 3 — Install Node.js
-```
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt-get install -y nodejs
-node --version
+It is served at `/app` in production, and only if `frontend/web/dist` exists —
+[backend/server.js](backend/server.js) skips those routes when it does not, so a
+missing build silently falls back to the legacy shell rather than erroring.
+
+### Do not point `run_uat.js` at production
+
+[backend/scripts/run_uat.js](backend/scripts/run_uat.js) is a useful end-to-end
+suite, but it **creates** batches, students, and leads using admin credentials.
+Run it only against a disposable database.
+
+## Health
+
+```bash
+curl https://hub.rooman.com/api/health
+# {"status":"ok","db":"up","uptime":1234}      200
+# {"status":"degraded","db":"down", ...}       503
 ```
 
-### Step 4 — Install PM2 (keeps the app running)
-```
-npm install -g pm2
-```
+Unauthenticated, exempt from the rate limiter and the audit log, and it runs a
+real query — so a 200 means the app can actually reach RDS, not merely that
+Express is listening.
 
-### Step 5 — Install nginx (web server / reverse proxy)
-```
-sudo apt install nginx -y
-sudo systemctl start nginx
-sudo systemctl enable nginx
-```
-
-### Step 6 — Upload your ERP files
-From your local computer, run:
-```
-scp -r "C:\Users\Sahana\OneDrive\Documents\Claude\Projects\Student erp\rooman-erp" root@YOUR_IP:/var/www/rooman-erp
-```
-
-### Step 7 — Install and seed on the server
-```
-cd /var/www/rooman-erp
-npm install
-node seed.js
-```
-
-### Step 8 — Start with PM2
-```
-pm2 start server.js --name rooman-erp
-pm2 save
-pm2 startup
-```
-
-### Step 9 — Configure nginx
-```
-sudo nano /etc/nginx/sites-available/rooman-erp
-```
-
-Paste this (replace YOUR_DOMAIN or use the IP):
-```nginx
-server {
-    listen 80;
-    server_name YOUR_DOMAIN_OR_IP;
-
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_cache_bypass $http_upgrade;
-    }
-}
-```
-
-Save: `Ctrl+X` → `Y` → Enter
-
-```
-sudo ln -s /etc/nginx/sites-available/rooman-erp /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl reload nginx
-```
-
-### Step 10 — Open the firewall
-```
-sudo ufw allow 'Nginx Full'
-sudo ufw allow ssh
-sudo ufw enable
-```
-
-Your ERP is now live at: **http://YOUR_IP**
-
----
-
-## Optional: Add a domain name + SSL (HTTPS)
-
-### Step 1 — Point your domain to the server IP
-In your domain registrar (GoDaddy / Namecheap etc.), add an A record:
-- Name: `erp` (or `@` for root)
-- Value: YOUR_IP
-
-### Step 2 — Install Certbot (free SSL)
-```
-sudo apt install certbot python3-certbot-nginx -y
-sudo certbot --nginx -d erp.yourdomain.com
-```
-
-Follow the prompts. Your site will now run on **https://erp.yourdomain.com**
-
-SSL auto-renews. Done.
-
----
-
-## Useful commands after deployment
+## Useful commands
 
 | Task | Command |
-|------|---------|
-| Check if app is running | `pm2 status` |
-| View live logs | `pm2 logs rooman-erp` |
-| Restart app | `pm2 restart rooman-erp` |
-| Update code & restart | `git pull && pm2 restart rooman-erp` |
-| Reset database | `node seed.js` (WARNING: clears all data) |
+|---|---|
+| Status | `pm2 list` |
+| Live logs | `pm2 logs rooman-erp` |
+| Restart | `pm2 restart rooman-erp --update-env` |
+| Roll back a deploy | `cp -rp backups/deploy-<stamp>/* . && pm2 restart rooman-erp` |
+| First-time provisioning | `./deploy-aws.sh` (run **on** the instance) |
 
----
+## CI/CD
 
-## Environment variables (optional, for production)
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every branch and PR:
+backend syntax, web lint/typecheck/build, the `deploy-changes.sh` invariants, and
+a Docker image build.
 
-Create a `.env` file in the rooman-erp folder:
-```
-JWT_SECRET=your-very-long-random-secret-here
-PORT=3000
-```
-
-Generate a secure secret:
-```
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
----
-
-## File locations on the server
-
-| Item | Path |
-|------|------|
-| App files | `/var/www/rooman-erp/` |
-| Database (SQLite) | `/var/www/rooman-erp/rooman_erp.db` |
-| nginx config | `/etc/nginx/sites-available/rooman-erp` |
-| PM2 logs | `~/.pm2/logs/` |
-
-**Backup the database regularly:**
-```
-cp /var/www/rooman-erp/rooman_erp.db /root/backups/rooman_erp_$(date +%Y%m%d).db
-```
+[.github/workflows/deploy.yml](.github/workflows/deploy.yml) builds and publishes
+the image on pushes to `main`. Its **deploy** job is behind a manual switch on
+purpose — production runs pm2, not this image, so `docker compose up -d` there
+would fight pm2 for port 3000. [CUTOVER.md](CUTOVER.md) is how that gets fixed.

@@ -16,6 +16,24 @@ const pool = new Pool({
   ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
 });
 
+// An IDLE pooled connection can die with no request in flight — RDS failover, a
+// maintenance reboot, an admin terminating backends. `pg` reports that as an
+// 'error' event on the pool, and an EventEmitter that emits 'error' with no
+// listener makes Node throw, which kills the process:
+//
+//     node:events:487  throw er; // Unhandled 'error' event
+//     error: terminating connection due to administrator command
+//
+// pm2 restarts the app, so this presented as an occasional unexplained blip
+// rather than as a crash. Every in-flight request still died with it, and a
+// database that stays unreachable turns it into a restart loop.
+//
+// Logging is the correct response: `pg` has already discarded the dead client,
+// and the next query opens a fresh one. There is nothing to recover by hand.
+pool.on('error', (err) => {
+  console.error('[db] idle client dropped (pool will reconnect):', err.message);
+});
+
 const placeholderCache = new Map();
 function translatePlaceholders(sql) {
   let cached = placeholderCache.get(sql);

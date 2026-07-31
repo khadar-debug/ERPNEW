@@ -1,9 +1,24 @@
 services:
   app:
-    # Replace OWNER with your GitHub username/org before deploying
-    image: ghcr.io/OWNER/rooman-erp:latest
+    # Published by .github/workflows/deploy.yml. The owner used to be the literal
+    # placeholder "OWNER", which meant `docker compose pull` could never have
+    # worked — it resolved to a repository that does not exist.
+    #
+    # Override to pin a specific build instead of :latest, e.g.
+    #   IMAGE=ghcr.io/rooman-itsd/rooman-erp:<sha> docker compose up -d
+    image: ${IMAGE:-ghcr.io/rooman-itsd/rooman-erp:latest}
     container_name: rooman-erp
     restart: unless-stopped
+    # .env is gitignored, so it must already exist on the host — a fresh clone
+    # has none and compose fails outright. Copy .env.example and fill it in.
     env_file: .env
     ports:
       - "3000:3000"
+    # /api/health runs a real query, so an unhealthy container means the app
+    # cannot reach RDS — not merely that it is still booting.
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
