@@ -75,6 +75,10 @@ routes/users.js	backend/routes/users.js	flat
 backend/routes/users.js	backend/routes/users.js	-
 routes/students.js	backend/routes/students.js	flat
 backend/routes/students.js	backend/routes/students.js	-
+routes/fees.js	backend/routes/fees.js	-
+backend/routes/fees.js	backend/routes/fees.js	-
+routes/reports.js	backend/routes/reports.js	-
+backend/routes/reports.js	backend/routes/reports.js	-
 pdf-docs.js	backend/pdf-docs.js	flat
 backend/pdf-docs.js	backend/pdf-docs.js	-
 public/index.html	frontend/legacy/index.html	-

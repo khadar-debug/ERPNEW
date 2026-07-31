@@ -387,6 +387,8 @@ router.get('/receipt/:id', async (req, res) => {
         b.name as batch_name, b.mode as batch_mode,
         co.name as course_name, co.duration_months,
         ctr.name as center_name,
+        (SELECT invoice_number FROM invoices WHERE student_id=i.student_id
+           ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1) as invoice_number,
         (SELECT SUM(amount) FROM installments WHERE student_id=i.student_id AND status='paid' AND COALESCE(is_cancelled,0)=0) as total_paid,
         (SELECT SUM(amount) FROM installments WHERE student_id=i.student_id AND status IN ('pending','overdue')) as total_due,
         (SELECT COUNT(*) FROM installments WHERE student_id=i.student_id AND status IN ('pending','overdue')) as installments_remaining
@@ -476,6 +478,51 @@ router.get('/payment-history', async (req, res) => {
     q += ' ORDER BY i.paid_date DESC LIMIT 200';
     const rows = await db.prepare(q).all(...params);
     res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /fees/all-invoices — every invoice, serial-wise by invoice number.
+// One row per invoice number (latest revision only, so revisions do not duplicate).
+router.get('/all-invoices', async (req, res) => {
+  try {
+    const params = [];
+    let scope = '';
+    const centerIds = await centerScopeIds(req.user);
+    if (centerIds) { scope = ' AND s.center_id IN (' + inClause(centerIds) + ')'; }
+    const q = `
+      SELECT * FROM (
+        SELECT DISTINCT ON (inv.invoice_number)
+          inv.invoice_number, inv.revision, inv.invoice_date, inv.due_date,
+          inv.total, inv.fee_plan, inv.course_name, inv.is_cancelled, inv.student_id,
+          u.name AS student_name, s.student_code, ctr.name AS center_name
+        FROM invoices inv
+        JOIN students s ON inv.student_id=s.id
+        JOIN users u ON s.user_id=u.id
+        LEFT JOIN centers ctr ON inv.center_id=ctr.id
+        WHERE 1=1${scope}
+        ORDER BY inv.invoice_number, inv.revision DESC
+      ) t ORDER BY t.invoice_number ASC`;
+    res.json(await db.prepare(q).all(...params));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /fees/all-receipts — every issued receipt, serial-wise by receipt number.
+// (paid installments that carry a receipt number, including VOID/refunded ones.)
+router.get('/all-receipts', async (req, res) => {
+  try {
+    const params = [];
+    let q = `SELECT i.id, i.receipt_number, i.installment_number, i.amount, i.paid_date,
+        i.payment_mode, i.reference_number, i.is_cancelled, i.is_refunded, i.student_id,
+        u.name AS student_name, s.student_code, ctr.name AS center_name
+      FROM installments i
+      JOIN students s ON i.student_id=s.id
+      JOIN users u ON s.user_id=u.id
+      LEFT JOIN centers ctr ON s.center_id=ctr.id
+      WHERE i.status='paid' AND i.receipt_number IS NOT NULL`;
+    const centerIds = await centerScopeIds(req.user);
+    if (centerIds) { q += ' AND s.center_id IN (' + inClause(centerIds) + ')'; }
+    q += ' ORDER BY i.receipt_number ASC';
+    res.json(await db.prepare(q).all(...params));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

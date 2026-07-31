@@ -297,4 +297,157 @@ router.get('/cert-pipeline', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// GET /reports/master-database — the wide "candidate-wise master" report: one row
+// per student record, joining identity + current batch + latest completed module +
+// course/fee + hours + installments (pivoted 1..5, with overflow) + status + certs.
+// Mirrors the uploaded "ERP Candidates wise" template. Respects centre scope.
+router.get('/master-database', async (req, res) => {
+  try {
+    // Keep pending→overdue status current so the fee-status column is accurate.
+    const today = new Date().toISOString().split('T')[0];
+    await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<?").run(today);
+
+    const params = [];
+    let scope = '';
+    const centerIds = await centerScopeIds(req.user);
+    if (centerIds) { scope = ' AND s.center_id IN (' + inClause(centerIds) + ')'; }
+
+    const rows = await db.prepare(`
+      SELECT
+        s.id AS student_id, s.student_code, s.admission_date, s.phone AS student_phone,
+        s.total_fee AS offered_fee, s.base_fee AS actual_fee, s.status AS student_status,
+        u.name AS student_name, u.email AS student_email,
+        ctr.name AS center_name,
+        cb.id AS cur_batch_id, cb.name AS cur_batch_name, cb.mode AS cur_mode,
+        cb.start_date AS cur_start, cb.end_date AS cur_end, cb.time_slot AS cur_time,
+        cb.hours_per_day AS cur_hpd, cb.total_sessions AS cur_total_sessions,
+        cco.name AS cur_course_name,
+        cfu.name AS cur_faculty,
+        (SELECT COUNT(*) FROM sessions WHERE batch_id=cb.id AND status='completed') AS cur_sessions_done,
+        comp.batch_id   AS comp_batch_id,
+        comp.batch_name AS comp_batch_name,
+        comp.mode       AS comp_mode,
+        comp.start_date AS comp_start,
+        comp.end_date   AS comp_end,
+        comp.course_name AS comp_course_name,
+        comp.faculty    AS comp_faculty,
+        (SELECT invoice_number FROM invoices WHERE student_id=s.id
+           ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1) AS invoice_number,
+        (SELECT COALESCE(SUM(amount),0) FROM installments
+           WHERE student_id=s.id AND status='paid' AND COALESCE(is_cancelled,0)=0) AS paid_amount,
+        (SELECT COALESCE(SUM(amount),0) FROM installments
+           WHERE student_id=s.id AND status IN ('pending','overdue')) AS pending_amount,
+        (SELECT COUNT(*) FROM installments WHERE student_id=s.id AND status='overdue') AS overdue_count,
+        (SELECT COUNT(*) FROM certificates WHERE student_id=s.id AND status='issued') AS certs_issued,
+        (SELECT COUNT(*) FROM enrollments WHERE student_id=s.id AND status='completed') AS modules_completed,
+        (SELECT COUNT(*) FROM enrollments WHERE student_id=s.id AND status='active') AS modules_active
+      FROM students s
+      JOIN users u ON s.user_id=u.id
+      LEFT JOIN centers ctr ON s.center_id=ctr.id
+      LEFT JOIN batches cb ON s.batch_id=cb.id
+      LEFT JOIN courses cco ON cb.course_id=cco.id
+      LEFT JOIN trainers ct ON cb.trainer_id=ct.id
+      LEFT JOIN users cfu ON ct.user_id=cfu.id
+      LEFT JOIN LATERAL (
+        SELECT e.batch_id, b2.name AS batch_name, b2.mode, b2.start_date, b2.end_date,
+               co2.name AS course_name, fu2.name AS faculty
+        FROM enrollments e
+        JOIN batches b2 ON e.batch_id=b2.id
+        LEFT JOIN courses co2 ON b2.course_id=co2.id
+        LEFT JOIN trainers tr2 ON b2.trainer_id=tr2.id
+        LEFT JOIN users fu2 ON tr2.user_id=fu2.id
+        WHERE e.student_id=s.id AND e.status='completed'
+        ORDER BY e.ended_date DESC NULLS LAST, e.id DESC
+        LIMIT 1
+      ) comp ON true
+      WHERE 1=1${scope}
+      ORDER BY ctr.name NULLS LAST, s.id`).all(...params);
+
+    // Pull every installment for the returned students in one query, then pivot
+    // 1..5 into fixed slots (template layout); anything beyond 5 goes to an overflow
+    // summary so no payment is ever dropped for students on longer plans.
+    const ids = rows.map(r => r.student_id);
+    const instByStudent = {};
+    if (ids.length) {
+      const insts = await db.prepare(
+        `SELECT student_id, installment_number, amount, due_date, paid_date, status,
+                receipt_number, reference_number, is_cancelled
+         FROM installments WHERE student_id IN (${inClause(ids)})
+         ORDER BY student_id, installment_number, id`).all();
+      for (const it of insts) {
+        (instByStudent[it.student_id] = instByStudent[it.student_id] || []).push(it);
+      }
+    }
+
+    const out = rows.map((r, idx) => {
+      const hpd = Number(r.cur_hpd || 0);
+      const totalHours = Math.round((Number(r.cur_total_sessions || 0)) * hpd);
+      const hrsDelivered = Math.round((Number(r.cur_sessions_done || 0)) * hpd);
+      const hrsPending = Math.max(0, totalHours - hrsDelivered);
+
+      // Fee status: OVERDUE if any overdue, NODUE if nothing pending, else DUE.
+      let feeStatus = 'DUE';
+      if (Number(r.overdue_count || 0) > 0) feeStatus = 'OVERDUE';
+      else if (Number(r.pending_amount || 0) <= 0) feeStatus = 'NODUE';
+
+      const insts = (instByStudent[r.student_id] || []).filter(i => Number(i.is_cancelled) !== 1);
+      const slot = {};
+      const receipts = [];
+      for (let n = 1; n <= 5; n++) {
+        const it = insts.find(i => Number(i.installment_number) === n);
+        slot['inst' + n + '_amt']  = it ? Number(it.amount || 0) : '';
+        slot['inst' + n + '_due']  = it ? (it.due_date || '') : '';
+        slot['inst' + n + '_recd'] = it ? (it.status === 'paid' ? Number(it.amount || 0) : 0) : '';
+        if (it && it.receipt_number) receipts.push(it.receipt_number);
+      }
+      const extra = insts.filter(i => Number(i.installment_number) > 5);
+      const extraSummary = extra.map(i =>
+        '#' + i.installment_number + ' ' + Number(i.amount || 0) +
+        ' due ' + (i.due_date || '-') + ' (' + (i.status || '') + ')').join(' | ');
+      extra.forEach(i => { if (i.receipt_number) receipts.push(i.receipt_number); });
+
+      return {
+        sl_no: idx + 1,
+        center: r.center_name || '',
+        admission_date: r.admission_date || '',
+        student_erp_id: r.student_code || '',
+        name: r.student_name || '',
+        contact: r.student_phone || '',
+        email: r.student_email || '',
+        cur_course: r.cur_course_name || '',
+        cur_faculty: r.cur_faculty || '',
+        cur_batch_id: r.cur_batch_id || '',
+        cur_mode: r.cur_mode || '',
+        cur_start: r.cur_start || '',
+        cur_end: r.cur_end || '',
+        comp_course: r.comp_course_name || '',
+        comp_faculty: r.comp_faculty || '',
+        comp_batch_id: r.comp_batch_id || '',
+        comp_mode: r.comp_mode || '',
+        comp_start: r.comp_start || '',
+        comp_end: r.comp_end || '',
+        invoice_number: r.invoice_number || '',
+        actual_fee: r.actual_fee != null ? Number(r.actual_fee) : '',
+        offered_fee: r.offered_fee != null ? Number(r.offered_fee) : '',
+        batch_timings: r.cur_time || '',
+        hours_per_day: hpd || '',
+        total_hours: totalHours || '',
+        hrs_delivered: hrsDelivered || '',
+        hrs_pending: hrsPending || '',
+        paid_amount: Number(r.paid_amount || 0),
+        pending_amount: Number(r.pending_amount || 0),
+        ...slot,
+        extra_installments: extraSummary,
+        receipt_numbers: receipts.join(', '),
+        fee_status: feeStatus,
+        modules_completed: Number(r.modules_completed || 0),
+        modules_active: Number(r.modules_active || 0),
+        certs_issued: Number(r.certs_issued || 0)
+      };
+    });
+
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 module.exports = router;

@@ -35,12 +35,15 @@ router.post('/bulk', requirePerm('edit_attendance'), async (req, res) => {
     const { session_id, records } = req.body;
     const session = await db.prepare('SELECT * FROM sessions WHERE id=?').get(session_id);
     if (!session) return res.status(404).json({ error: 'Session not found' });
-    // NOTE: no UNIQUE constraint exists on attendance(session_id,student_id), so this never
-    // actually triggers a "replace" in practice (same as the original SQLite behavior) —
-    // kept as a plain INSERT to preserve that exact behavior, including re-marking duplicates.
+    // Re-submitting attendance for a session must UPDATE, not append. There is no
+    // UNIQUE constraint on attendance(session_id,student_id), so a plain INSERT would
+    // create duplicate rows and inflate every count. We therefore clear this session's
+    // existing attendance inside the transaction and re-insert the submitted set,
+    // making submit idempotent (the trainer's submission is authoritative).
     const insert = db.prepare('INSERT INTO attendance (session_id,student_id,batch_id,status,mode,marked_by) VALUES (?,?,?,?,?,?)');
     await db.exec('BEGIN');
     try {
+      await db.prepare('DELETE FROM attendance WHERE session_id=?').run(session_id);
       for (const r of records) await insert.run(session_id, r.student_id, session.batch_id, r.status, r.mode || 'trainer', req.user.id);
       await db.exec('COMMIT');
     } catch (txErr) { await db.exec('ROLLBACK'); throw txErr; }

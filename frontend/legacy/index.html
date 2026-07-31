@@ -407,12 +407,16 @@
       </div>
     </div>
     <div id="att-student" class="tab-panel">
-      <div class="filters-row">
+      <div class="filters-row" style="align-items:center">
         <select class="form-control" id="att-batch-filter" onchange="filterStudentAtt()">
           <option value="">All Batches</option>
           <option>Python Fullstack A</option><option>Python Fullstack B</option>
           <option>Data Science B</option><option>Core Java A</option><option>Core Java C</option>
         </select>
+        <div style="margin-left:auto;display:flex;gap:8px">
+          <button class="btn btn-outline btn-sm" onclick="exportAttStudents('csv')" title="Download the shown students as a CSV file">&#11015; Export CSV</button>
+          <button class="btn btn-outline btn-sm" onclick="exportAttStudents('xlsx')" title="Download the shown students as an Excel file">&#11015; Export Excel</button>
+        </div>
       </div>
       <div class="card">
         <div class="table-wrap">
@@ -812,6 +816,8 @@
     <button class="tab-btn active" onclick="switchTab(this,'fees-tabs','fees-overdue');updateFeeCount()">Overdue</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-all');updateFeeCount()">All Installments</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-history');updateFeeCount()">Payment History</button>
+    <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-invoices');updateFeeCount()">All Invoices</button>
+    <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-receipts');updateFeeCount()">All Receipts</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-plans');updateFeeCount()">Fee Plans</button>
   </div>
   <div id="fees-tabs">
@@ -866,6 +872,26 @@
               <tr><td>Divya M</td><td>₹8,500</td><td>May 25</td><td>UPI</td><td>REF-004</td><td>Installment #1</td><td><button class="btn btn-outline btn-sm" onclick="openReceiptModal('Divya M','₹8,500','UPI','REF-004')">🧾 Receipt</button></td></tr>
               <tr><td>Meena R</td><td>₹4,500</td><td>Jun 9</td><td>UPI</td><td>REF-005</td><td>Installment #1</td><td><button class="btn btn-outline btn-sm" onclick="openReceiptModal('Meena R','₹4,500','UPI','REF-005')">🧾 Receipt</button></td></tr>
             </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div id="fees-invoices" class="tab-panel">
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Invoice No</th><th>Student</th><th>ID</th><th>Centre</th><th>Course</th><th>Plan</th><th>Amount</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div id="fees-receipts" class="tab-panel">
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Receipt No</th><th>Student</th><th>ID</th><th>Centre</th><th>Amount</th><th>Date</th><th>Mode</th><th>Reference</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody></tbody>
           </table>
         </div>
       </div>
@@ -1254,6 +1280,11 @@
 
   <!-- SUMMARY CARDS -->
   <div class="mis-grid" id="mis-cards-grid">
+    <div class="mis-card" onclick="toggleMisReport('mis-master-db')">
+      <div class="mis-card-title">&#128202; Master Database</div>
+      <div class="mis-stat" id="mis-stat-master-db">&#8212;</div>
+      <div class="mis-sub">Student-wise &bull; one row per student &bull; Click to expand</div>
+    </div>
     <div class="mis-card" onclick="toggleMisReport('mis-overdue')">
       <div class="mis-card-title">&#128178; Overdue Fees</div>
       <div class="mis-stat" id="mis-stat-overdue-fees">&#8212;</div>
@@ -1317,6 +1348,20 @@
   </div>
 
   <!-- EXPAND PANELS -->
+
+  <div id="mis-master-db" class="mis-expand">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <h3 style="font-size:15px;font-weight:700">Master Database &mdash; Student-wise</h3>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" onclick="exportMisCSV('mis-master-db-tbody','master-database-student-wise')">Export CSV (Excel)</button>
+        <button class="btn btn-outline btn-sm" onclick="collapseMis('mis-master-db')">Collapse &times;</button>
+      </div>
+    </div>
+    <p style="font-size:12px;color:var(--gray-500);margin-bottom:10px">One row per student: identity, current batch, latest completed module, fees &amp; installments, hours and certificates. Scroll sideways to see all columns; use Export CSV to open the full sheet in Excel.</p>
+    <div id="mis-master-db-body" style="overflow-x:auto">
+      <p style="font-size:13px;color:var(--gray-400);padding:16px">Loading&hellip;</p>
+    </div>
+  </div>
 
   <div id="mis-overdue" class="mis-expand">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
@@ -3150,6 +3195,19 @@
   </div>
 </div>
 
+<!-- Session Attendance (present students) Modal -->
+<div class="modal-overlay" id="modal-session-attendance">
+  <div class="modal-box">
+    <div class="modal-header"><h3 id="sa-title">Attendance</h3><button class="modal-close" onclick="closeModal('modal-session-attendance')">×</button></div>
+    <div class="modal-body" id="sa-body">
+      <div style="text-align:center;color:var(--gray-400);padding:20px">Loading…</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-session-attendance')">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- ===== LEADS MODALS ===== -->
 
 <!-- Lead Detail Modal -->
@@ -4562,6 +4620,100 @@ function filterStudentAtt() {
   });
 }
 
+// Export the "By Student" attendance table. Reads only the visible rows, so the
+// batch filter is respected, and matches exactly what's on screen. Format is the
+// user's choice: 'csv' or 'xlsx' (Excel via the lazy-loaded ExcelJS).
+async function exportAttStudents(format) {
+  const tbody = document.getElementById('att-student-table');
+  if (!tbody) { toast('No data to export', 'error'); return; }
+  const headers = [...tbody.closest('table').querySelectorAll('thead th')].map(th => th.textContent.trim());
+  const dataRows = [];
+  tbody.querySelectorAll('tr').forEach(row => {
+    if (row.style.display === 'none') return;             // respect the batch filter
+    const tds = [...row.querySelectorAll('td')];
+    if (tds.length !== headers.length) return;            // skip "Loading"/"No students" placeholder rows
+    dataRows.push(tds.map(td => td.textContent.trim()));
+  });
+  if (!dataRows.length) { toast('No student rows to export', 'error'); return; }
+
+  const sel = document.getElementById('att-batch-filter');
+  const scope = (sel && sel.value) ? sel.value : 'all-batches';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const base = 'attendance_' + scope.replace(/[^a-z0-9\-]+/gi, '-') + '_' + stamp;
+
+  const dl = (blob, fname) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = fname;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  if (format === 'xlsx') {
+    try {
+      const ExcelJS = await _loadExcelJS();
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Attendance');
+      ws.addRow(headers);
+      dataRows.forEach(r => ws.addRow(r));
+      ws.getRow(1).font = { bold: true };
+      ws.columns.forEach(c => { c.width = 18; });
+      const buf = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      dl(blob, base + '.xlsx');
+      toast('Exported ' + dataRows.length + ' students to Excel', 'success');
+    } catch (e) { toast('Excel export failed: ' + (e.message || e), 'error'); }
+  } else {
+    const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
+    const lines = [headers.map(esc).join(',')].concat(dataRows.map(r => r.map(esc).join(',')));
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    dl(blob, base + '.csv');
+    toast('Exported ' + dataRows.length + ' students to CSV', 'success');
+  }
+}
+
+// Clicking a batch row in the Attendance module's "By Batch" tab switches to the
+// "By Student" tab, filtered to that batch. Both tabs are already loaded, so no
+// data fetch is needed — just flip the tab, set the filter, and re-apply it.
+function openBatchStudents(batchName) {
+  const tabBtn = document.querySelector('.tab-btn[onclick*="att-student"]');
+  if (tabBtn && typeof switchTab === 'function') switchTab(tabBtn, 'att-tabs', 'att-student');
+  const sel = document.getElementById('att-batch-filter');
+  if (sel) {
+    if (batchName && ![].some.call(sel.options, o => o.value === batchName)) {
+      const opt = document.createElement('option');
+      opt.value = batchName; opt.textContent = batchName;
+      sel.appendChild(opt);
+    }
+    sel.value = batchName || '';
+    if (typeof filterStudentAtt === 'function') filterStudentAtt();
+  }
+}
+
+// Navigate from the MIS "Batch Attendance Overview" to the Attendance module,
+// pre-filtered to the clicked batch. loadAttendance() runs async via showPage(),
+// so we poll until its student table + batch filter are populated, then apply.
+function openBatchAttendance(batchName) {
+  showPage('attendance', document.querySelector('.nav-item[data-page="attendance"]'));
+  let tries = 0;
+  (function apply() {
+    const sel = document.getElementById('att-batch-filter');
+    const rows = document.querySelectorAll('#att-student-table tr');
+    const stillLoading = document.querySelector('#att-student-table tr td[colspan]');
+    const ready = sel && rows.length && !stillLoading;
+    if (!ready && tries++ < 40) { return setTimeout(apply, 100); }
+    if (!sel) return;
+    // Ensure the batch is a selectable option even if no students matched the name list
+    if (batchName && ![].some.call(sel.options, o => o.value === batchName)) {
+      const opt = document.createElement('option');
+      opt.value = batchName; opt.textContent = batchName;
+      sel.appendChild(opt);
+    }
+    sel.value = batchName || '';
+    if (typeof filterStudentAtt === 'function') filterStudentAtt();
+  })();
+}
+
 // ===== MARK ATTENDANCE =====
 const markAttStudents = {
   pfa:['Riya Sharma','Rakshit T','Kiran S','Ananya V','Preethi V','Sneha K'],
@@ -4591,14 +4743,45 @@ function setAtt(name, status) {
   if(status==='present') { pb.className='att-toggle-btn present'; ab.className='att-toggle-btn'; }
   else { pb.className='att-toggle-btn'; ab.className='att-toggle-btn absent'; }
 }
+// Cache of {start,end} date strings per batch id, so we can constrain the
+// Mark-Attendance date picker to the batch's own start_date..end_date window.
+let _markBatchRangeCache = {};
+async function _markBatchDateRange(batchId) {
+  if(_markBatchRangeCache[batchId]) return _markBatchRangeCache[batchId];
+  try {
+    const b = await api('GET', '/batches/' + batchId);
+    const range = { start: (b && (b.start_date||''))||'', end: (b && (b.end_date||''))||'' };
+    _markBatchRangeCache[batchId] = range;
+    return range;
+  } catch(e) { return { start:'', end:'' }; }
+}
 async function renderMarkAttAPI() {
   const batchId = (document.getElementById('mark-batch-sel')||{}).value||'';
-  const date    = (document.getElementById('mark-att-date')||{}).value||'';
+  const dateEl  = document.getElementById('mark-att-date');
+  const date    = (dateEl||{}).value||'';
   const list    = document.getElementById('mark-att-list');
   const submitBar = document.getElementById('mark-att-submit');
   if(!list) return;
+  // Constrain the date picker to the selected batch's period.
+  let range = { start:'', end:'' };
+  if(batchId) {
+    range = await _markBatchDateRange(batchId);
+    if(dateEl) {
+      if(range.start) dateEl.min = range.start; else dateEl.removeAttribute('min');
+      if(range.end)   dateEl.max = range.end;   else dateEl.removeAttribute('max');
+    }
+  }
   if(!batchId || !date) {
     list.innerHTML = '<p style="color:var(--gray-400);padding:12px">Select a batch and date above, then click Load Students.</p>';
+    if(submitBar) submitBar.style.display='none';
+    return;
+  }
+  // Reject dates outside the batch window (e.g. picking the 10th when the batch
+  // starts on the 13th). The native min/max blocks the spinner but a typed date
+  // can still slip through, so validate here too.
+  if((range.start && date < range.start) || (range.end && date > range.end)) {
+    list.innerHTML = '<p style="color:var(--danger);padding:12px">This date is outside the batch period ('
+      + (range.start||'?') + ' to ' + (range.end||'?') + '). Please pick a date within the batch schedule.</p>';
     if(submitBar) submitBar.style.display='none';
     return;
   }
@@ -4671,6 +4854,12 @@ async function submitAttendanceAPI() {
   const batchId = (document.getElementById('mark-batch-sel')||{}).value||'';
   const date    = (document.getElementById('mark-att-date')||{}).value||'';
   if(!batchId||!date) { toast('Select batch and date','error'); return; }
+  // Defense: never save attendance for a date outside the batch window.
+  const range = await _markBatchDateRange(batchId);
+  if((range.start && date < range.start) || (range.end && date > range.end)) {
+    toast('Date is outside the batch period ('+(range.start||'?')+' to '+(range.end||'?')+')','error');
+    return;
+  }
   const rows = document.querySelectorAll('[id^="mark-row-"]');
   if(!rows.length) { toast('No students loaded','error'); return; }
   // Find or create session
@@ -5283,9 +5472,51 @@ function collapseMis(id) {
   if(activeMis===id) activeMis=null;
 }
 
+// Column config for the Master Database report — shared by the table renderer and
+// (via the rendered thead/tbody) the CSV export. Order matches the ERP Candidates template.
+var _masterCols = [
+  ['Sl No','sl_no'], ['Center','center'], ['Date of Admission','admission_date'],
+  ['Student ERP ID','student_erp_id'], ['Name','name'], ['Contact Number','contact'], ['Mail ID','email'],
+  ['Ongoing Course / Module','cur_course'], ['Faculty','cur_faculty'], ['ERP Batch ID','cur_batch_id'],
+  ['Mode','cur_mode'], ['Start Date','cur_start'], ['Expected End Date','cur_end'],
+  ['Completed Module Course','comp_course'], ['Completed Faculty','comp_faculty'], ['Completed Batch ID','comp_batch_id'],
+  ['Completed Mode','comp_mode'], ['Completed Start','comp_start'], ['Completed End','comp_end'],
+  ['Invoice Number','invoice_number'], ['Actual Course Fee','actual_fee'], ['Offered Course Fee','offered_fee'],
+  ['Batch Timings','batch_timings'], ['Hrs / Day','hours_per_day'], ['Course Duration (Total Hrs)','total_hours'],
+  ['Hrs Delivered','hrs_delivered'], ['Hrs Pending','hrs_pending'],
+  ['Total Paid','paid_amount'], ['Total Pending','pending_amount'],
+  ['1st Inst Amt','inst1_amt'], ['1st Inst Due','inst1_due'], ['1st Inst Received','inst1_recd'],
+  ['2nd Inst Amt','inst2_amt'], ['2nd Inst Due','inst2_due'], ['2nd Inst Received','inst2_recd'],
+  ['3rd Inst Amt','inst3_amt'], ['3rd Inst Due','inst3_due'], ['3rd Inst Received','inst3_recd'],
+  ['4th Inst Amt','inst4_amt'], ['4th Inst Due','inst4_due'], ['4th Inst Received','inst4_recd'],
+  ['5th Inst Amt','inst5_amt'], ['5th Inst Due','inst5_due'], ['5th Inst Received','inst5_recd'],
+  ['Additional Installments','extra_installments'], ['Receipt Number(s)','receipt_numbers'],
+  ['Fee Status','fee_status'], ['Modules Completed','modules_completed'], ['Modules Active','modules_active'],
+  ['Certificates Issued','certs_issued']
+];
+function _mdEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
 async function loadMisPanel(id) {
   try {
-    if(id==='mis-overdue') {
+    if(id==='mis-master-db') {
+      const rows = await api('GET','/reports/master-database');
+      const body = document.getElementById('mis-master-db-body');
+      if(!body) return;
+      const thead = '<thead><tr style="background:var(--gray-50)">'
+        + _masterCols.map(c=>'<th style="padding:8px;text-align:left;white-space:nowrap;font-size:12px">'+_mdEsc(c[0])+'</th>').join('')
+        + '</tr></thead>';
+      const tbody = '<tbody id="mis-master-db-tbody">'
+        + (rows.map(r=>'<tr>'+_masterCols.map(c=>{
+            const fs = c[1]==='fee_status';
+            const col = fs ? (r.fee_status==='OVERDUE'?'var(--danger)':r.fee_status==='NODUE'?'var(--success)':'var(--warning)') : '';
+            const style = 'padding:7px 8px;white-space:nowrap;font-size:12px'+(fs?';font-weight:600;color:'+col:'');
+            return '<td style="'+style+'">'+_mdEsc(r[c[1]])+'</td>';
+          }).join('')+'</tr>').join('')
+          || '<tr><td colspan="'+_masterCols.length+'" style="padding:16px;text-align:center;color:var(--gray-400)">No students</td></tr>')
+        + '</tbody>';
+      body.innerHTML = '<table style="border-collapse:collapse;font-size:12px;min-width:100%">'+thead+tbody+'</table>';
+    }
+    else if(id==='mis-overdue') {
       const rows = await api('GET','/reports/fees-overdue');
       const tb=document.getElementById('mis-overdue-tbody'), sum=document.getElementById('mis-overdue-summary');
       if(sum) sum.textContent=rows.length+' overdue installment'+(rows.length!==1?'s':'')+' totalling '+fmt(rows.reduce((s,r)=>s+(r.amount||0),0));
@@ -5316,9 +5547,20 @@ async function loadMisPanel(id) {
         +'</tbody></table>';
     }
     else if(id==='mis-att-overview') {
-      const batches=await api('GET','/reports/batch-completion');
+      const batches=await api('GET','/attendance/stats');
       const tb=document.getElementById('mis-att-tbody');
-      if(tb) tb.innerHTML=batches.map(b=>'<tr><td><strong>'+(b.name||'--')+'</strong></td><td>'+(b.student_count||0)+'</td><td>'+(b.sessions_done||0)+'</td><td>—</td><td><span style="font-size:11px;color:var(--gray-400)">See Attendance module for per-student detail</span></td></tr>').join('')||'<tr><td colspan="5" style="padding:16px;text-align:center;color:var(--gray-400)">No data</td></tr>';
+      if(tb) tb.innerHTML=batches.map(b=>{
+        const done=Number(b.sessions_done||0);
+        const bn=(b.batch_name||'').replace(/'/g,"\\'");
+        // No completed sessions yet -> attendance % is not meaningful, show a dash
+        const pctCell = done>0
+          ? '<span style="color:'+attColor(b.attendance_pct)+';font-weight:600">'+b.attendance_pct+'%</span>'
+          : '<span style="color:var(--gray-400)">--</span>';
+        const visualCell = done>0
+          ? '<div class="progress-bar" style="width:120px"><div class="progress-fill '+progressClass(b.attendance_pct)+'" style="width:'+b.attendance_pct+'%"></div></div>'
+          : '<span style="font-size:11px;color:var(--gray-400)">No sessions conducted yet</span>';
+        return '<tr style="cursor:pointer" onclick="openBatchAttendance(\''+bn+'\')" title="Click to view per-student attendance for this batch"><td><strong>'+(b.batch_name||'--')+'</strong></td><td>'+(b.student_count||0)+'</td><td>'+done+'</td><td>'+pctCell+'</td><td>'+visualCell+'</td></tr>';
+      }).join('')||'<tr><td colspan="5" style="padding:16px;text-align:center;color:var(--gray-400)">No data</td></tr>';
     }
     else if(id==='mis-at-risk') {
       const risk=await api('GET','/reports/at-risk');
@@ -5725,8 +5967,6 @@ async function openReceiptByInstallmentId(id) {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px">
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Received From</div><div style="font-weight:700;margin-top:2px">${i.student_name||'--'}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Student ID</div><div style="margin-top:2px">${i.student_code||'--'}</div></div>
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Course</div><div style="margin-top:2px">${i.course_name||'--'}</div></div>
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Batch</div><div style="margin-top:2px">${i.batch_name||'--'}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Center</div><div style="margin-top:2px">${i.center_name||'Rooman Technologies'}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Contact</div><div style="margin-top:2px">${i.student_phone||i.student_email||'--'}</div></div>
       </div>
@@ -5734,7 +5974,7 @@ async function openReceiptByInstallmentId(id) {
     <div style="padding:16px 20px;border-bottom:1px solid #e5e7eb;background:#fffef0">
       <div style="font-size:11px;font-weight:700;color:#1e1b4b;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">Payment Details</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;margin-bottom:14px">
-        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Installment</div><div style="margin-top:2px">#${i.installment_number||'--'}</div></div>
+        <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Invoice No</div><div style="margin-top:2px">${i.invoice_number||'--'}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Payment Mode</div><div style="margin-top:2px">${(i.payment_mode||'cash').charAt(0).toUpperCase()+(i.payment_mode||'cash').slice(1)}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Reference No</div><div style="margin-top:2px">${i.reference_number||'—'}</div></div>
         <div><div style="font-size:11px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:0.5px">Payment Date</div><div style="margin-top:2px">${paidDate}</div></div>
@@ -5746,10 +5986,6 @@ async function openReceiptByInstallmentId(id) {
     </div>
     <div style="padding:10px 20px;border-bottom:1px solid #e5e7eb;font-size:12px;font-style:italic;color:#374151;background:#f9fafb">
       <strong>Amount in Words:</strong> ${amtWords} Rupees Only
-    </div>
-    <div style="padding:10px 20px;border-bottom:1px solid #e5e7eb;font-size:12px;color:#374151">
-      <strong>Total Paid:</strong> ₹${totalPaid.toLocaleString('en-IN')} &nbsp;·&nbsp;
-      ${instsLeft > 0 ? '<strong>Balance Remaining:</strong> ₹' + totalDue.toLocaleString('en-IN') + ' (' + instsLeft + ' installment' + (instsLeft>1?'s':'') + ' pending)' : '<strong style="color:#16a34a">✓ Fully Paid</strong>'}
     </div>
     <div style="padding:14px 20px;display:flex;justify-content:space-between;align-items:flex-end">
       <div style="font-size:11px;color:#6b7280;font-style:italic">This is a computer-generated receipt.<br>No physical signature required.</div>
@@ -9015,7 +9251,7 @@ async function loadAttendance() {
     const batchTbody = document.querySelector('#att-batch tbody');
     if(batchTbody) {
       batchTbody.innerHTML = stats.map(b =>
-        '<tr><td><strong>' + b.batch_name + '</strong></td><td>' + (b.sessions_done||0) + '/' + (b.total_sessions||0) + '</td><td>' + b.attendance_pct + '%</td><td><div class="progress-bar" style="width:120px"><div class="progress-fill ' + progressClass(b.attendance_pct) + '" style="width:' + b.attendance_pct + '%"></div></div></td></tr>'
+        '<tr style="cursor:pointer" title="Click to view this batch\'s students" onclick="openBatchStudents(\'' + (b.batch_name||'').replace(/'/g,"\\'") + '\')"><td><strong>' + b.batch_name + '</strong></td><td>' + (b.sessions_done||0) + '/' + (b.total_sessions||0) + '</td><td>' + b.attendance_pct + '%</td><td><div class="progress-bar" style="width:120px"><div class="progress-fill ' + progressClass(b.attendance_pct) + '" style="width:' + b.attendance_pct + '%"></div></div></td></tr>'
       ).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--gray-400);padding:16px">No data</td></tr>';
     }
 
@@ -9054,52 +9290,10 @@ async function loadAttendance() {
   } catch(e) { toast('Attendance: ' + e.message, 'error'); }
 }
 
-async function renderMarkAttAPI() {
-  const batchId = document.getElementById('mark-batch-sel').value;
-  if(!batchId) return;
-  try {
-    const batch = await api('GET', '/batches/' + batchId);
-    const students = batch.students || [];
-    _attStudents[batchId] = students;
-    const list = document.getElementById('mark-att-list');
-    if(!list) return;
-    list.innerHTML = students.map(s =>
-      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--gray-50);border-radius:8px"><span style="font-size:13px;font-weight:500">' + s.name + '</span><div class="att-toggle"><button class="att-toggle-btn present" id="attbtn-' + s.id + '-p" onclick="setAttAPI(' + s.id + ',\'present\')">Present</button><button class="att-toggle-btn" id="attbtn-' + s.id + '-a" onclick="setAttAPI(' + s.id + ',\'absent\')">Absent</button></div></div>'
-    ).join('') || '<div style="text-align:center;color:var(--gray-400);padding:16px">No students in batch</div>';
-  } catch(e) { toast('Error loading students: ' + e.message, 'error'); }
-}
-
-function setAttAPI(id, status) {
-  const pb = document.getElementById('attbtn-' + id + '-p');
-  const ab = document.getElementById('attbtn-' + id + '-a');
-  if(pb) pb.className = 'att-toggle-btn' + (status==='present' ? ' present' : '');
-  if(ab) ab.className = 'att-toggle-btn' + (status==='absent' ? ' absent' : '');
-}
-
-async function submitAttendanceAPI() {
-  const batchId = document.getElementById('mark-batch-sel').value;
-  const dateEl = document.querySelector('#att-mark input[type=date]');
-  const date = dateEl?.value || new Date().toISOString().split('T')[0];
-  if(!batchId) { toast('Please select a batch', 'error'); return; }
-  try {
-    const sessions = await api('GET', '/sessions?batch_id=' + batchId + '&date=' + date);
-    let sessionId = sessions.length > 0 ? sessions[0].id : null;
-    if(!sessionId) {
-      const sess = await api('POST', '/sessions', { batch_id: parseInt(batchId), date, start_time: '09:00', end_time: '10:00', topic_covered: 'Session', session_number: 1 });
-      sessionId = sess.id;
-    }
-    const students = _attStudents[batchId] || [];
-    if(students.length === 0) { toast('No students found', 'error'); return; }
-    const records = students.map(s => {
-      const pb = document.getElementById('attbtn-' + s.id + '-p');
-      const status = pb && pb.classList.contains('present') ? 'present' : 'absent';
-      return { student_id: s.id, status };
-    });
-    const res = await api('POST', '/attendance/bulk', { session_id: sessionId, records });
-    toast('Attendance marked -- ' + (res.present||0) + '/' + (res.total||records.length) + ' present. ' + (res.whatsapp_sent||0) + ' parent alerts sent.', 'success');
-    loadAttendance();
-  } catch(e) { toast('Error submitting attendance: ' + e.message, 'error'); }
-}
+// NOTE: mark-attendance render/submit logic lives earlier in this file
+// (renderMarkAttAPI / setAttToggle / submitAttendanceAPI near the attendance
+// helpers). The older duplicate implementation that used to live here was
+// removed because it overrode the complete version and hid the Submit button.
 
 // ===================================================
 // SESSIONS
@@ -9135,10 +9329,44 @@ function renderSessionRows(sessions) {
       const attTotal = Number(s.attendance_total || 0);
       const attPresent = Number(s.attendance_present || 0);
       const attDisplay = attTotal > 0
-        ? '<span title="' + attPresent + ' present of ' + attTotal + ' marked" style="font-weight:600">' + attPresent + '/' + attTotal + '</span>'
+        ? '<span onclick="openSessionAttendanceAPI(' + s.id + ',\'' + (s.session_number||'') + '\',\'' + (s.date||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\')" title="Click to view present students" style="font-weight:600;color:var(--primary);cursor:pointer;text-decoration:underline">' + attPresent + '/' + attTotal + '</span>'
         : '--';
       return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
+}
+
+// Clicking the present/total figure in the Sessions table opens a card listing
+// the students marked present for that session.
+async function openSessionAttendanceAPI(sessionId, sessionNumber, date, batchName) {
+  const titleEl = document.getElementById('sa-title');
+  const bodyEl = document.getElementById('sa-body');
+  if (titleEl) titleEl.textContent = 'Present — Session #' + (sessionNumber || '') + ' · ' + (batchName || '');
+  if (bodyEl) bodyEl.innerHTML = '<div style="text-align:center;color:var(--gray-400);padding:20px">Loading…</div>';
+  openModal('modal-session-attendance');
+  try {
+    const rows = await api('GET', '/attendance?session_id=' + encodeURIComponent(sessionId));
+    const present = rows.filter(r => r.status === 'present');
+    const absent = rows.filter(r => r.status !== 'present');
+    if (!bodyEl) return;
+    const esc = t => (t == null ? '' : String(t)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    let html = '<div style="font-size:12px;color:var(--gray-500);margin-bottom:12px">' + esc(date || '') + ' · '
+      + present.length + ' present' + (rows.length ? ' of ' + rows.length + ' marked' : '') + '</div>';
+    if (present.length) {
+      html += '<div style="display:flex;flex-direction:column;gap:8px">' + present.map((r, i) =>
+        '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--gray-50);border-radius:8px">'
+        + '<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#d1fae5;color:#065f46;font-size:11px;font-weight:700">' + (i + 1) + '</span>'
+        + '<span style="font-weight:500">' + esc(r.student_name || '--') + '</span></div>'
+      ).join('') + '</div>';
+    } else {
+      html += '<div style="text-align:center;color:var(--gray-400);padding:20px">No students were marked present for this session.</div>';
+    }
+    if (absent.length) {
+      html += '<div style="font-size:11px;color:var(--gray-400);margin-top:12px">' + absent.length + ' marked absent/other</div>';
+    }
+    bodyEl.innerHTML = html;
+  } catch (e) {
+    if (bodyEl) bodyEl.innerHTML = '<div style="text-align:center;color:var(--danger);padding:20px">Could not load attendance: ' + (e.message || e) + '</div>';
+  }
 }
 
 async function deleteSessionAPI(sessionId, sessionNumber, date, batchName) {
@@ -12087,7 +12315,7 @@ function renderInvoiceViewer(cfg) {
       + '<div style="font-size:12px;opacity:.8;margin-top:6px">'+(inv.center_name||'Rooman Technologies')+(inv.center_city?', '+inv.center_city:'')+(inv.center_state?', '+inv.center_state:'')+'</div>'
       + '<div style="font-size:12px;opacity:.8;margin-top:2px">www.rooman.net &nbsp;|&nbsp; accounts@rooman.net</div></div>'
       + '<div style="text-align:right"><div style="font-size:24px;font-weight:800;letter-spacing:3px">INVOICE</div>'
-      + '<div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>'+inv.invoice_number+'</b>'+(Number(inv.revision)>1?' <span style="opacity:.9">(Rev '+Number(inv.revision)+')</span>':'')+'</div>'
+      + '<div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>'+inv.invoice_number+'</b></div>'
       + '<div style="font-size:12px;opacity:.85">Date: '+fmtDate(inv.invoice_date)+'</div>'
       + '<div style="font-size:12px;opacity:.85">Due: '+fmtDate(inv.due_date)+'</div></div></div>'
       + '<div style="padding:18px 26px;border-bottom:1px solid #e5e7eb"><div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Bill To</div>'
@@ -12108,7 +12336,6 @@ function renderInvoiceViewer(cfg) {
       + '<div style="padding:0 26px 18px"><table style="font-size:13px;width:auto;margin-left:auto">'
       + '<tr><td style="padding:5px 14px 5px 0;color:#374151">Total Payable</td><td style="padding:5px 0;text-align:right;font-weight:600">'+rup(inv.total)+'</td></tr>'
       + '<tr><td style="padding:5px 14px 5px 0;color:#16a34a">Total Paid (valid)</td><td style="padding:5px 0;text-align:right;font-weight:600;color:#16a34a">'+rup(_amtPaid)+'</td></tr>'
-      + cancelledPayRow
       + '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 14px 5px 0;font-weight:800;color:#1e1b4b">Balance Due</td><td style="padding:6px 0 5px;text-align:right;font-weight:800;color:#4f46e5">'+rup(Math.max(0,Number(inv.total||0)-_amtPaid))+'</td></tr>'
       + '</table></div>'
       + '<div style="padding:12px 26px;background:#f9fafb;border-top:1px solid #e5e7eb;font-size:11px;color:#6b7280;font-style:italic">This is a computer-generated invoice and does not require a physical signature.</div>'
@@ -14029,20 +14256,24 @@ function feeSearchInput(){ renderFeeTables(); }
 function feeMatchSearch(i, term){
   if(!term) return true;
   return (String(i.student_name||'').toLowerCase().indexOf(term) !== -1)
-      || (String(i.student_code||'').toLowerCase().indexOf(term) !== -1);
+      || (String(i.student_code||'').toLowerCase().indexOf(term) !== -1)
+      || (String(i.invoice_number||'').toLowerCase().indexOf(term) !== -1)
+      || (String(i.receipt_number||'').toLowerCase().indexOf(term) !== -1);
 }
 
 async function loadFees() {
   try {
     await loadFeeDropdowns();
     const qs = feeFilterQuery();
-    const [summary, overdue, all, history] = await Promise.all([
+    const [summary, overdue, all, history, invoices, receipts] = await Promise.all([
       api('GET','/fees/summary').catch(()=>({})),
       api('GET','/fees/overdue'+qs).catch(()=>[]),
       api('GET','/fees/installments'+qs).catch(()=>[]),
-      api('GET','/fees/payment-history'+qs).catch(()=>[])
+      api('GET','/fees/payment-history'+qs).catch(()=>[]),
+      api('GET','/fees/all-invoices').catch(()=>[]),
+      api('GET','/fees/all-receipts').catch(()=>[])
     ]);
-    _feesRaw = { overdue: overdue||[], all: all||[], history: history||[] };
+    _feesRaw = { overdue: overdue||[], all: all||[], history: history||[], invoices: invoices||[], receipts: receipts||[] };
 
     // KPI cards (portfolio totals, not affected by filters)
     const kpis = document.querySelectorAll('#page-fees .kpi-card');
@@ -14061,6 +14292,8 @@ function renderFeeTables(){
   const overdue = (_feesRaw.overdue||[]).filter(i=>feeMatchSearch(i,term));
   const all = (_feesRaw.all||[]).filter(i=>feeMatchSearch(i,term));
   const history = (_feesRaw.history||[]).filter(i=>feeMatchSearch(i,term));
+  const invoices = (_feesRaw.invoices||[]).filter(i=>feeMatchSearch(i,term));
+  const receipts = (_feesRaw.receipts||[]).filter(i=>feeMatchSearch(i,term));
 
   // Overdue table
   const odTb = document.querySelector('#fees-overdue tbody');
@@ -14144,21 +14377,50 @@ function renderFeeTables(){
       +'<td style="white-space:nowrap"><div style="display:flex;gap:6px;flex-wrap:wrap">'+actions+'</div></td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No payment history</td></tr>';
 
-  updateFeeCount(overdue.length, all.length, history.length);
+  // All Invoices — serial-wise by invoice number.
+  const invTb = document.querySelector('#fees-invoices tbody');
+  if(invTb) invTb.innerHTML = invoices.map(v => {
+    const voided = Number(v.is_cancelled) === 1;
+    const rowStyle = voided ? ' style="text-decoration:line-through;color:#9ca3af"' : '';
+    const statusCell = voided
+      ? '<span class="badge badge-red" style="text-decoration:none">VOID</span>'
+      : '<span class="badge badge-green">Active</span>';
+    const viewBtn = '<button class="btn btn-outline btn-sm" style="text-decoration:none" onclick="openInvoiceByStudentId('+v.student_id+')">View</button>';
+    return '<tr'+rowStyle+'><td><strong>'+(v.invoice_number||'--')+'</strong></td><td>'+(v.student_name||'--')+'</td><td>'+(v.student_code||'--')+'</td><td>'+(v.center_name||'--')+'</td><td>'+(v.course_name||'--')+'</td><td>'+(v.fee_plan||'--')+'</td><td>'+fmt(v.total)+'</td><td>'+((v.invoice_date||'--').toString().slice(0,10))+'</td><td>'+statusCell+'</td><td>'+viewBtn+'</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:16px">No invoices</td></tr>';
+
+  // All Receipts — serial-wise by receipt number.
+  const recTb = document.querySelector('#fees-receipts tbody');
+  if(recTb) recTb.innerHTML = receipts.map(r => {
+    const voided = Number(r.is_cancelled) === 1;
+    const refunded = Number(r.is_refunded) === 1;
+    const rowStyle = voided ? ' style="text-decoration:line-through;color:#9ca3af"' : '';
+    const statusCell = voided
+      ? '<span class="badge badge-red" style="text-decoration:none">VOID</span>'
+      : (refunded ? '<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d">REFUNDED</span>' : '<span class="badge badge-green">Paid</span>');
+    const viewBtn = '<button class="btn btn-outline btn-sm" style="text-decoration:none" onclick="openReceiptByInstallmentId('+r.id+')">View</button>';
+    return '<tr'+rowStyle+'><td><strong>'+(r.receipt_number||'--')+'</strong></td><td>'+(r.student_name||'--')+'</td><td>'+(r.student_code||'--')+'</td><td>'+(r.center_name||'--')+'</td><td>'+fmt(r.amount)+'</td><td>'+((r.paid_date||'--').toString().slice(0,10))+'</td><td>'+(r.payment_mode||'--')+'</td><td>'+(r.reference_number||'--')+'</td><td>'+statusCell+'</td><td>'+viewBtn+'</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:16px">No receipts</td></tr>';
+
+  updateFeeCount(overdue.length, all.length, history.length, invoices.length, receipts.length);
 }
 
 // Show a "N results" line for whichever tab is active.
-function updateFeeCount(od, all, hi){
+function updateFeeCount(od, all, hi, inv, rec){
   const el = document.getElementById('fee-f-count');
   if(!el) return;
   const term = _feeVal('fee-f-search').toLowerCase();
   if(typeof od === 'undefined') od = (_feesRaw.overdue||[]).filter(i=>feeMatchSearch(i,term)).length;
   if(typeof all === 'undefined') all = (_feesRaw.all||[]).filter(i=>feeMatchSearch(i,term)).length;
   if(typeof hi === 'undefined') hi = (_feesRaw.history||[]).filter(i=>feeMatchSearch(i,term)).length;
+  if(typeof inv === 'undefined') inv = (_feesRaw.invoices||[]).filter(i=>feeMatchSearch(i,term)).length;
+  if(typeof rec === 'undefined') rec = (_feesRaw.receipts||[]).filter(i=>feeMatchSearch(i,term)).length;
   let n = 0, label = '';
   if(document.getElementById('fees-overdue') && document.getElementById('fees-overdue').classList.contains('active')) { n = od; label = 'overdue installment'; }
   else if(document.getElementById('fees-all') && document.getElementById('fees-all').classList.contains('active')) { n = all; label = 'installment'; }
   else if(document.getElementById('fees-history') && document.getElementById('fees-history').classList.contains('active')) { n = hi; label = 'payment'; }
+  else if(document.getElementById('fees-invoices') && document.getElementById('fees-invoices').classList.contains('active')) { n = inv; label = 'invoice'; }
+  else if(document.getElementById('fees-receipts') && document.getElementById('fees-receipts').classList.contains('active')) { n = rec; label = 'receipt'; }
   else { el.textContent = ''; return; }
   el.textContent = n + ' ' + label + (n===1?'':'s') + ' shown';
 }
@@ -16625,6 +16887,9 @@ async function loadMIS() {
       const active=eff.filter(t=>t.sessions_conducted>0).length;
       setText('mis-stat-trainer-eff', active+'/'+eff.length+' active');
     }).catch(()=>{});
+    api('GET','/reports/master-database').then(rows=>{
+      setText('mis-stat-master-db', rows.length+' students');
+    }).catch(()=>{ setText('mis-stat-master-db','--'); });
 
     // Re-load any panel that was open before refresh
     if(activeMis) loadMisPanel(activeMis);
