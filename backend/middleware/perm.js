@@ -116,6 +116,13 @@ DEFAULTS['export_reports'] = [...STAFF_ROLES];
 DEFAULTS['edit_attendance'] = ['admin', 'coordinator', 'trainer'];
 DEFAULTS['delete_batches']  = ['admin', 'coordinator'];
 
+// Fee & invoice ACTIONS (record payment / receipt, cancel, revise, edit installment,
+// edit payment details, cancel/reissue invoice) are now enforced by requirePerm('edit_fees').
+// Keep the DEFAULT at the original hard-coded access (admin + HO Manager 'coordinator')
+// so no role silently gains fee-editing until an admin ticks its "Edit Fees & Invoices"
+// box in Settings. (Destructive refund + hard-delete stay admin-only in the routes.)
+DEFAULTS['edit_fees'] = ['admin', 'coordinator'];
+
 // Support tickets are a universal channel: EVERY role (including the student and
 // parent portal roles) may raise a ticket and view their own. So view/create for
 // tickets default to all roles, overriding the staff-only default set above.

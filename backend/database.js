@@ -371,6 +371,16 @@ async function initDb() {
     // Editable schedule fields for UNPAID installments (amount/due date live on the row; these add an optional discount + free-text note).
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS discount REAL DEFAULT 0",
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS notes TEXT",
+    // Link each installment (and thus its receipt) to the SPECIFIC invoice it belongs to,
+    // so a receipt shows the invoice for the course actually paid — not merely the student
+    // record's latest invoice. New installments are stamped at creation; legacy rows are
+    // backfilled ONLY where the student record has exactly one invoice (unambiguous).
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS invoice_id INTEGER REFERENCES invoices(id)",
+    `UPDATE installments SET invoice_id = (
+        SELECT MIN(inv.id) FROM invoices inv WHERE inv.student_id = installments.student_id
+      )
+      WHERE invoice_id IS NULL
+        AND (SELECT COUNT(*) FROM invoices inv2 WHERE inv2.student_id = installments.student_id) = 1`,
     // Cancel & Reissue invoices: financial docs are never deleted, only voided and reissued.
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_cancelled INTEGER DEFAULT 0",
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancelled_reason TEXT",
@@ -736,6 +746,24 @@ async function initDb() {
       body TEXT,
       sent_by INTEGER,
       sent_by_email TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+
+    // Central log of EVERY email dispatched via notifications.sendEmail(), so the
+    // admin "Sent Mails" page has a single source of truth. Written on both success
+    // and failure (status = 'sent' | 'failed'). Logging is best-effort and must never
+    // break mail delivery. `module` is a free-text tag of what triggered the send.
+    `CREATE TABLE IF NOT EXISTS sent_emails (
+      id SERIAL PRIMARY KEY,
+      to_email TEXT,
+      cc TEXT,
+      bcc TEXT,
+      subject TEXT,
+      body TEXT,
+      status TEXT DEFAULT 'sent',
+      message_id TEXT,
+      error TEXT,
+      module TEXT,
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
 

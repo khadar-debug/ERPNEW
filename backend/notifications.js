@@ -6,6 +6,12 @@
 
 const nodemailer = require('nodemailer');
 const { db } = require('./database');
+// Raw pool (NOT the request/transaction-scoped `db`): the Sent Mails log must be
+// written on its own autocommit connection so it persists even when the calling
+// request is inside a BEGIN/COMMIT block (invoice creation, user onboarding, …).
+// Using the request's transaction client here loses the row — by the time this
+// fire-and-forget insert runs, that client is often already committed/released.
+const { pool } = require('./db-adapter');
 
 // ─── CONFIG (set these in .env) ───────────────────────────────────────────────
 const WATI_API_URL   = process.env.WATI_API_URL   || '';  // e.g. https://live-mt-server.wati.io/12345
@@ -142,7 +148,7 @@ async function sendWhatsAppText(phone, text) {
 // `attachments` is an optional nodemailer attachments array
 // (e.g. [{ filename, content: <Buffer>, contentType }]) — used to send
 // invoice/receipt PDFs alongside the message body.
-async function sendEmail(to, subject, html, attachments) {
+async function sendEmail(to, subject, html, attachments, opts) {
   const t = getTransporter();
   if (!t) {
     console.log(`[Email SKIPPED] ${subject} → ${to}${attachments && attachments.length ? ` (+${attachments.length} attachment(s))` : ''}`);
@@ -151,12 +157,43 @@ async function sendEmail(to, subject, html, attachments) {
   try {
     const msg = { from: EMAIL_FROM, to, subject, html };
     if (attachments && attachments.length) msg.attachments = attachments;
+    if (opts && opts.cc) msg.cc = opts.cc;
+    if (opts && opts.bcc) msg.bcc = opts.bcc;
+    if (opts && opts.replyTo) msg.replyTo = opts.replyTo;
     const info = await t.sendMail(msg);
-    console.log(`[Email] ${subject} → ${to}: ${info.messageId}${attachments && attachments.length ? ` (+${attachments.length} attachment(s))` : ''}`);
+    console.log(`[Email] ${subject} → ${to}${opts && opts.cc ? ` (cc ${opts.cc})` : ''}: ${info.messageId}${attachments && attachments.length ? ` (+${attachments.length} attachment(s))` : ''}`);
+    await logSentEmail({ to, opts, subject, html, status: 'sent', messageId: info && info.messageId });
     return info;
   } catch (e) {
     console.error(`[Email ERROR] ${subject} → ${to}:`, e.message);
+    await logSentEmail({ to, opts, subject, html, status: 'failed', error: e.message });
     return { error: e.message };
+  }
+}
+
+// Best-effort central logging of every dispatched email into `sent_emails`, so
+// the admin "Sent Mails" page has one source of truth. Awaited (so it completes
+// before the connection can be reclaimed) but wrapped so a logging failure can
+// NEVER break mail delivery. Writes via the raw pool — see the require() note
+// above — so it is independent of any request transaction. `opts.module` is an
+// optional free-text tag of what triggered the send.
+async function logSentEmail({ to, opts, subject, html, status, messageId, error }) {
+  try {
+    const cc  = opts && opts.cc  ? String(opts.cc)  : null;
+    const bcc = opts && opts.bcc ? String(opts.bcc) : null;
+    const mod = opts && opts.module ? String(opts.module) : null;
+    await pool.query(
+      `INSERT INTO sent_emails (to_email, cc, bcc, subject, body, status, message_id, error, module)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        to == null ? null : String(to), cc, bcc,
+        subject == null ? null : String(subject),
+        html == null ? null : String(html),
+        status || 'sent', messageId || null, error || null, mod,
+      ]
+    );
+  } catch (e) {
+    console.error('[sent_emails log ERROR]', e.message);
   }
 }
 

@@ -240,14 +240,16 @@ function renderInvoiceHtml(inv) {
     const cancelled = Number(i.is_cancelled) === 1;
     const strike = cancelled ? 'text-decoration:line-through;color:#9ca3af;' : '';
     const statusCell = cancelled ? '<span style="color:#dc2626;font-weight:700">VOID</span>' : esc(i.status || 'pending');
+    const rcptCell = (i.status === 'paid' && i.receipt_number) ? `<span style="color:#4f46e5;font-weight:600">${esc(i.receipt_number)}</span>` : '<span style="color:#9ca3af">—</span>';
     return `
       <tr>
         <td style="padding:7px 10px;border:1px solid #e5e7eb;${strike}">Installment ${i._displayNum}</td>
         <td style="padding:7px 10px;border:1px solid #e5e7eb;${strike}">${fmtDate(i.due_date)}</td>
         <td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;${strike}">${rup2(i.amount)}</td>
         <td style="padding:7px 10px;border:1px solid #e5e7eb;text-transform:capitalize">${statusCell}</td>
+        <td style="padding:7px 10px;border:1px solid #e5e7eb">${rcptCell}</td>
       </tr>`;
-  }).join('') || `<tr><td colspan="4" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment — no installments</td></tr>`;
+  }).join('') || `<tr><td colspan="5" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment — no installments</td></tr>`;
 
   const bankRows = [];
   if (inv.bank_name) bankRows.push(['Bank Name', inv.bank_name]);
@@ -278,7 +280,6 @@ function renderInvoiceHtml(inv) {
         <div style="font-size:24px;font-weight:800;letter-spacing:3px">INVOICE</div>
         <div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>${esc(inv.invoice_number)}</b>${Number(inv.revision) > 1 ? ` <span style="opacity:.9">(Rev ${Number(inv.revision)})</span>` : ''}</div>
         <div style="font-size:12px;opacity:.85">Date: ${fmtDate(inv.invoice_date)}</div>
-        <div style="font-size:12px;opacity:.85">Due: ${fmtDate(inv.due_date)}</div>
       </div>
     </div>
 
@@ -315,6 +316,7 @@ function renderInvoiceHtml(inv) {
           <th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Due Date</th>
           <th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:right">Amount</th>
           <th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Status</th>
+          <th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Receipt No</th>
         </tr></thead>
         <tbody>${instRows}</tbody>
       </table>
@@ -371,11 +373,21 @@ async function getReceiptData(installmentId) {
   if (!row) return row;
   // At admission time a batch (and thus its course) isn't assigned yet, so the
   // real "what was this fee for" lives on the student's invoice — pull the
-  // combined course name and per-course fee items from the latest invoice.
+  // combined course name and per-course fee items. Prefer the invoice this
+  // installment is explicitly linked to (invoice_id); fall back to the student
+  // record's latest invoice for legacy rows that were never stamped.
   try {
-    const inv = await db.prepare(
-      "SELECT invoice_number, course_name, course_items FROM invoices WHERE student_id=? ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1"
-    ).get(row.student_id);
+    let inv = null;
+    if (row.invoice_id != null) {
+      inv = await db.prepare(
+        "SELECT invoice_number, course_name, course_items FROM invoices WHERE id=?"
+      ).get(row.invoice_id);
+    }
+    if (!inv) {
+      inv = await db.prepare(
+        "SELECT invoice_number, course_name, course_items FROM invoices WHERE student_id=? ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1"
+      ).get(row.student_id);
+    }
     if (inv) {
       if (!row.course_name && inv.course_name) row.course_name = inv.course_name;
       row.invoice_course_name = inv.course_name || null;

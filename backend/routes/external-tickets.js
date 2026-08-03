@@ -18,6 +18,71 @@ async function storeFile(file) {
   return { file_url: url, file_key: key };
 }
 
+// Read an optional app_settings override (so the acknowledgement text can later be
+// tuned from the DB without a code change); returns fallback when unset/absent.
+async function getSetting(key, fallback) {
+  try {
+    const row = await db.prepare('SELECT value FROM app_settings WHERE key=?').get(key);
+    if (row && row.value != null && String(row.value).trim() !== '') return row.value;
+  } catch (e) {}
+  return fallback;
+}
+
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ── Auto-acknowledgement ──────────────────────────────────────────────────────
+// The instant a ticket is logged, email the submitter a branded "we've received
+// your request" note. Enabled by default; can be turned off by setting the
+// app_settings key EXT_TICKET_ACK_ENABLED to '0'. Subject/opening line are also
+// overridable via EXT_TICKET_ACK_SUBJECT / EXT_TICKET_ACK_MESSAGE. Returns true
+// only when the mail was actually accepted by the transport.
+async function sendAcknowledgement(t) {
+  if (!t.email) return false;
+  if ((await getSetting('EXT_TICKET_ACK_ENABLED', '1')) === '0') return false;
+
+  const subject = (await getSetting('EXT_TICKET_ACK_SUBJECT',
+    "We've received your request — Rooman Support (Ticket #{{id}})"))
+    .replace(/\{\{\s*id\s*\}\}/g, t.id);
+  const message = await getSetting('EXT_TICKET_ACK_MESSAGE',
+    'Thank you for reaching out to us. Our team will connect with you shortly.');
+
+  const html =
+    '<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">' +
+      '<div style="background:#1e2a5a;padding:18px 24px;border-radius:8px 8px 0 0">' +
+        '<h2 style="color:#fff;margin:0;font-size:18px;letter-spacing:.5px">Rooman — Hire AI Support</h2>' +
+      '</div>' +
+      '<div style="border:1px solid #e5e7eb;border-top:none;padding:24px;border-radius:0 0 8px 8px">' +
+        '<p style="margin:0 0 14px">Dear ' + escHtml(t.name || 'Sir/Madam') + ',</p>' +
+        '<p style="margin:0 0 14px">' + escHtml(message) + '</p>' +
+        '<p style="margin:0 0 8px">We have logged your request from <b>Hire AI</b> with the reference below:</p>' +
+        '<table style="font-size:14px;margin:0 0 16px;border-collapse:collapse">' +
+          '<tr><td style="color:#6b7280;padding:2px 14px 2px 0">Ticket No</td><td style="font-weight:600">#' + escHtml(t.id) + '</td></tr>' +
+          '<tr><td style="color:#6b7280;padding:2px 14px 2px 0">Subject</td><td style="font-weight:600">' + escHtml(t.title || '') + '</td></tr>' +
+          '<tr><td style="color:#6b7280;padding:2px 14px 2px 0">Received via</td><td style="font-weight:600">Hire AI</td></tr>' +
+        '</table>' +
+        '<p style="margin:0 0 14px;color:#6b7280;font-size:13px">This is an automated acknowledgement — there is no need to reply to this email. Our team will follow up with you directly.</p>' +
+        '<p style="margin:0;color:#374151">Warm regards,<br>Team Rooman</p>' +
+      '</div>' +
+    '</div>';
+
+  const cc = await getSetting('EXT_TICKET_ACK_CC', 'learn@rooman.com');
+  const info = await sendEmail(t.email, subject, html, null, cc ? { cc } : undefined);
+  if (!info || info.skipped || info.error) return false;
+
+  // Record it in the ticket's email history (sent_by null = system/auto).
+  try {
+    await db.prepare(
+      `INSERT INTO external_ticket_emails (external_ticket_id, to_email, subject, body, sent_by, sent_by_email)
+       VALUES (?,?,?,?,?,?)`
+    ).run(t.id, t.email, subject, html, null, 'auto-acknowledgement');
+    await db.prepare("UPDATE external_tickets SET last_emailed_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(t.id);
+  } catch (e) { /* logging failure must not affect the submission */ }
+  return true;
+}
+
 // ── API key management ───────────────────────────────────────────────────────
 // The key lives in app_settings under EXTERNAL_TICKET_API_KEY. It is generated on
 // first read if missing, so the feature works out of the box.
@@ -85,7 +150,14 @@ router.post('/submit', upload.array('attachments', 5), async (req, res) => {
       saved.push({ file_name: f.originalname, file_url: stored.file_url });
     }
 
-    res.status(201).json({ ok: true, id: ticketId, attachments_saved: saved.length });
+    // Auto-acknowledgement to the requester (non-blocking; never fails the ticket).
+    let acknowledged = false;
+    if (email) {
+      try { acknowledged = await sendAcknowledgement({ id: ticketId, name, email, title }); }
+      catch (e) { /* acknowledgement is best-effort */ }
+    }
+
+    res.status(201).json({ ok: true, id: ticketId, attachments_saved: saved.length, acknowledged });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

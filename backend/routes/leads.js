@@ -857,4 +857,20 @@ router.get('/:id/call-recording/:sid', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// DELETE /leads/:id — ADMIN ONLY. Removes the lead/enquiry and its activity
+// trail; email_tracking rows cascade automatically (ON DELETE CASCADE).
+// Irreversible — gated behind an admin-only button + confirmation on the client.
+router.delete('/:id', requireRole('admin'), async (req, res) => {
+  try {
+    const id = req.params.id;
+    const lead = await db.prepare('SELECT id FROM leads WHERE id=?').get(id);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    try { await db.prepare('DELETE FROM lead_activities WHERE lead_id=?').run(id); } catch (e) {}
+    await db.prepare('DELETE FROM leads WHERE id=?').run(id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete lead: ' + err.message });
+  }
+});
+
 module.exports = router;

@@ -308,7 +308,11 @@ router.get('/:id', async (req, res) => {
 router.post('/',
   requireRole('admin', 'coordinator'),
   body('name').trim().notEmpty().withMessage('Name is required'),
-  body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
+  // gmail_remove_dots/gmail_remove_subaddress OFF to match auth.js: with them ON we
+  // stored a rewritten address ("a.b@gmail.com" -> "ab@gmail.com"), which the trainer
+  // could then never use to log in, since the login route does not strip dots.
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false })
+    .withMessage('Valid email required'),
   body('phone').optional().isMobilePhone().withMessage('Invalid phone'),
   async (req, res) => {
   if (!validate(req, res)) return;

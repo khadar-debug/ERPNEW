@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { requirePerm } = require('../middleware/perm');
 const notify = require('../notifications');
 const pdfDocs = require('../pdf-docs');
 const { centerScopeIds } = require('../middleware/center-scope');
@@ -141,7 +142,7 @@ router.post('/installments/:id/remind-template', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.put('/installments/:id/pay', requireRole('admin', 'coordinator'), async (req, res) => {
+router.put('/installments/:id/pay', requirePerm('edit_fees'), async (req, res) => {
   try {
     const { payment_mode, reference_number, paid_date } = req.body;
     const receipt = await nextReceiptNumber();
@@ -160,7 +161,7 @@ router.put('/installments/:id/pay', requireRole('admin', 'coordinator'), async (
 // document). The paid installment row is kept intact for the audit trail; we only
 // flip is_cancelled and record the reason + timestamp. A revised payment is then
 // recorded separately, generating a fresh receipt number.
-router.post('/installments/:id/cancel', requireRole('admin', 'coordinator'), async (req, res) => {
+router.post('/installments/:id/cancel', requirePerm('edit_fees'), async (req, res) => {
   try {
     const reason = (req.body && req.body.reason ? String(req.body.reason) : '').trim();
     if (!reason) return res.status(400).json({ error: 'A cancellation reason is required' });
@@ -196,7 +197,7 @@ router.post('/installments/:id/cancel', requireRole('admin', 'coordinator'), asy
 // create a NEW installment row for the same student/slot, link it back to the
 // cancelled one via cancels_installment_id, and immediately mark it paid with a
 // fresh, next-in-sequence receipt number.
-router.post('/installments/:id/revise', requireRole('admin', 'coordinator'), async (req, res) => {
+router.post('/installments/:id/revise', requirePerm('edit_fees'), async (req, res) => {
   try {
     const { payment_mode, reference_number, paid_date, amount } = req.body;
     const orig = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
@@ -222,10 +223,10 @@ router.post('/installments/:id/revise', requireRole('admin', 'coordinator'), asy
     const row = await db.prepare(
       `INSERT INTO installments
          (student_id, installment_number, amount, due_date, paid_date, payment_mode,
-          reference_number, receipt_number, status, is_cancelled, cancels_installment_id)
-       VALUES (?,?,?,?,?,?,?,?, 'paid', 0, ?) RETURNING id`
+          reference_number, receipt_number, status, is_cancelled, cancels_installment_id, invoice_id)
+       VALUES (?,?,?,?,?,?,?,?, 'paid', 0, ?, ?) RETURNING id`
     ).get(orig.student_id, slotNum, newAmt, orig.due_date, today,
-      payment_mode || 'cash', reference_number || '', receipt, orig.id);
+      payment_mode || 'cash', reference_number || '', receipt, orig.id, orig.invoice_id != null ? orig.invoice_id : null);
     const inst = await db.prepare(`SELECT i.*, u.name as student_name, s.parent_phone, u.email as student_email
       FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id WHERE i.id=?`).get(row.id);
     if (inst && inst.parent_phone) {
@@ -256,7 +257,7 @@ router.post('/installments/:id/revise', requireRole('admin', 'coordinator'), asy
 // PUT /fees/installments/:id/payment-details — EDIT a receipt in place: correct the
 // payment MODE, REFERENCE/UTR, or DATE only. The amount is never touched here (to change
 // an amount, void the receipt and record a revised one). Admin + Coordinator.
-router.put('/installments/:id/payment-details', requireRole('admin', 'coordinator'), async (req, res) => {
+router.put('/installments/:id/payment-details', requirePerm('edit_fees'), async (req, res) => {
   try {
     const { payment_mode, reference_number, paid_date } = req.body || {};
     const inst = await db.prepare('SELECT id, status, is_cancelled, is_refunded FROM installments WHERE id=?').get(req.params.id);
@@ -280,7 +281,7 @@ router.put('/installments/:id/payment-details', requireRole('admin', 'coordinato
 // discount, and notes. Paid/cancelled/refunded rows are locked (mirrors Zoho Books, which
 // freezes a line once money is applied). To change a paid row, void it and re-record.
 // Admin + Coordinator.
-router.put('/installments/:id', requireRole('admin', 'coordinator'), async (req, res) => {
+router.put('/installments/:id', requirePerm('edit_fees'), async (req, res) => {
   try {
     const { amount, due_date, discount, notes } = req.body || {};
     const inst = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
@@ -370,9 +371,9 @@ router.post('/installments/:id/delete', requireRole('admin'), async (req, res) =
       if (cur && cur.installment_number != null) slotNum = cur.installment_number;
     }
     const row = await db.prepare(
-      `INSERT INTO installments (student_id, installment_number, amount, due_date, status, is_cancelled, cancels_installment_id)
-       VALUES (?,?,?,?, 'pending', 0, ?) RETURNING id`
-    ).get(orig.student_id, slotNum, orig.amount, orig.due_date, req.params.id);
+      `INSERT INTO installments (student_id, installment_number, amount, due_date, status, is_cancelled, cancels_installment_id, invoice_id)
+       VALUES (?,?,?,?, 'pending', 0, ?, ?) RETURNING id`
+    ).get(orig.student_id, slotNum, orig.amount, orig.due_date, req.params.id, orig.invoice_id != null ? orig.invoice_id : null);
     res.json({ success: true, message: 'Payment deleted; installment reopened as pending', new_installment_id: row.id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -387,8 +388,11 @@ router.get('/receipt/:id', async (req, res) => {
         b.name as batch_name, b.mode as batch_mode,
         co.name as course_name, co.duration_months,
         ctr.name as center_name,
-        (SELECT invoice_number FROM invoices WHERE student_id=i.student_id
-           ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1) as invoice_number,
+        COALESCE(
+          (SELECT invoice_number FROM invoices WHERE id = i.invoice_id),
+          (SELECT invoice_number FROM invoices WHERE student_id=i.student_id
+             ORDER BY COALESCE(is_cancelled,0) ASC, id DESC LIMIT 1)
+        ) as invoice_number,
         (SELECT SUM(amount) FROM installments WHERE student_id=i.student_id AND status='paid' AND COALESCE(is_cancelled,0)=0) as total_paid,
         (SELECT SUM(amount) FROM installments WHERE student_id=i.student_id AND status IN ('pending','overdue')) as total_due,
         (SELECT COUNT(*) FROM installments WHERE student_id=i.student_id AND status IN ('pending','overdue')) as installments_remaining
