@@ -70,6 +70,8 @@ lib/base-url.js	backend/lib/base-url.js	-
 backend/lib/base-url.js	backend/lib/base-url.js	-
 middleware/center-scope.js	backend/middleware/center-scope.js	-
 backend/middleware/center-scope.js	backend/middleware/center-scope.js	-
+middleware/perm.js	backend/middleware/perm.js	-
+backend/middleware/perm.js	backend/middleware/perm.js	-
 routes/trainers.js	backend/routes/trainers.js	-
 backend/routes/trainers.js	backend/routes/trainers.js	-
 routes/assessments.js	backend/routes/assessments.js	-
@@ -88,6 +90,12 @@ routes/fees.js	backend/routes/fees.js	-
 backend/routes/fees.js	backend/routes/fees.js	-
 routes/reports.js	backend/routes/reports.js	-
 backend/routes/reports.js	backend/routes/reports.js	-
+routes/external-tickets.js	backend/routes/external-tickets.js	-
+backend/routes/external-tickets.js	backend/routes/external-tickets.js	-
+routes/sent-emails.js	backend/routes/sent-emails.js	-
+backend/routes/sent-emails.js	backend/routes/sent-emails.js	-
+notifications.js	backend/notifications.js	-
+backend/notifications.js	backend/notifications.js	-
 pdf-docs.js	backend/pdf-docs.js	flat
 backend/pdf-docs.js	backend/pdf-docs.js	-
 public/index.html	frontend/legacy/index.html	-

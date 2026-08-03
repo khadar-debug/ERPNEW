@@ -33,11 +33,57 @@ async function _ensureDocTable() {
     uploaded_at TEXT
   )`);
 }
+// Notes are stored per PERSON (user_id) so they follow a student across all of
+// their course records and show up in both the Students and Admissions views.
+async function _ensureNotesTable() {
+  await db.exec(`CREATE TABLE IF NOT EXISTS student_notes (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    note TEXT NOT NULL,
+    author_id INTEGER,
+    author_name TEXT,
+    created_at TEXT
+  )`);
+}
 
 function validate(req, res) {
   const errors = validationResult(req);
   if (!errors.isEmpty()) { res.status(400).json({ error: errors.array()[0].msg }); return false; }
   return true;
+}
+
+// Gmail (and googlemail.com) treat one mailbox as many spellings: dots in the
+// local part are ignored and anything after a "+" is a subaddress. So
+// vishal.ds@gmail.com, vishalds@gmail.com and vishalds+erp@gmail.com are all the
+// SAME person. Returns the dot/+tag-stripped spelling, or null for non-Gmail.
+function gmailCanonicalLocal(addr) {
+  const m = String(addr || '').trim().toLowerCase().match(/^([^@\s]+)@(gmail\.com|googlemail\.com)$/);
+  if (!m) return null;
+  const local = m[1].split('+')[0].replace(/\./g, '');
+  return local || null;
+}
+
+// Finds the users row for an email address when deciding whether this admission
+// belongs to a RETURNING student. Two passes:
+//   1. exact address, case-insensitively (Postgres "=" is case-sensitive)
+//   2. Gmail-canonical, which also catches records saved before the sanitiser
+//      above was fixed (those were stored with their dots already stripped)
+// Oldest matching account wins, so a person always converges on their first
+// record rather than ping-ponging between duplicates.
+// Returns the row ({ id }) or undefined — same shape the caller had before.
+async function findUserByEmail(addr) {
+  const email = String(addr || '').trim();
+  if (!email) return undefined;
+  const exact = await db.prepare('SELECT id FROM users WHERE LOWER(email)=LOWER(?) ORDER BY id ASC LIMIT 1').get(email);
+  if (exact) return exact;
+  const canon = gmailCanonicalLocal(email);
+  if (!canon) return undefined;
+  return await db.prepare(
+    `SELECT id FROM users
+      WHERE SPLIT_PART(LOWER(email),'@',2) IN ('gmail.com','googlemail.com')
+        AND REPLACE(SPLIT_PART(SPLIT_PART(LOWER(email),'@',1),'+',1),'.','') = ?
+      ORDER BY id ASC LIMIT 1`
+  ).get(canon);
 }
 
 // Auto-incrementing invoice number: INV-YYYY-### (mirrors fees.js receipt numbering)
@@ -171,7 +217,15 @@ async function canSaveAdmission(req, res, next) {
 router.post('/',
   canSaveAdmission,
   body('name').trim().notEmpty().withMessage('Name is required'),
-  body('email').optional({ nullable: true, checkFalsy: true }).isEmail().normalizeEmail().withMessage('Invalid email format'),
+  // NOTE: gmail_remove_dots/gmail_remove_subaddress are deliberately OFF (same as
+  // auth.js). With them ON, validator rewrote "vishal.ds.rymec@gmail.com" to
+  // "vishaldsrymec@gmail.com" BEFORE the returning-student lookup below ran, so the
+  // lookup missed and every dotted-Gmail student spawned a second users + students
+  // row instead of getting a second invoice on their existing record. It also meant
+  // the address we stored no longer matched what the student types at login.
+  body('email').optional({ nullable: true, checkFalsy: true })
+    .isEmail().normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false })
+    .withMessage('Invalid email format'),
   body('batch_id').optional({ nullable: true }),
   body('phone').optional({ nullable: true, checkFalsy: true }),
   body('total_fee').optional().isFloat({ min: 0 }).withMessage('Fee must be a positive number'),
@@ -245,7 +299,7 @@ router.post('/',
     }
     // Reuse existing user account if email already registered
     let userId;
-    const existing = await db.prepare('SELECT id FROM users WHERE email=?').get(email);
+    const existing = await findUserByEmail(email);
     if (existing) {
       userId = existing.id;
     } else {
@@ -339,6 +393,7 @@ router.post('/',
         ON CONFLICT (student_id,batch_id) DO UPDATE SET status='active', ended_date=NULL`).run(stuId, bId);
     }
     // Auto-generate installments based on fee_plan (built from the NET payable in total_fee)
+    const createdInstIds = [];
     if (total_fee && plan !== 'no-fee') {
       const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status) VALUES (?,?,?,?,?)');
       // When reusing an existing student, continue numbering after their current
@@ -359,7 +414,8 @@ router.post('/',
         for (let i = 0; i < cleanCustom.length; i++) {
           let due = cleanCustom[i].due;
           if (!due) { const d = new Date(admDate); d.setMonth(d.getMonth() + i); due = d.toISOString().slice(0, 10); }
-          await insertInst.run(stuId, startNum + i + 1, cleanCustom[i].amount, due, 'pending');
+          const _ci = await insertInst.run(stuId, startNum + i + 1, cleanCustom[i].amount, due, 'pending');
+          if (_ci && _ci.lastInsertRowid) createdInstIds.push(_ci.lastInsertRowid);
         }
       } else {
         const planCounts = { 'lump-sum': 1, '3-installment': 3, '6-installment': 6 };
@@ -369,7 +425,8 @@ router.post('/',
         for (let i = 0; i < numInst; i++) {
           const due = new Date(admDate);
           due.setMonth(due.getMonth() + i);
-          await insertInst.run(stuId, startNum + i + 1, baseAmt, due.toISOString().slice(0, 10), 'pending');
+          const _ci = await insertInst.run(stuId, startNum + i + 1, baseAmt, due.toISOString().slice(0, 10), 'pending');
+          if (_ci && _ci.lastInsertRowid) createdInstIds.push(_ci.lastInsertRowid);
         }
       }
     }
@@ -379,7 +436,7 @@ router.post('/',
       const invNo = await nextInvoiceNumber();
       const due = new Date(admDate); due.setDate(due.getDate() + 7);
       const dueDate = due.toISOString().slice(0, 10);
-      await db.prepare(
+      const invRes = await db.prepare(
         `INSERT INTO invoices (invoice_number,student_id,center_id,course_name,course_items,base_fee,
           center_discount_amount,manual_discount_amount,discount_total,taxable_amount,
           gst_applied,gst_amount,total,fee_plan,invoice_date,due_date)
@@ -387,6 +444,14 @@ router.post('/',
       ).run(invNo, stuId, center_id||null, course_name||null, courseItemsJson, feeBreakup.base,
         feeBreakup.centerDisc, feeBreakup.manualDisc, feeBreakup.discTotal, feeBreakup.taxable,
         feeBreakup.gstApplied, feeBreakup.gstAmt, feeBreakup.total, plan, admDate, dueDate);
+      // Link the installments raised for THIS admission to THIS invoice, so each receipt
+      // resolves to the invoice for the course it actually paid (see fees.js receipt query).
+      const newInvId = invRes && invRes.lastInsertRowid;
+      if (newInvId && createdInstIds.length) {
+        await db.prepare(
+          `UPDATE installments SET invoice_id=? WHERE id IN (${createdInstIds.map(() => '?').join(',')})`
+        ).run(newInvId, ...createdInstIds);
+      }
       invoice = { invoice_number: invNo, invoice_date: admDate, due_date: dueDate, ...feeBreakup };
     }
     // Welcome email with credentials. The student login is always `email` (the
@@ -473,7 +538,7 @@ router.get('/invoice/:invoiceNumber/pdf', async (req, res) => {
 // POST /students/invoice/:invoiceNumber/cancel — void an invoice (accounting rule:
 // financial documents are never deleted, only voided and kept on record). The row
 // stays with a red VOID stamp; a corrected invoice can then be reissued (see /reissue).
-router.post('/invoice/:invoiceNumber/cancel', requireRole('admin', 'coordinator'), async (req, res) => {
+router.post('/invoice/:invoiceNumber/cancel', requirePerm('edit_fees'), async (req, res) => {
   try {
     const reason = (req.body && req.body.reason ? String(req.body.reason) : '').trim();
     if (!reason) return res.status(400).json({ error: 'A cancellation reason is required' });
@@ -500,7 +565,7 @@ router.post('/invoice/:invoiceNumber/cancel', requireRole('admin', 'coordinator'
 // NEW number to replace a cancelled one. The original MUST be cancelled first. The
 // new invoice is linked back to the original via cancels_invoice_id. Editable fields
 // (course, base fee, discount, GST, due date) are recomputed server-side.
-router.post('/invoice/:invoiceNumber/reissue', requireRole('admin', 'coordinator'), async (req, res) => {
+router.post('/invoice/:invoiceNumber/reissue', requirePerm('edit_fees'), async (req, res) => {
   try {
     // A number can now hold several revisions (Rev 1, Rev 2…). Target the LATEST one.
     const orig = await db.prepare('SELECT * FROM invoices WHERE invoice_number=? ORDER BY revision DESC, id DESC LIMIT 1').get(req.params.invoiceNumber);
@@ -746,7 +811,7 @@ router.put('/:id', async (req, res) => {
         const codegen = require('../codegen');
         const plan = (fee_plan && fee_plan !== '') ? fee_plan : (stu.fee_plan || '3-installment');
         const admDate = (stu.admission_date || new Date().toISOString().slice(0, 10));
-        const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status) VALUES (?,?,?,?,?)');
+        const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status, invoice_id) VALUES (?,?,?,?,?,?)');
         // Map each ticked batch to its course so a new course can claim its own batch.
         const batchByCourse = new Map();
         if (tickedBatchIds.length) {
@@ -773,7 +838,7 @@ router.put('/:id', async (req, res) => {
           // Invoice for this course on the new record.
           const invNo = await nextInvoiceNumber();
           const idue = new Date(admDate); idue.setDate(idue.getDate() + 7);
-          await db.prepare(
+          const invRes = await db.prepare(
             `INSERT INTO invoices (invoice_number,student_id,center_id,course_name,course_items,base_fee,
               center_discount_amount,manual_discount_amount,discount_total,taxable_amount,
               gst_applied,gst_amount,total,fee_plan,invoice_date,due_date)
@@ -781,7 +846,8 @@ router.put('/:id', async (req, res) => {
           ).run(invNo, newSid, (center_id ?? stu.center_id) || null, nc.name,
             JSON.stringify([{ name: nc.name, fee }]), fee, 0, 0, 0, fee, 0, 0, fee, plan,
             admDate, idue.toISOString().slice(0, 10));
-          // Installments on the new record, numbered from 1.
+          const newInvId = invRes && invRes.lastInsertRowid;
+          // Installments on the new record, numbered from 1 — stamped with this course's invoice.
           if (fee > 0 && plan !== 'no-fee') {
             const planCounts = { 'full': 1, 'lump-sum': 1, '3-installment': 3, '6-installment': 6 };
             const numInst = planCounts[plan] || 1;
@@ -789,7 +855,7 @@ router.put('/:id', async (req, res) => {
             const baseAmt = Math.round(feeWithExtra / numInst);
             for (let i = 0; i < numInst; i++) {
               const d = new Date(admDate); d.setMonth(d.getMonth() + i);
-              await insertInst.run(newSid, i + 1, baseAmt, d.toISOString().slice(0, 10), 'pending');
+              await insertInst.run(newSid, i + 1, baseAmt, d.toISOString().slice(0, 10), 'pending', newInvId || null);
             }
           }
           // Enrolment for the batch assigned to this course record.
@@ -927,6 +993,48 @@ router.delete('/:id/documents/:docId', requirePerm('edit_records'), async (req, 
     try { fs.unlinkSync(path.join(DOC_DIR, d.stored_name)); } catch (e) {}
     await db.prepare('DELETE FROM user_documents WHERE id=?').run(req.params.docId);
     res.json({ message: 'Document deleted' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /students/:id/notes — list this person's notes (newest first)
+router.get('/:id/notes', requirePerm('view_students'), async (req, res) => {
+  try {
+    await _ensureNotesTable();
+    const stu = await db.prepare('SELECT user_id FROM students WHERE id=?').get(req.params.id);
+    if (!stu) return res.status(404).json({ error: 'Student not found' });
+    const rows = await db.prepare(
+      'SELECT id, note, author_name, created_at FROM student_notes WHERE user_id=? ORDER BY id DESC'
+    ).all(stu.user_id);
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /students/:id/notes — add a note for this person
+router.post('/:id/notes', requirePerm('edit_records'), async (req, res) => {
+  try {
+    await _ensureNotesTable();
+    const stu = await db.prepare('SELECT user_id FROM students WHERE id=?').get(req.params.id);
+    if (!stu) return res.status(404).json({ error: 'Student not found' });
+    const note = String(req.body?.note || '').trim();
+    if (!note) return res.status(400).json({ error: 'Note cannot be empty' });
+    const authorName = (req.user && (req.user.name || req.user.email)) || 'Unknown';
+    const authorId = (req.user && req.user.id) || null;
+    await db.prepare(
+      `INSERT INTO student_notes (user_id, note, author_id, author_name, created_at)
+       VALUES (?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))`
+    ).run(stu.user_id, note, authorId, authorName);
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ error: 'Failed to add note: ' + e.message }); }
+});
+
+// DELETE /students/:id/notes/:noteId — remove a note (admin only)
+router.delete('/:id/notes/:noteId', requireRole('admin'), async (req, res) => {
+  try {
+    await _ensureNotesTable();
+    const stu = await db.prepare('SELECT user_id FROM students WHERE id=?').get(req.params.id);
+    if (!stu) return res.status(404).json({ error: 'Student not found' });
+    await db.prepare('DELETE FROM student_notes WHERE id=? AND user_id=?').run(req.params.noteId, stu.user_id);
+    res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1146,5 +1254,44 @@ router.post('/bulk-import',
     } catch (e) { res.status(500).json({ error: e.message }); }
   }
 );
+
+// DELETE /students/:id — ADMIN ONLY. Hard-deletes one student record and every
+// dependent row that hangs off it (attendance, submissions, certificates,
+// installments, invoices, enrolments) because the FKs are NO ACTION, so the
+// children must be removed first. If the underlying login account has no other
+// student records left afterwards, that account (and its documents) is removed
+// too. This is irreversible — the frontend gates it behind an admin-only button
+// and a typed confirmation.
+router.delete('/:id', requireRole('admin'), async (req, res) => {
+  try {
+    const id = req.params.id;
+    const stu = await db.prepare('SELECT id, user_id FROM students WHERE id=?').get(id);
+    if (!stu) return res.status(404).json({ error: 'Student not found' });
+
+    for (const sql of [
+      'DELETE FROM attendance WHERE student_id=?',
+      'DELETE FROM submissions WHERE student_id=?',
+      'DELETE FROM certificates WHERE student_id=?',
+      'DELETE FROM installments WHERE student_id=?',
+      'DELETE FROM invoices WHERE student_id=?',
+      'DELETE FROM enrollments WHERE student_id=?'
+    ]) { try { await db.prepare(sql).run(id); } catch (e) { /* optional/absent table — ignore */ } }
+
+    await db.prepare('DELETE FROM students WHERE id=?').run(id);
+
+    // Remove the login account only when this was the person's last record, so a
+    // multi-course person keeps their account until the final course is deleted.
+    if (stu.user_id) {
+      const remaining = await db.prepare('SELECT COUNT(*) AS n FROM students WHERE user_id=?').get(stu.user_id);
+      if (Number(remaining.n) === 0) {
+        try { await db.prepare('DELETE FROM user_documents WHERE user_id=?').run(stu.user_id); } catch (e) {}
+        try { await db.prepare("DELETE FROM users WHERE id=? AND role='student'").run(stu.user_id); } catch (e) {}
+      }
+    }
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete student: ' + err.message });
+  }
+});
 
 module.exports = router;

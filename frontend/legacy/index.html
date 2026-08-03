@@ -98,6 +98,7 @@
     <div class="nav-item" data-page="mis" onclick="showPage('mis',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span> MIS Reports</div>
     <div class="nav-item" data-page="tickets" onclick="showPage('tickets',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></span> Support Tickets</div>
     <div class="nav-item" data-page="settings" onclick="showPage('settings',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></span> Settings</div>
+    <div class="nav-item" data-page="sentmails" onclick="showPage('sentmails',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg></span> Sent Mails</div>
     <div class="nav-item" data-page="qr" onclick="showPage('qr',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg></span> QR Check-in</div>
   </div>
   <div class="sidebar-footer">
@@ -705,12 +706,17 @@
       <option>Active</option><option>At Risk</option><option>Completed</option><option>Inactive</option>
     </select>
   </div>
+  <div id="students-bulk-bar" style="display:none;align-items:center;gap:10px;padding:10px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin-bottom:12px">
+    <span style="font-size:13px;font-weight:700"><span id="students-bulk-count">0</span> selected</span>
+    <button class="btn btn-sm" style="background:#991b1b;color:#fff" onclick="massDeletePersons('students')">Delete Selected</button>
+    <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="clearBulkSel('students')">Clear</button>
+  </div>
   <div class="card">
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>ID</th><th>Batch</th><th>Phone</th><th>Attendance</th><th>Fees</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th style="width:34px"><span id="students-select-all-wrap" style="display:none"><input type="checkbox" id="students-select-all" onclick="bulkSelectAll('students',this)"></span></th><th>Name</th><th>ID</th><th>Batch</th><th>Phone</th><th>Attendance</th><th>Fees</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="students-table">
-          <tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">Loading students...</td></tr>
+          <tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">Loading students...</td></tr>
         </tbody>
       </table>
     </div>
@@ -864,7 +870,7 @@
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Student</th><th>Centre</th><th>Batch</th><th>Amount</th><th>Date</th><th>Mode</th><th>Reference</th><th>Type</th><th>Documents</th></tr></thead>
+            <thead><tr><th>Student</th><th>Centre</th><th>Batch</th><th>Amount</th><th>Date</th><th>Mode</th><th>Reference</th><th>Receipt No</th><th>Type</th><th>Documents</th></tr></thead>
             <tbody>
               <tr><td>Riya Sharma</td><td>₹8,500</td><td>Jun 1</td><td>UPI</td><td>REF-001</td><td>Installment #1</td><td><button class="btn btn-outline btn-sm" onclick="openReceiptModal('Riya Sharma','₹8,500','UPI','REF-001')">🧾 Receipt</button></td></tr>
               <tr><td>Kiran S</td><td>₹25,500</td><td>Jun 1</td><td>Bank Transfer</td><td>REF-002</td><td>Full Payment</td><td><button class="btn btn-outline btn-sm" onclick="openReceiptModal('Kiran S','₹25,500','Bank Transfer','REF-002')">🧾 Receipt</button></td></tr>
@@ -1018,6 +1024,7 @@
         <button class="btn btn-outline btn-sm" onclick="openMassUpdate()">Mass Update</button>
         <button class="btn btn-outline btn-sm" onclick="openMassChangeOwner()">Change Owner</button>
         <button class="btn btn-outline btn-sm" onclick="massConvert()">Mass Convert</button>
+        <button class="btn btn-sm" id="lead-bulk-delete-btn" style="background:#991b1b;color:#fff;display:none" onclick="massDeleteLeads()">Delete Selected</button>
         <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="clearLeadSelection()">Clear</button>
       </div>
       <div style="display:flex;gap:16px;align-items:flex-start">
@@ -1259,12 +1266,17 @@
 
 <!-- ========== PAGE: ADMISSIONS ========== -->
 <div id="page-admissions" class="page">
+  <div id="admissions-bulk-bar" style="display:none;align-items:center;gap:10px;padding:10px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin-bottom:12px">
+    <span style="font-size:13px;font-weight:700"><span id="admissions-bulk-count">0</span> selected</span>
+    <button class="btn btn-sm" style="background:#991b1b;color:#fff" onclick="massDeletePersons('admissions')">Delete Selected</button>
+    <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="clearBulkSel('admissions')">Clear</button>
+  </div>
   <div class="card">
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Student</th><th>Batch</th><th>Admission Date</th><th>Fee Plan</th><th>Total Fee</th><th>Docs</th><th>Status</th><th>Action</th></tr></thead>
+        <thead><tr><th style="width:34px"><span id="admissions-select-all-wrap" style="display:none"><input type="checkbox" id="admissions-select-all" onclick="bulkSelectAll('admissions',this)"></span></th><th>Student</th><th>Batch</th><th>Admission Date</th><th>Fee Plan</th><th>Total Fee</th><th>Docs</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">Loading admissions...</td></tr>
+          <tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">Loading admissions...</td></tr>
         </tbody>
       </table>
     </div>
@@ -1353,6 +1365,7 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
       <h3 style="font-size:15px;font-weight:700">Master Database &mdash; Student-wise</h3>
       <div style="display:flex;gap:8px">
+        <button class="btn btn-primary btn-sm" onclick="exportMasterStudentWise()">Export Module-wise (Excel)</button>
         <button class="btn btn-outline btn-sm" onclick="exportMisCSV('mis-master-db-tbody','master-database-student-wise')">Export CSV (Excel)</button>
         <button class="btn btn-outline btn-sm" onclick="collapseMis('mis-master-db')">Collapse &times;</button>
       </div>
@@ -2932,6 +2945,91 @@
   </div>
 </div>
 
+<div id="page-sentmails" class="page">
+  <div class="kpi-row" style="margin-bottom:16px">
+    <div class="kpi-card"><div class="kpi-label">Total Sent</div><div class="kpi-value" id="sm-stat-total">&#8212;</div></div>
+    <div class="kpi-card"><div class="kpi-label">Sent Today</div><div class="kpi-value" id="sm-stat-today">&#8212;</div></div>
+    <div class="kpi-card"><div class="kpi-label">Failed</div><div class="kpi-value" id="sm-stat-failed" style="color:var(--danger,#dc2626)">&#8212;</div></div>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+      <div style="flex:1;min-width:200px">
+        <label class="form-label">Search</label>
+        <input type="text" class="form-input" id="sm-q" placeholder="Recipient or subject&#8230;" onkeydown="if(event.key==='Enter')loadSentMails(1)">
+      </div>
+      <div>
+        <label class="form-label">Status</label>
+        <select class="form-input" id="sm-status" onchange="loadSentMails(1)" style="min-width:120px">
+          <option value="">All</option>
+          <option value="sent">Sent</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label">Source</label>
+        <select class="form-input" id="sm-source" onchange="loadSentMails(1)" style="min-width:140px">
+          <option value="">All sources</option>
+          <option value="app">Application</option>
+          <option value="ticket">External Tickets</option>
+          <option value="lead">Leads / Campaigns</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label">From</label>
+        <input type="date" class="form-input" id="sm-from" onchange="loadSentMails(1)">
+      </div>
+      <div>
+        <label class="form-label">To</label>
+        <input type="date" class="form-input" id="sm-to" onchange="loadSentMails(1)">
+      </div>
+      <button class="btn btn-primary" onclick="loadSentMails(1)">Search</button>
+    </div>
+  </div>
+  <div class="card">
+    <div style="overflow-x:auto">
+      <table class="table" id="sentmails-table" style="width:100%">
+        <thead>
+          <tr>
+            <th style="width:150px">Date &amp; Time</th>
+            <th style="width:220px">To</th>
+            <th>Subject</th>
+            <th style="width:150px">Source</th>
+            <th style="width:90px">Status</th>
+            <th style="width:70px"></th>
+          </tr>
+        </thead>
+        <tbody id="sentmails-tbody">
+          <tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:10px">
+      <div id="sm-page-info" style="font-size:13px;color:var(--gray-500)"></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" id="sm-prev" onclick="loadSentMails(_smPage-1)">&#8592; Prev</button>
+        <button class="btn btn-outline btn-sm" id="sm-next" onclick="loadSentMails(_smPage+1)">Next &#8594;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Sent-email body preview -->
+<div id="modal-sentmail" class="modal-overlay">
+  <div class="modal-box" style="max-width:760px">
+    <div class="modal-header">
+      <h3>&#128231; Email Detail</h3>
+      <button class="modal-close" onclick="closeModal('modal-sentmail')">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="sm-detail-meta" style="font-size:13px;color:var(--gray-600);margin-bottom:12px"></div>
+      <div id="sm-detail-body" style="border:1px solid var(--gray-200,#e5e7eb);border-radius:8px;padding:14px;max-height:55vh;overflow:auto;background:#fff"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-sentmail')">Close</button>
+    </div>
+  </div>
+</div>
+
 <div id="page-qr" class="page">
   <div class="section-hdr"><h2>QR Check-in</h2></div>
   <div class="card" style="max-width:500px;margin:0 auto;text-align:center">
@@ -3921,6 +4019,7 @@
       <div style="text-align:center;padding:40px;color:var(--gray-400)">Loading…</div>
     </div>
     <div class="modal-footer">
+      <button class="btn btn-primary" id="sv-add-invoice-btn" style="display:none">+ Add Course & Raise Invoice</button>
       <button class="btn btn-outline" onclick="closeModal('modal-student-view')">Close</button>
     </div>
   </div>
@@ -4126,25 +4225,27 @@
 <!-- Admission Multi-Step Modal -->
 <div class="modal-overlay" id="modal-admission">
   <div class="modal-box modal-lg">
-    <div class="modal-header"><h3>New Admission</h3><button class="modal-close" onclick="closeModal('modal-admission')">×</button></div>
+    <div class="modal-header"><h3 id="adm-modal-title">New Admission</h3><button class="modal-close" onclick="closeModal('modal-admission')">×</button></div>
     <div class="modal-body">
       <input type="hidden" id="adm-lead-id">
       <input type="hidden" id="adm-course-name">
-      <div class="form-row">
+      <!-- Existing-student banner (shown only in "Add Course & Raise Invoice" mode) -->
+      <div id="adm-existing-banner" style="display:none;background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#3730a3"></div>
+      <div class="form-row" id="adm-row-name-phone">
         <div class="form-group"><label class="form-label">Full Name *</label><input type="text" class="form-control" id="adm-name" placeholder="Student full name"></div>
         <div class="form-group"><label class="form-label">Phone *</label><input type="text" class="form-control" id="adm-phone" placeholder="Mobile number"></div>
       </div>
-      <div class="form-row">
+      <div class="form-row" id="adm-row-email-dob">
         <div class="form-group"><label class="form-label">Email *</label><input type="email" class="form-control" id="adm-email" placeholder="Email address"></div>
         <div class="form-group"><label class="form-label">Date of Birth</label><input type="date" class="form-control" id="adm-dob"></div>
       </div>
-      <div class="form-row">
+      <div class="form-row" id="adm-row-parents">
         <div class="form-group"><label class="form-label">Parent / Guardian Name</label><input type="text" class="form-control" id="adm-parent-name" placeholder="Parent name"></div>
         <div class="form-group"><label class="form-label">Parent Phone</label><input type="text" class="form-control" id="adm-parent-phone" placeholder="Parent mobile"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">Centre</label><select class="form-control" id="adm-center" onchange="onAdmCenterChange()"><option value="">-- Select Centre --</option></select></div>
-        <div class="form-group"><label class="form-label">Admission Date</label><input type="date" class="form-control" id="adm-date"></div>
+        <div class="form-group"><label class="form-label" id="adm-date-label">Admission Date</label><input type="date" class="form-control" id="adm-date"></div>
       </div>
       <div class="form-group" id="adm-courses-group" style="position:relative">
         <label class="form-label">Courses <span style="color:var(--gray-400);font-size:11px">(tick one or more — fees are added up)</span></label>
@@ -4201,7 +4302,7 @@
         <div id="adm-bk-gst-row" style="display:none;justify-content:space-between;padding:2px 0"><span>GST (18%)</span><span id="adm-bk-gst">₹0</span></div>
         <div style="display:flex;justify-content:space-between;padding:6px 0 0;margin-top:6px;border-top:1px solid var(--gray-300);font-weight:700;color:var(--primary)"><span>Net Payable</span><span id="adm-bk-total">₹0</span></div>
       </div>
-      <div class="form-group" style="margin-top:12px"><label class="form-label">Address</label><input type="text" class="form-control" id="adm-address" placeholder="City, State"></div>
+      <div class="form-group" id="adm-address-group" style="margin-top:12px"><label class="form-label">Address</label><input type="text" class="form-control" id="adm-address" placeholder="City, State"></div>
 
       <!-- First Payment Section -->
       <div style="margin-top:16px;border-top:1px solid var(--gray-200);padding-top:14px">
@@ -4240,12 +4341,12 @@
         </div>
       </div>
 
-      <p style="font-size:12px;color:var(--gray-400);margin-top:8px">⚠ Batch will be assigned from the Students module after admission. Default login password: <strong>student123</strong></p>
+      <p id="adm-password-note" style="font-size:12px;color:var(--gray-400);margin-top:8px">⚠ Batch will be assigned from the Students module after admission. Default login password: <strong>student123</strong></p>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-admission')">Cancel</button>
       <button class="btn btn-outline" onclick="previewAdmissionDocs()">👁 Preview Invoice &amp; Receipt</button>
-      <button class="btn btn-primary" onclick="saveAdmissionAPI()">Save Admission</button>
+      <button class="btn btn-primary" id="adm-save-btn" onclick="saveAdmissionAPI()">Save Admission</button>
     </div>
   </div>
 </div>
@@ -4498,7 +4599,8 @@ const pageTitles = {
   leaves:'Leaves', fees:'Fees & Dues', revenue:'Revenue',
   leads:'Leads & Enquiries', admissions:'Admissions', mis:'MIS Reports',
   settings:'Settings', qr:'QR Check-in', 'trainer-schedule':'Batch Schedule',
-  tickets:'Support Tickets', 'email-templates':'Email Templates'
+  tickets:'Support Tickets', 'email-templates':'Email Templates',
+  sentmails:'Sent Mails'
 };
 const topbarBtns = {
   // Trainers view their batches read-only (creating/editing batches is an
@@ -4534,11 +4636,16 @@ const topbarBtns = {
     return '<button class="btn btn-outline btn-sm" onclick="loadTickets()">&#x21bb; Refresh</button> ' + extBtn +
       '<button class="btn btn-primary" onclick="openTicketForm()">+ New Ticket</button>';
   },
+  sentmails:'<button class="btn btn-outline btn-sm" onclick="loadSentMails()">&#x21bb; Refresh</button>',
 };
 
 function showPage(page, navEl) {
   // Settings is CEO/admin-only. Block direct navigation (e.g. programmatic calls
   // or a stale nav item) for any other role and send them back to the dashboard.
+  if(page === 'sentmails' && currentUser && currentUser.role !== 'admin') {
+    if(typeof toast === 'function') toast('Sent Mails is available to the CEO/admin only', 'error');
+    return showPage('dashboard', document.querySelector('.nav-item[data-page="dashboard"]'));
+  }
   if(page === 'settings' && currentUser && currentUser.role !== 'admin') {
     if(typeof toast === 'function') toast('Settings is available to the CEO/admin only', 'error');
     return showPage('dashboard', document.querySelector('.nav-item[data-page="dashboard"]'));
@@ -4606,7 +4713,7 @@ function filterStudents() {
   if(!placeholder) {
     placeholder = document.createElement('tr');
     placeholder.id = 'students-no-results';
-    placeholder.innerHTML = '<td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">No students match your search</td>';
+    placeholder.innerHTML = '<td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No students match your search</td>';
     document.getElementById('students-table').appendChild(placeholder);
   }
   placeholder.style.display = visible === 0 ? '' : 'none';
@@ -5138,7 +5245,72 @@ async function openAdmissionModal() {
   const payDateEl = document.getElementById('adm-pay-date'); if(payDateEl) payDateEl.value = new Date().toISOString().slice(0,10);
   const payChk = document.getElementById('adm-record-payment'); if(payChk) payChk.checked = false;
   const payFields = document.getElementById('adm-payment-fields'); if(payFields) payFields.style.display = 'none';
+  _setAdmMode('new');
   openModal('modal-admission');
+}
+
+// ── "Add Course & Raise Invoice" mode ────────────────────────────────────────
+// The admission modal doubles as an "add another course for an EXISTING student"
+// form. In that mode we hide the personal-identity rows (name/phone/email/DOB/
+// parents/address), prefill the student's identity into the hidden inputs (the
+// backend keys off email to reuse the same student record + raise a fresh
+// invoice), relabel the title/date/button, and drop the new-login password note.
+let _admMode = 'new';          // 'new' | 'add-invoice'
+let _admInvoiceStudent = null; // the existing student when in add-invoice mode
+
+function _setAdmMode(mode) {
+  _admMode = mode;
+  const addInv = mode === 'add-invoice';
+  const show = el => { if (el) el.style.display = ''; };
+  const hide = el => { if (el) el.style.display = 'none'; };
+  // Personal-identity blocks — hidden when adding a course to an existing student.
+  ['adm-row-name-phone','adm-row-email-dob','adm-row-parents','adm-address-group']
+    .forEach(id => { const el = document.getElementById(id); if (el) el.style.display = addInv ? 'none' : ''; });
+  (addInv ? hide : show)(document.getElementById('adm-password-note'));
+  const title = document.getElementById('adm-modal-title');
+  if (title) title.textContent = addInv ? 'Add Course & Raise Invoice' : 'New Admission';
+  const dateLbl = document.getElementById('adm-date-label');
+  if (dateLbl) dateLbl.textContent = addInv ? 'Invoice Date' : 'Admission Date';
+  const saveBtn = document.getElementById('adm-save-btn');
+  if (saveBtn) saveBtn.textContent = addInv ? 'Add Course & Raise Invoice' : 'Save Admission';
+  const banner = document.getElementById('adm-existing-banner');
+  if (banner) {
+    if (addInv && _admInvoiceStudent) {
+      const st = _admInvoiceStudent;
+      banner.innerHTML = 'Adding a new course for <strong>' + esc(st.name || '') + '</strong>'
+        + (st.student_code ? ' (' + esc(st.student_code) + ')' : '')
+        + '. A separate invoice will be raised on the same student account.';
+      banner.style.display = '';
+    } else {
+      banner.style.display = 'none';
+    }
+  }
+}
+
+// Opens the admission modal in "add another course" mode for an existing student.
+async function openAddInvoice(studentId) {
+  try {
+    const st = await api('GET', '/students/' + studentId);
+    _admInvoiceStudent = st;
+    closeModal('modal-student-view');
+    await openAdmissionModal();          // loads centres/courses + resets to defaults
+    // Prefill identity into the (now hidden) inputs so the backend reuses this student.
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    setVal('adm-name', st.name);
+    setVal('adm-email', st.user_email || st.email);
+    setVal('adm-phone', st.phone);
+    setVal('adm-address', st.address);
+    setVal('adm-parent-phone', st.parent_phone);
+    // Preselect the student's centre (if we have one) and cascade its courses/discount.
+    const cSel = document.getElementById('adm-center');
+    if (cSel && st.center_id) {
+      cSel.value = String(st.center_id);
+      if (cSel.value === String(st.center_id)) onAdmCenterChange();
+    }
+    _setAdmMode('add-invoice');
+  } catch(e) {
+    toast('Could not open Add Course: ' + e.message, 'error');
+  }
 }
 
 // Selected center's default discount (used to auto-fill the center discount line)
@@ -6002,9 +6174,9 @@ async function openReceiptByInstallmentId(id) {
     // Remember which receipt is open so cancelReceipt() / reissue know the target.
     _currentReceiptId = id;
     _currentReceipt = i;
-    const isStaff = currentUser && ['admin','coordinator'].includes(currentUser.role);
+    const isStaff = canEditFees();
     // Cancel Receipt button: only for a valid (non-cancelled) PAID receipt, and only
-    // for staff who can record payments (admin / coordinator / HO manager).
+    // for staff granted "Edit Fees & Invoices" in Settings (admin always).
     const cancelBtn = document.getElementById('receipt-cancel-btn');
     if (cancelBtn) cancelBtn.style.display = (!isCancelled && i.status === 'paid' && isStaff) ? '' : 'none';
     // Reissue Receipt button: only once the receipt has been cancelled, for the same
@@ -6770,6 +6942,24 @@ const PAGE_PERM = {
   tickets:      'view_tickets'
 };
 
+// Can the current user perform fee/invoice ACTIONS (record payment/receipt, cancel,
+// revise, edit installment, cancel/reissue invoice)? Driven by the Settings matrix
+// permission "Edit Fees & Invoices" (edit_fees) so UI buttons match server enforcement.
+// Admin (CEO) always passes. Destructive refund/hard-delete remain admin-only elsewhere.
+function canEditFees() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_fees)));
+}
+
+// Mirrors the backend canSaveAdmission gate: admins always, else "Edit Student
+// Records" OR both "Edit" and "Update" on Leads & Enquiry. Used to decide whether
+// to show the "Add Course & Raise Invoice" button (which POSTs a new admission).
+function canAddCourse() {
+  if (!currentUser) return false;
+  if (currentUser.role === 'admin') return true;
+  const p = currentUser.perms || {};
+  return !!(p.edit_records || (p.edit_leads && p.update_leads));
+}
+
 // Pull the logged-in user's effective permissions from the server so the nav
 // reflects the Settings matrix. Cached onto currentUser; refreshed on every
 // login/reload so a matrix edit shows up without needing a re-login.
@@ -6875,6 +7065,8 @@ function paintRoleAccessAPI() {
     // here). This override keeps it hidden for every other role no matter how the
     // role page-lists above change in future.
     if(page === 'settings') allowed = (role === 'admin');
+    // Sent Mails is an admin-only audit view of every email the app has dispatched.
+    if(page === 'sentmails') allowed = (role === 'admin');
     item.style.display = allowed ? '' : 'none';
   });
 
@@ -7423,8 +7615,115 @@ const pageLoaders = {
   'trainer-schedule': loadTrainerSchedule,
   qr: loadQR,
   tickets: loadTickets,
-  'email-templates': loadEmailTemplates
+  'email-templates': loadEmailTemplates,
+  sentmails: loadSentMails
 };
+
+// ===================================================
+// SENT MAILS — admin audit view of every dispatched email
+// ===================================================
+let _smPage = 1;
+let _smRows = {};   // uid -> row, so the detail modal can render without a refetch
+
+function _smSourceLabel(src) {
+  if (src === 'app')    return '<span style="color:#4f46e5;font-weight:600">Application</span>';
+  if (src === 'ticket') return '<span style="color:#0891b2;font-weight:600">External Ticket</span>';
+  if (src === 'lead')   return '<span style="color:#c026d3;font-weight:600">Lead / Campaign</span>';
+  return esc(src || '');
+}
+function _smStatusBadge(st) {
+  return (st === 'failed')
+    ? '<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#fee2e2;color:#dc2626">Failed</span>'
+    : '<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#dcfce7;color:#16a34a">Sent</span>';
+}
+
+async function loadSentMails(page) {
+  _smPage = Math.max(1, parseInt(page) || 1);
+  const tbody = document.getElementById('sentmails-tbody');
+  if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr>';
+
+  const q      = (document.getElementById('sm-q')      || {}).value || '';
+  const status = (document.getElementById('sm-status') || {}).value || '';
+  const source = (document.getElementById('sm-source') || {}).value || '';
+  const from   = (document.getElementById('sm-from')   || {}).value || '';
+  const to     = (document.getElementById('sm-to')     || {}).value || '';
+
+  const qs = new URLSearchParams();
+  if (q)      qs.set('q', q);
+  if (status) qs.set('status', status);
+  if (source) qs.set('source', source);
+  if (from)   qs.set('from', from);
+  if (to)     qs.set('to', to);
+  qs.set('page', _smPage);
+  qs.set('limit', 50);
+
+  try {
+    // Stats are best-effort — don't let them block the list.
+    api('GET', '/sent-emails/stats').then(s => {
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = (v == null ? '\u2014' : v); };
+      set('sm-stat-total',  s && s.total);
+      set('sm-stat-today',  s && s.today);
+      set('sm-stat-failed', s && s.failed);
+    }).catch(() => {});
+
+    const data = await api('GET', '/sent-emails?' + qs.toString());
+    const rows = (data && data.rows) || [];
+    _smRows = {};
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">No emails found</td></tr>';
+    } else {
+      tbody.innerHTML = rows.map(r => {
+        _smRows[r.uid] = r;
+        const when = (r.created_at || '').slice(0, 16).replace('T', ' ');
+        const opens = (r.opens ? ' · ' + r.opens + ' open' + (r.opens > 1 ? 's' : '') : '');
+        return '<tr>'
+          + '<td style="white-space:nowrap;font-size:12px;color:var(--gray-600)">' + esc(when) + '</td>'
+          + '<td style="word-break:break-all">' + esc(r.to_email || '\u2014') + (r.cc ? '<div style="font-size:11px;color:var(--gray-400)">cc: ' + esc(r.cc) + '</div>' : '') + '</td>'
+          + '<td>' + esc(r.subject || '(no subject)') + '<div style="font-size:11px;color:var(--gray-400)">' + esc(r.module || '') + opens + '</div></td>'
+          + '<td>' + _smSourceLabel(r.source) + '</td>'
+          + '<td>' + _smStatusBadge(r.status) + '</td>'
+          + '<td><button class="btn btn-outline btn-sm" onclick="smView(\'' + esc(String(r.uid)) + '\')">View</button></td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    const total = (data && data.total) || 0;
+    const pages = (data && data.pages) || 1;
+    const info  = document.getElementById('sm-page-info');
+    if (info) info.textContent = total ? ('Page ' + _smPage + ' of ' + pages + ' · ' + total + ' email' + (total > 1 ? 's' : '')) : 'No emails';
+    const prev = document.getElementById('sm-prev'); if (prev) prev.disabled = _smPage <= 1;
+    const next = document.getElementById('sm-next'); if (next) next.disabled = _smPage >= pages;
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--danger,#dc2626);padding:20px">Failed to load: ' + esc(e.message || 'error') + '</td></tr>';
+  }
+}
+
+function smView(uid) {
+  const r = _smRows[uid];
+  if (!r) return;
+  const meta = document.getElementById('sm-detail-meta');
+  const body = document.getElementById('sm-detail-body');
+  if (meta) {
+    meta.innerHTML =
+        '<div><b>To:</b> ' + esc(r.to_email || '\u2014') + '</div>'
+      + (r.cc ? '<div><b>Cc:</b> ' + esc(r.cc) + '</div>' : '')
+      + '<div><b>Subject:</b> ' + esc(r.subject || '(no subject)') + '</div>'
+      + '<div><b>Sent:</b> ' + esc((r.created_at || '').slice(0, 19).replace('T', ' ')) + ' · ' + _smStatusBadge(r.status) + ' · ' + _smSourceLabel(r.source) + '</div>'
+      + (r.error ? '<div style="color:#dc2626"><b>Error:</b> ' + esc(r.error) + '</div>' : '');
+  }
+  // Body is stored HTML. Render it inside a sandboxed iframe so its markup/styles
+  // can't touch the app; fall back to a plain container if srcdoc is unavailable.
+  if (body) {
+    const html = r.body || '<i style="color:#9ca3af">No body stored for this email.</i>';
+    body.innerHTML = '';
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', '');
+    frame.style.cssText = 'width:100%;height:45vh;border:0';
+    frame.srcdoc = html;
+    body.appendChild(frame);
+  }
+  openModal('modal-sentmail');
+}
 
 // ===================================================
 // MANAGER DASHBOARD (Center / Regional Manager) — scoped server-side
@@ -11850,6 +12149,7 @@ function downloadCert(d) {
   const win = window.open('', '_blank');
   win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>${d.certNum} — ${d.name}</title>
+<link rel="icon" type="image/png" href="${logoUrl.replace('/logo.png','/favicon.png')}"><link rel="shortcut icon" type="image/png" href="${logoUrl.replace('/logo.png','/favicon.png')}">
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family: Georgia, 'Times New Roman', serif; background:#e5e7eb; display:flex; justify-content:center; align-items:center; min-height:100vh; color:#1f2937; }
@@ -12040,6 +12340,7 @@ function previewAdmissionDocs() {
   const win = window.open('', '_blank');
   if (!win) { toast('Allow pop-ups to see the preview', 'error'); return; }
   win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Preview \u2014 ${name}</title>
+  <link rel="icon" type="image/png" href="${location.origin}/favicon.png"><link rel="shortcut icon" type="image/png" href="${location.origin}/favicon.png">
   <style>
     @media print { .no-print { display:none } @page { margin:14mm } }
     body { font-family: Georgia, 'Times New Roman', serif; color:#1f2937; margin:0; padding:24px; background:#f3f4f6 }
@@ -12171,9 +12472,13 @@ async function saveAdmissionAPI() {
     if (lead_id) {
       api('PUT', '/leads/'+lead_id, { stage: 'converted' }).catch(()=>{});
     }
-    const loginEmail = res.email || email;
-    const autoEmail = loginEmail && loginEmail.endsWith('@rooman.local') ? ' (login: '+loginEmail+')' : '';
-    toast('Admission saved! ID: ' + res.student_code + autoEmail + ' | Password: student123', 'success');
+    if (_admMode === 'add-invoice') {
+      toast('Course added & invoice raised for ' + (name || 'student') + '.', 'success');
+    } else {
+      const loginEmail = res.email || email;
+      const autoEmail = loginEmail && loginEmail.endsWith('@rooman.local') ? ' (login: '+loginEmail+')' : '';
+      toast('Admission saved! ID: ' + res.student_code + autoEmail + ' | Password: student123', 'success');
+    }
     closeModal('modal-admission');
     loadAdmissions();
     loadStudents();
@@ -12281,11 +12586,13 @@ function renderInvoiceViewer(cfg) {
       var cancelled = Number(i.is_cancelled)===1;
       var strike = cancelled ? 'text-decoration:line-through;color:#9ca3af;' : '';
       var statusCell = cancelled ? '<span style="color:#dc2626;font-weight:700">VOID</span>' : (i.status||'pending');
+      var rcpt = (i.status==='paid' && i.receipt_number) ? '<span style="color:#4f46e5;font-weight:600">'+i.receipt_number+'</span>' : '<span style="color:#9ca3af">\u2014</span>';
       return '<tr><td style="padding:7px 10px;border:1px solid #e5e7eb;'+strike+'">Installment '+i._displayNum+'</td>'
         +'<td style="padding:7px 10px;border:1px solid #e5e7eb;'+strike+'">'+fmtDate(i.due_date)+'</td>'
         +'<td style="padding:7px 10px;border:1px solid #e5e7eb;text-align:right;'+strike+'">'+rup(i.amount)+'</td>'
-        +'<td style="padding:7px 10px;border:1px solid #e5e7eb;text-transform:capitalize">'+statusCell+'</td></tr>';
-    }).join('') || '<tr><td colspan="4" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment \u2014 no installments</td></tr>';
+        +'<td style="padding:7px 10px;border:1px solid #e5e7eb;text-transform:capitalize">'+statusCell+'</td>'
+        +'<td style="padding:7px 10px;border:1px solid #e5e7eb">'+rcpt+'</td></tr>';
+    }).join('') || '<tr><td colspan="5" style="padding:8px;border:1px solid #e5e7eb;text-align:center;color:#9ca3af">Full payment \u2014 no installments</td></tr>';
     var _amtPaid = Number(inv.amount_paid||0), _amtCancelled = Number(inv.cancelled_amount||0);
     var invCancelled = Number(inv.is_cancelled)===1;
     var invCancelledWhen = inv.cancelled_at ? new Date(inv.cancelled_at).toLocaleString('en-IN') : '';
@@ -12316,8 +12623,7 @@ function renderInvoiceViewer(cfg) {
       + '<div style="font-size:12px;opacity:.8;margin-top:2px">www.rooman.net &nbsp;|&nbsp; accounts@rooman.net</div></div>'
       + '<div style="text-align:right"><div style="font-size:24px;font-weight:800;letter-spacing:3px">INVOICE</div>'
       + '<div style="font-size:12px;opacity:.85;margin-top:6px">No: <b>'+inv.invoice_number+'</b></div>'
-      + '<div style="font-size:12px;opacity:.85">Date: '+fmtDate(inv.invoice_date)+'</div>'
-      + '<div style="font-size:12px;opacity:.85">Due: '+fmtDate(inv.due_date)+'</div></div></div>'
+      + '<div style="font-size:12px;opacity:.85">Date: '+fmtDate(inv.invoice_date)+'</div></div></div>'
       + '<div style="padding:18px 26px;border-bottom:1px solid #e5e7eb"><div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Bill To</div>'
       + '<div style="font-size:15px;font-weight:700">'+(inv.student_name||'')+'</div>'
       + '<div style="font-size:13px;color:#374151;margin-top:2px">Student ID: '+(inv.student_code||'\u2014')+(inv.student_phone?' &nbsp;\u00B7&nbsp; '+inv.student_phone:'')+'</div>'
@@ -12330,7 +12636,7 @@ function renderInvoiceViewer(cfg) {
       + '<tr style="background:#eef2ff"><td style="padding:9px 10px;border:1px solid #e5e7eb;font-weight:800;color:#1e1b4b">TOTAL PAYABLE</td><td style="padding:9px 10px;border:1px solid #e5e7eb;text-align:right;font-weight:800;color:#4f46e5;font-size:15px">'+rup(inv.total)+'</td></tr>'
       + '</tbody></table></div>'
       + '<div style="padding:0 26px 18px"><div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Installment Schedule ('+(inv.fee_plan||'\u2014')+')</div>'
-      + '<table style="font-size:13px"><thead><tr style="background:#f9fafb"><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Installment</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Due Date</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:right">Amount</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Status</th></tr></thead><tbody>'+instRows+'</tbody></table></div>'
+      + '<table style="font-size:13px"><thead><tr style="background:#f9fafb"><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Installment</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Due Date</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:right">Amount</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Status</th><th style="padding:8px 10px;border:1px solid #e5e7eb;text-align:left">Receipt No</th></tr></thead><tbody>'+instRows+'</tbody></table></div>'
       + '<div style="padding:0 26px 18px;display:grid;grid-template-columns:1fr 1fr;gap:20px"><div><div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Payment Instructions</div><div style="font-size:12px;line-height:1.7">'+bankHtml+'</div></div>'
       + '<div><div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Terms &amp; Conditions</div><div style="font-size:11px;color:#4b5563;line-height:1.6">\u2022 Installments must be paid on or before their due dates.<br>\u2022 Fees are non-refundable after the course commences.<br>\u2022 Please share the payment reference with accounts@rooman.net.</div></div></div>'
       + '<div style="padding:0 26px 18px"><table style="font-size:13px;width:auto;margin-left:auto">'
@@ -12487,21 +12793,27 @@ function renderInvoiceViewer(cfg) {
 }
 
 // Fetch a raised invoice and open it in a popup viewer (printable / Save-as-PDF).
+//
+// The tab is pointed at a REAL url, /invoice-view.html, instead of being built with
+// window.open('', '_blank') + document.write() + a history.replaceState() that tried
+// to fake a nice address. That never worked: the tab stays on its initial about:blank
+// document, where Chrome ignores replaceState (so the address bar kept showing
+// "about:blank") and will not attach a favicon to the document (hence the default
+// globe instead of the Rooman icon). A real URL fixes both.
+//
+// invoice-view.html is a plain static file, so it is served by the existing static
+// middleware and needs no new server route — nothing on the backend changes.
+//
+// renderInvoiceViewer stays the single source of truth for the viewer itself; we
+// hand its source to the host page, which runs it. Nothing secret goes in the URL -
+// the host page reads the token and permissions from localStorage, which it shares
+// with this page because it is served from the same origin.
 async function openInvoice(invoiceNumber, invoiceId) {
-  const canVoid = !!(currentUser && ['admin','coordinator'].includes(currentUser.role));
-  const win = window.open('', '_blank');
+  window.__invoiceViewerSrc = renderInvoiceViewer.toString();
+  const url = '/invoice-view.html?n=' + encodeURIComponent(invoiceNumber)
+    + (invoiceId != null ? '&id=' + encodeURIComponent(invoiceId) : '');
+  const win = window.open(url, '_blank');
   if (!win) { toast('Please allow popups to view the invoice', 'error'); return; }
-  const cfg = { api: API, token: token, invoiceNumber: invoiceNumber, invoiceId: (invoiceId != null ? invoiceId : null), canVoid: canVoid };
-  const boot = ('(' + renderInvoiceViewer.toString() + ')(' + JSON.stringify(cfg) + ');').replace(/<\/script>/gi, '<\\/script>');
-  const styles = '@media print { .no-print { display:none } @page { margin:14mm } }'
-    + "body { font-family: Georgia, 'Times New Roman', serif; color:#1f2937; margin:0; padding:24px; background:#f3f4f6 }"
-    + '.sheet { position:relative; max-width:760px; margin:0 auto; background:#fff; border:1px solid #d1d5db; border-radius:8px; overflow:hidden }'
-    + '.hdr { background:#1e1b4b; color:#fff; padding:20px 26px; display:flex; justify-content:space-between; align-items:flex-start }'
-    + 'table { border-collapse:collapse; width:100% }'
-    + '.print-btn { display:inline-block; margin:20px 6px 0; background:#4f46e5; color:#fff; border:none; padding:11px 26px; border-radius:7px; font-size:14px; cursor:pointer; text-decoration:none }'
-    + '.btn-row { text-align:center }';
-  win.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice '+invoiceNumber+'</title><style>'+styles+'</style></head><body><div id="viewer" style="text-align:center;padding:40px;color:#6b7280">Loading\u2026</div><scr'+'ipt>'+boot+'</scr'+'ipt></body></html>');
-  win.document.close();
 }
 
 // Resolve a student's latest invoice by student_id, then open the existing invoice viewer.
@@ -13088,6 +13400,108 @@ async function toggleStudentActive(id, name, makeInactive) {
   } catch (e) { toast('Could not update status: ' + e.message, 'error'); }
 }
 
+// ── Bulk selection for the person-group tables (Students & Admissions) ─────────
+// `kind` is 'students' or 'admissions'. Each row checkbox carries data-ids = the
+// comma list of that person's student record ids (a person may hold several
+// courses), so one ticked row can expand to several record deletes. Admin only —
+// checkboxes are rendered only for admins and the DELETE endpoint is admin-gated.
+var _bulkSel = { students:{}, admissions:{} };   // kind -> { rowKey: idsCsv }
+
+function bulkRowCheck(kind, cb){
+  if(cb.checked) _bulkSel[kind][cb.value] = cb.getAttribute('data-ids') || cb.value;
+  else delete _bulkSel[kind][cb.value];
+  refreshBulkBar(kind);
+}
+function bulkSelectAll(kind, cb){
+  document.querySelectorAll('.'+kind+'-row-check').forEach(function(el){
+    el.checked = cb.checked;
+    if(cb.checked) _bulkSel[kind][el.value] = el.getAttribute('data-ids') || el.value;
+    else delete _bulkSel[kind][el.value];
+  });
+  refreshBulkBar(kind);
+}
+function clearBulkSel(kind){
+  _bulkSel[kind] = {};
+  document.querySelectorAll('.'+kind+'-row-check').forEach(function(el){ el.checked=false; });
+  var sa=document.getElementById(kind+'-select-all'); if(sa){ sa.checked=false; sa.indeterminate=false; }
+  refreshBulkBar(kind);
+}
+function refreshBulkBar(kind){
+  var keys = Object.keys(_bulkSel[kind]);
+  var bar = document.getElementById(kind+'-bulk-bar');
+  var cnt = document.getElementById(kind+'-bulk-count');
+  if(cnt) cnt.textContent = keys.length;
+  if(bar) bar.style.display = keys.length ? 'flex' : 'none';
+  var boxes = document.querySelectorAll('.'+kind+'-row-check');
+  var sa = document.getElementById(kind+'-select-all');
+  if(sa){
+    var selected = 0;
+    boxes.forEach(function(el){ if(_bulkSel[kind][el.value]) selected++; });
+    sa.checked = boxes.length>0 && selected===boxes.length;
+    sa.indeterminate = selected>0 && selected<boxes.length;
+  }
+}
+// ADMIN ONLY — permanently delete every selected person (and all their course
+// records) from Students or Admissions. Loops the admin-gated DELETE /students/:id.
+async function massDeletePersons(kind){
+  var keys = Object.keys(_bulkSel[kind]);
+  if(!keys.length){ toast('Select at least one row first.','error'); return; }
+  var ids = [];
+  keys.forEach(function(k){
+    String(_bulkSel[kind][k]).split(',').forEach(function(x){ x=x.trim(); if(x) ids.push(x); });
+  });
+  var noun = (kind==='admissions') ? 'admission' : 'student';
+  var ok = await uiConfirm(
+    'Permanently delete '+keys.length+' selected '+noun+(keys.length>1?'s':'')+'? '
+    +'This removes their admission'+(keys.length>1?'s':'')+', invoices, installments, attendance and '
+    +'certificates. This cannot be undone.',
+    { title:'Delete '+(keys.length>1?noun+'s':noun), okText:'Delete '+keys.length, danger:true });
+  if(!ok) return;
+  var okCount=0, failCount=0;
+  for(var i=0;i<ids.length;i++){
+    try { await api('DELETE','/students/'+ids[i]); okCount++; }
+    catch(e){ failCount++; }
+  }
+  toast('Deleted '+okCount+' record'+(okCount===1?'':'s')+(failCount?(' \u00b7 '+failCount+' failed'):''), failCount?'error':'success');
+  _bulkSel[kind] = {};
+  if(document.getElementById('students-table')) loadStudents();
+  if(document.querySelector('#page-admissions tbody')) loadAdmissions();
+}
+
+// ADMIN ONLY — permanently delete a person's admission(s). `ids` is a comma list
+// of student record ids (one person may hold several courses). Unlike Deactivate,
+// this destroys the records and their fees/invoices/attendance/certificates on
+// the server and cannot be undone. Refreshes whichever table is on screen.
+async function deleteStudentPerson(ids, name, count) {
+  const idList = String(ids || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (!idList.length) return;
+  const many = Number(count) > 1;
+  const ok = await uiConfirm(
+    'Permanently delete ' + name + (many ? (' and all ' + count + ' of their course records') : '') + '? '
+    + 'This removes the admission' + (many ? 's' : '') + ', invoices, installments, attendance and certificates. This cannot be undone.',
+    { title: 'Delete Student', okText: 'Delete', danger: true });
+  if (!ok) return;
+  try {
+    for (const id of idList) { await api('DELETE', '/students/' + id); }
+    toast('Deleted ' + name, 'success');
+    if (document.getElementById('students-table')) loadStudents();
+    if (document.querySelector('#page-admissions tbody')) loadAdmissions();
+  } catch (e) { toast('Could not delete: ' + e.message, 'error'); }
+}
+
+// ADMIN ONLY — permanently delete an enquiry/lead and its activity history.
+async function deleteLead(id, name) {
+  const ok = await uiConfirm(
+    'Permanently delete the enquiry for ' + name + '? Its activity history will be removed. This cannot be undone.',
+    { title: 'Delete Enquiry', okText: 'Delete', danger: true });
+  if (!ok) return;
+  try {
+    await api('DELETE', '/leads/' + id);
+    toast('Enquiry deleted', 'success');
+    loadLeads();
+  } catch (e) { toast('Could not delete: ' + e.message, 'error'); }
+}
+
 async function loadStudents() {
   const tbody = document.getElementById('students-table');
   if(tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:20px">Loading students...</td></tr>';
@@ -13102,8 +13516,14 @@ async function loadStudents() {
       batchFilter.innerHTML = '<option value="">All Batches</option>' + bnames.map(b=>'<option>' + b + '</option>').join('');
     }
     if(!tbody) return;
+    // Bulk selection resets on each (re)load; only admins get the checkboxes.
+    const admin = !!(currentUser && currentUser.role === 'admin');
+    _bulkSel.students = {};
+    const saWrap = document.getElementById('students-select-all-wrap');
+    if(saWrap) saWrap.style.display = admin ? '' : 'none';
     if(!students.length) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">No students found</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No students found</td></tr>';
+      refreshBulkBar('students');
       return;
     }
     tbody.innerHTML = groupStudentsByPerson(students).map(g => {
@@ -13125,7 +13545,11 @@ async function loadStudents() {
       // Filter attributes cover ALL of the person's codes/batches so search & batch filter still hit.
       const dataId = g.codes.join(' ').toLowerCase();
       const dataBatch = g.batches.join('|');
+      const cbCell = admin
+        ? '<td><input type="checkbox" class="students-row-check" value="'+s.id+'" data-ids="'+g.records.map(r=>r.id).join(',')+'" onclick="bulkRowCheck(\'students\',this)"></td>'
+        : '<td></td>';
       return '<tr data-name="'+(s.name||'').toLowerCase()+'" data-id="'+dataId+'" data-batch="'+dataBatch+'" data-status="'+statusLabel+'">'
+        +cbCell
         +'<td><strong>'+(s.name||'--')+'</strong>'+courseBadge+'</td>'
         +'<td>'+codeCell+'</td>'
         +'<td>'+batchCell+'</td>'
@@ -13141,8 +13565,12 @@ async function loadStudents() {
         +(isInactive
           ? '<button class="btn btn-sm" style="background:#065f46;color:#fff;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',false)">Reactivate</button>'
           : '<button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',true)">Deactivate</button>')
+        +((currentUser && currentUser.role==='admin')
+          ? '<button class="btn btn-sm" style="background:#991b1b;color:#fff;border-radius:6px;padding:4px 8px" onclick="deleteStudentPerson(\''+g.records.map(r=>r.id).join(',')+'\',\''+safeName+'\','+g.count+')">Delete</button>'
+          : '')
         +'</div></td></tr>';
     }).join('');
+    refreshBulkBar('students');
   } catch(e) {
     if(tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px">Error: ' + e.message + '</td></tr>';
     toast('Students load error: ' + e.message, 'error');
@@ -13167,7 +13595,7 @@ function filterStudents() {
   if(!placeholder) {
     placeholder = document.createElement('tr');
     placeholder.id = 'students-no-results';
-    placeholder.innerHTML = '<td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">No students match your search</td>';
+    placeholder.innerHTML = '<td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No students match your search</td>';
     const tb = document.getElementById('students-table');
     if(tb) tb.appendChild(placeholder);
   }
@@ -14073,6 +14501,12 @@ async function openStudentModalAPI(id) {
   openModal('modal-student-view');
   const content = document.getElementById('student-modal-content');
   if(content) content.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gray-400)">Loading…</div>';
+  // "Add Course & Raise Invoice" button — only for roles that can raise invoices.
+  const addBtn = document.getElementById('sv-add-invoice-btn');
+  if (addBtn) {
+    if (canAddCourse()) { addBtn.style.display = ''; addBtn.onclick = function(){ openAddInvoice(id); }; }
+    else { addBtn.style.display = 'none'; addBtn.onclick = null; }
+  }
   try {
     // Fetch the clicked record, then find all of this person's other course records.
     const s = await api('GET', '/students/' + id);
@@ -14143,8 +14577,18 @@ async function openStudentModalAPI(id) {
         +'<div style="font-weight:700;color:var(--gray-500);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Documents</div>'
         +'<div id="sv-doc-list" style="font-size:13px"><div style="color:var(--gray-400)">Loading…</div></div>'
         +'</div>';
+      // Notes — shared across all of this person's course records.
+      html += '<div style="border:1px solid var(--gray-200);border-radius:10px;padding:14px;margin-bottom:16px">'
+        +'<div style="font-weight:700;color:var(--gray-500);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Notes</div>'
+        +'<div style="margin-bottom:12px">'
+        +'<textarea id="sv-note-input" rows="3" placeholder="Add a note…" style="display:block;width:100%;box-sizing:border-box;min-height:64px;resize:vertical;padding:8px 10px;border:1px solid var(--gray-300);border-radius:7px;font-size:13px;line-height:1.4;font-family:inherit;background:#fff;color:var(--gray-800)"></textarea>'
+        +'<div style="text-align:right;margin-top:8px"><button type="button" class="btn btn-primary btn-sm" onclick="addStudentNote('+id+')">+ Add Note</button></div>'
+        +'</div>'
+        +'<div id="sv-note-list" style="font-size:13px"><div style="color:var(--gray-400)">Loading…</div></div>'
+        +'</div>';
       content.innerHTML = html;
       loadStudentViewDocuments(id);
+      loadStudentNotes(id);
     }
   } catch(e) { toast('Failed to load student: '+e.message,'error'); }
 }
@@ -14171,6 +14615,53 @@ async function loadStudentViewDocuments(studentId) {
   } catch(e) {
     list.innerHTML = '<div style="color:var(--danger)">Could not load documents.</div>';
   }
+}
+
+// ── Student / Admission notes (shared per person) ──────────────────────────
+async function loadStudentNotes(studentId) {
+  const list = document.getElementById('sv-note-list');
+  if(!list) return;
+  const admin = !!(currentUser && currentUser.role === 'admin');
+  try {
+    const notes = await api('GET', '/students/'+studentId+'/notes');
+    if(!notes || !notes.length) {
+      list.innerHTML = '<div style="color:var(--gray-400)">No notes yet.</div>';
+      return;
+    }
+    list.innerHTML = notes.map(n =>
+      '<div style="padding:8px 0;border-bottom:1px solid var(--gray-100)">'
+      +'<div style="white-space:pre-wrap;color:var(--gray-800)">'+esc(n.note)+'</div>'
+      +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px">'
+      +'<div style="color:var(--gray-400);font-size:11px">'+esc(n.author_name||'Unknown')+(n.created_at?' • '+esc(n.created_at):'')+'</div>'
+      +(admin ? '<button type="button" class="btn btn-outline btn-sm" onclick="deleteStudentNote('+studentId+','+n.id+')" style="padding:2px 8px">Delete</button>' : '')
+      +'</div></div>'
+    ).join('');
+  } catch(e) {
+    list.innerHTML = '<div style="color:var(--danger)">Could not load notes.</div>';
+  }
+}
+
+async function addStudentNote(studentId) {
+  const ta = document.getElementById('sv-note-input');
+  if(!ta) return;
+  const note = ta.value.trim();
+  if(!note) { toast('Please type a note first.','error'); return; }
+  try {
+    await api('POST', '/students/'+studentId+'/notes', { note });
+    ta.value = '';
+    toast('Note added','success');
+    loadStudentNotes(studentId);
+  } catch(e) { toast('Failed to add note: '+e.message,'error'); }
+}
+
+async function deleteStudentNote(studentId, noteId) {
+  const ok = await uiConfirm('Delete this note? This cannot be undone.', { title:'Delete Note', okText:'Delete', danger:true });
+  if(!ok) return;
+  try {
+    await api('DELETE', '/students/'+studentId+'/notes/'+noteId);
+    toast('Note deleted','success');
+    loadStudentNotes(studentId);
+  } catch(e) { toast('Failed to delete note: '+e.message,'error'); }
 }
 
 // Open a document in a new browser tab (auth header required, so fetch as a blob).
@@ -14304,7 +14795,7 @@ function renderFeeTables(){
     const daysBadge = i.days_overdue > 14 ? badge(i.days_overdue+' days','br') : badge(i.days_overdue+' days','by');
     return '<tr id="'+rowId+'"><td><strong>'+(i.student_name||'--')+'</strong></td><td>'+(i.student_code||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>#'+(i.installment_number||'--')+'</td><td>'+fa+'</td><td>'+(i.due_date||'--')+'</td><td>'+daysBadge+'</td>'
       +'<td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-success btn-sm" onclick="openFeeRemind('+i.id+',\''+sn+'\','+Number(i.amount||0)+',\''+(i.due_date||'')+'\','+Number(i.installment_number||0)+')">WhatsApp</button>'
-      +'<button class="btn btn-primary btn-sm" onclick="openPaymentModalAPI('+i.id+',\''+sn+'\',\''+fa+'\',\''+rowId+'\')">Record Payment</button>'
+      +(canEditFees() ? '<button class="btn btn-primary btn-sm" onclick="openPaymentModalAPI('+i.id+',\''+sn+'\',\''+fa+'\',\''+rowId+'\')">Record Payment</button>' : '')
       +(i.status==='paid' ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>' : '')
       +'<button class="btn btn-outline btn-sm" onclick="openInvoiceByStudentId('+i.student_id+')">View Invoice</button></td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No overdue fees</td></tr>';
@@ -14325,11 +14816,11 @@ function renderFeeTables(){
     const receiptBtn = i.status === 'paid'
       ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>'
       : '';
-    const recordBtn = canPay
+    const recordBtn = (canPay && canEditFees())
       ? '<button class="btn btn-primary btn-sm" onclick="openPaymentModalAPI('+i.id+',\''+sn2+'\',\''+fa2+'\',\''+rowId2+'\')">Record</button>'
       : '';
-    // Admin/Coordinator may edit an UNPAID installment's amount / due date / discount / notes.
-    const canEditInst = currentUser && ['admin','coordinator'].includes(currentUser.role);
+    // Users with "Edit Fees & Invoices" may edit an UNPAID installment's amount / due date / discount / notes.
+    const canEditInst = canEditFees();
     const editInstBtn = (canPay && canEditInst)
       ? '<button class="btn btn-outline btn-sm" style="color:#4f46e5;border-color:#4f46e5" onclick="openEditInstallmentModal('+i.id+')">\u270E Edit</button>'
       : '';
@@ -14341,8 +14832,8 @@ function renderFeeTables(){
   // Payment history table. Cancelled (VOID) receipts stay listed for the audit
   // trail: struck-through, a red VOID badge, no invoice link, and a green
   // "Record Revised Payment" action to reissue a fresh receipt.
-  const canRevise = currentUser && ['admin','coordinator'].includes(currentUser.role);
-  const canEditPay = canRevise;                                           // edit = admin + coordinator
+  const canRevise = canEditFees();
+  const canEditPay = canRevise;                                           // edit = "Edit Fees & Invoices" grant (admin always)
   const canAdminPay = currentUser && currentUser.role === 'admin';        // delete + refund = admin only
   // Void receipts that have already been superseded (a newer row links back to them via
   // cancels_installment_id — a revised payment or a reopened slot) must NOT offer another
@@ -14373,9 +14864,9 @@ function renderFeeTables(){
         + (canAdminPay ? '<button class="btn btn-outline btn-sm" style="color:#b45309;border-color:#f59e0b" onclick="openRefundModal('+i.id+')">↵ Refund</button>' : '')
         + (canAdminPay ? '<button class="btn btn-outline btn-sm" style="color:#dc2626;border-color:#fca5a5" onclick="confirmDeletePayment('+i.id+')">🗑 Delete</button>' : '');
     }
-    return '<tr'+rowStyle+'><td>'+(i.student_name||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>'+fmt(i.amount)+'</td><td>'+((i.paid_date||'--').toString().slice(0,10))+'</td><td>'+(i.payment_mode||'--')+'</td><td>'+(i.reference_number||'--')+'</td><td>#'+(i.installment_number||'--')+'</td>'
+    return '<tr'+rowStyle+'><td>'+(i.student_name||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>'+fmt(i.amount)+'</td><td>'+((i.paid_date||'--').toString().slice(0,10))+'</td><td>'+(i.payment_mode||'--')+'</td><td>'+(i.reference_number||'--')+'</td><td>'+(i.receipt_number||'--')+'</td><td>#'+(i.installment_number||'--')+'</td>'
       +'<td style="white-space:nowrap"><div style="display:flex;gap:6px;flex-wrap:wrap">'+actions+'</div></td></tr>';
-  }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No payment history</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:16px">No payment history</td></tr>';
 
   // All Invoices — serial-wise by invoice number.
   const invTb = document.querySelector('#fees-invoices tbody');
@@ -14440,8 +14931,8 @@ function exportFeesCSV(){
     rows = (_feesRaw.all||[]).filter(i=>feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.installment_number,i.amount,i.due_date,i.status]);
   } else if(document.getElementById('fees-history') && document.getElementById('fees-history').classList.contains('active')){
     name = 'payment-history';
-    headers = ['Student','Student Code','Centre','Batch','Course','Amount','Paid Date','Mode','Reference','Type'];
-    rows = (_feesRaw.history||[]).filter(i=>feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.amount,i.paid_date,i.payment_mode,i.reference_number,'Installment #'+i.installment_number]);
+    headers = ['Student','Student Code','Centre','Batch','Course','Amount','Paid Date','Mode','Reference','Receipt No','Type'];
+    rows = (_feesRaw.history||[]).filter(i=>feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.amount,i.paid_date,i.payment_mode,i.reference_number,i.receipt_number,'Installment #'+i.installment_number]);
   } else { toast('Open Overdue, All Installments, or Payment History to export','error'); return; }
   if(!rows.length){ toast('Nothing to export for the current filters','error'); return; }
   const csv = [headers].concat(rows).map(r=>r.map(_feeCsvCell).join(',')).join('\r\n');
@@ -15520,6 +16011,7 @@ function renderLeadsAllTable(list){
     var d = l.created_at ? new Date(l.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short'}) : '\u2014';
     var nxt = l.next_contact || '\u2014';
     var checked = _leadSelected[l.id] ? ' checked' : '';
+    var safeLeadName = String(l.name||'').replace(/'/g,"\\'");
     return '<tr>'
       +'<td><input type="checkbox" class="lead-row-check" value="'+l.id+'"'+checked+' onclick="onLeadRowCheck('+l.id+',this.checked)"></td>'
       +'<td><strong style="cursor:pointer;color:var(--primary)" onclick="openLeadDetail('+l.id+')">'+(l.name||'\u2014')+'</strong></td>'
@@ -15530,7 +16022,11 @@ function renderLeadsAllTable(list){
       +'<td>'+leadStageBadge(l.stage)+'</td>'
       +'<td>'+(l.assigned_name||'<span style="color:var(--gray-400)">Unassigned</span>')+'</td>'
       +'<td>'+nxt+'</td>'
-      +'<td><button class="btn btn-primary btn-sm" onclick="openLeadDetail('+l.id+')">View</button></td>'
+      +'<td><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="openLeadDetail('+l.id+')">View</button>'
+      +((currentUser && currentUser.role==='admin')
+        ? '<button class="btn btn-sm" style="background:#991b1b;color:#fff;border-radius:6px;padding:4px 8px" onclick="deleteLead('+l.id+',\''+safeLeadName+'\')">Delete</button>'
+        : '')
+      +'</div></td>'
       +'</tr>';
   }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">No leads found</td></tr>';
   renderLeadsPagination();
@@ -15770,6 +16266,25 @@ async function submitChangeOwner(){
 }
 
 // ---- Mass Convert (set stage → converted) ------------------------------------
+// ADMIN ONLY — permanently delete every selected lead (loops the admin-gated
+// DELETE /leads/:id). Non-admins never see the button and the endpoint 403s them.
+async function massDeleteLeads(){
+  var ids = requireSelection(); if(!ids) return;
+  var ok = await uiConfirm(
+    'Permanently delete '+ids.length+' selected enquir'+(ids.length>1?'ies':'y')+'? '
+    +'Their activity history will be removed. This cannot be undone.',
+    { title:'Delete Enquiries', okText:'Delete '+ids.length, danger:true });
+  if(!ok) return;
+  var okCount=0, failCount=0;
+  for(var i=0;i<ids.length;i++){
+    try { await api('DELETE','/leads/'+ids[i]); okCount++; }
+    catch(e){ failCount++; }
+  }
+  toast('Deleted '+okCount+' enquir'+(okCount===1?'y':'ies')+(failCount?(' \u00b7 '+failCount+' failed'):''), failCount?'error':'success');
+  clearLeadSelection();
+  loadLeads();
+}
+
 async function massConvert(){
   var ids = requireSelection(); if(!ids) return;
   if(!(await uiConfirm('Mark '+ids.length+' lead(s) as Converted?', {title:'Mass Convert', okText:'Convert'}))) return;
@@ -15787,6 +16302,8 @@ async function loadLeads() {
   try {
     const _etBtn = document.getElementById('btn-email-templates');
     if(_etBtn) _etBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
+    const _leadDelBtn = document.getElementById('lead-bulk-delete-btn');
+    if(_leadDelBtn) _leadDelBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     const [leads, pipeline, overdue] = await Promise.all([
       api('GET','/leads'),
       api('GET','/leads/pipeline').catch(()=>({})),
@@ -15911,8 +16428,22 @@ async function openLeadDetail(id) {
     renderLeadCustomFieldsDetail('ld-custom-fields', parseLeadCustomData(l));
     const sel = document.getElementById('ld-stage-select');
     if(sel) sel.value = l.stage || 'enquiry';
+    // Lock the stage dropdown and the Convert button only when this person ACTUALLY
+    // exists in Students/Admissions — that (not the stage flag) is the true "already
+    // converted" state that must not create duplicate students. A stale
+    // stage='converted' with no matching student stays fully editable/convertible.
+    const enrolled = await leadHasStudentRecord(l);
+    if(sel) {
+      sel.disabled = enrolled;
+      sel.title = enrolled ? 'This person is already in Admissions/Students — the stage is locked. Create a new lead to enrol again.' : '';
+    }
     const convertBtn = document.getElementById('ld-convert-btn');
-    if(convertBtn) convertBtn.style.display = (l.stage==='hot-lead'||l.stage==='converted') ? '' : 'none';
+    if(convertBtn) {
+      convertBtn.style.display = (l.stage==='hot-lead'||l.stage==='converted') ? '' : 'none';
+      convertBtn.innerHTML = enrolled ? '&#10003; Already in Admissions' : '&#127891; Convert to Admission';
+      convertBtn.classList.toggle('btn-success', !enrolled);
+      convertBtn.classList.toggle('btn-outline', enrolled);
+    }
     // Activity log — store and render through the sub-tab filter (reset to "All")
     _leadActivities = acts || [];
     filterLeadActivities('all', document.querySelector('#ld-act-tabs .modal-tab[data-actfilter="all"]'));
@@ -16211,6 +16742,19 @@ async function updateLeadStageInline() {
   const id = document.getElementById('ld-id').value;
   const stage = document.getElementById('ld-stage-select').value;
   if(!id||!stage) return;
+  // Lock the stage away from 'converted' ONLY when this person is genuinely enrolled
+  // in Students/Admissions. A stale stage='converted' with no matching student is
+  // allowed to move so orphaned leads can be corrected.
+  if(_currentLeadData && _currentLeadData.stage === 'converted' && stage !== 'converted'
+     && await leadHasStudentRecord(_currentLeadData)) {
+    const sel = document.getElementById('ld-stage-select');
+    if(sel) sel.value = 'converted';
+    await uiConfirm(
+      'This person is already in Admissions/Students, so this lead\'s stage is locked. '
+      + 'If you need a different outcome, please create a new lead.',
+      { title: 'Stage Locked', okText: 'OK', alertOnly: true });
+    return;
+  }
   try {
     await api('PUT', '/leads/'+id, { stage });
     document.getElementById('ld-stage-badge').innerHTML = leadStageBadge(stage);
@@ -16222,9 +16766,42 @@ async function updateLeadStageInline() {
   } catch(e) { toast(e.message,'error'); }
 }
 
+// Does this lead already have a real Student/Admission record? We match on email
+// (preferred) or phone, case-insensitively. This is the authoritative signal for
+// "already converted" — a mere stage='converted' flag can be stale (e.g. set by
+// bulk-convert or a manual dropdown change, or left behind after a student was
+// deleted), so gating on it alone wrongly locks leads that were never enrolled.
+async function leadHasStudentRecord(lead) {
+  if(!lead) return false;
+  const email = String(lead.email||'').trim().toLowerCase();
+  const phone = String(lead.phone||'').replace(/\D/g,'');
+  if(!email && !phone) return false;
+  try {
+    const all = await api('GET','/students');
+    return (all||[]).some(s => {
+      const se = String(s.user_email||s.email||'').trim().toLowerCase();
+      const sp = String(s.phone||'').replace(/\D/g,'');
+      return (email && se && se === email) || (phone && sp && sp === phone);
+    });
+  } catch(e) { return false; }
+}
+
 async function convertLeadToAdmission() {
   const l = _currentLeadData;
   if(!l) { toast('No lead data loaded','error'); return; }
+  // Block re-conversion ONLY when a real student/admission already exists for this
+  // person. Re-opening the admission form for someone already enrolled would POST
+  // /students again and create a duplicate student/user account. A stale
+  // stage='converted' with no matching student is allowed through so orphaned
+  // leads can still be enrolled.
+  if(await leadHasStudentRecord(l)) {
+    await uiConfirm(
+      'This person is already in Admissions / Students. '
+      + 'To enrol them again, please create a new lead — re-converting the same '
+      + 'lead would create duplicate student accounts.',
+      { title: 'Already in Admissions', okText: 'OK', alertOnly: true });
+    return;
+  }
   closeLeadDetail();
   await openAdmissionModal();
   // Pre-fill admission form with lead data (openAdmissionModal clears fields first)
@@ -16819,12 +17396,18 @@ async function sendLeadComms() {
 // ===================================================
 async function loadAdmissions() {
   const tbody = document.querySelector('#page-admissions tbody');
-  if(tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px">Loading admissions...</td></tr>';
+  if(tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:20px">Loading admissions...</td></tr>';
   try {
     const students = await api('GET','/students');
     if(!tbody) return;
+    // Bulk selection resets on each (re)load; only admins get the checkboxes.
+    const admin = !!(currentUser && currentUser.role === 'admin');
+    _bulkSel.admissions = {};
+    const saWrap = document.getElementById('admissions-select-all-wrap');
+    if(saWrap) saWrap.style.display = admin ? '' : 'none';
     if(!students.length) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">No admissions yet. Click "New Admission" to add one.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No admissions yet. Click "New Admission" to add one.</td></tr>';
+      refreshBulkBar('admissions');
       return;
     }
     tbody.innerHTML = groupStudentsByPerson(students).map(g => {
@@ -16834,18 +17417,27 @@ async function loadAdmissions() {
       const courseBadge = multi ? ' <span class="badge badge-blue" style="font-size:10px">'+g.count+' courses</span>' : '';
       const batchCell = g.batches.length ? g.batches.join(', ') : '<em style="color:var(--gray-400)">Not assigned</em>';
       const planCell = multi ? 'Multiple' : (s.fee_plan||'--');
-      return '<tr><td><strong>'+(s.name||'--')+'</strong>'+courseBadge+'</td>'
+      const safeName = (s.name||'').replace(/'/g,"\\'");
+      const cbCell = admin
+        ? '<td><input type="checkbox" class="admissions-row-check" value="'+s.id+'" data-ids="'+g.records.map(r=>r.id).join(',')+'" onclick="bulkRowCheck(\'admissions\',this)"></td>'
+        : '<td></td>';
+      return '<tr>'+cbCell+'<td><strong>'+(s.name||'--')+'</strong>'+courseBadge+'</td>'
         +'<td>'+batchCell+'</td>'
         +'<td>'+(s.admission_date||'--')+'</td>'
         +'<td>'+planCell+'</td>'
         +'<td>'+fmt(g.totalFee||0)+'</td>'
         +'<td>'+feeStatus+'</td>'
         +'<td>'+statusBadge(s.status||'active')+'</td>'
-        +'<td><button class="btn btn-outline btn-sm" onclick="openStudentModalAPI('+s.id+')">View</button>'
-        +' <button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button></td></tr>';
+        +'<td><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openStudentModalAPI('+s.id+')">View</button>'
+        +'<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>'
+        +(admin
+          ? '<button class="btn btn-sm" style="background:#991b1b;color:#fff;border-radius:6px;padding:4px 8px" onclick="deleteStudentPerson(\''+g.records.map(r=>r.id).join(',')+'\',\''+safeName+'\','+g.count+')">Delete</button>'
+          : '')
+        +'</div></td></tr>';
     }).join('');
+    refreshBulkBar('admissions');
   } catch(e) {
-    if(tbody) tbody.innerHTML='<tr><td colspan="8" style="text-align:center;color:var(--danger);padding:20px">Error loading admissions: '+e.message+'</td></tr>';
+    if(tbody) tbody.innerHTML='<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px">Error loading admissions: '+e.message+'</td></tr>';
     toast('Admissions: '+e.message,'error');
   }
 }
@@ -17840,6 +18432,63 @@ function exportMisCSV(tbodyId, filename) {
   const blob=new Blob([rows.join('\n')],{type:'text/csv'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download=(filename||'export')+'.csv'; a.click();
+}
+
+// Module-wise Master Database export — reproduces the grouped two-row-header
+// sheet (master-database-student-wise) with as many Completed and Installment
+// blocks as the data needs. Pulls structured rows from /reports/master-student-wise.
+async function exportMasterStudentWise() {
+  let data;
+  try { data = await api('GET','/reports/master-student-wise'); }
+  catch(e){ toast('Could not load report: '+e.message,'error'); return; }
+  if(!Array.isArray(data) || !data.length){ toast('No data to export','error'); return; }
+
+  const maxCompleted = Math.max(3, ...data.map(r => (r.completed||[]).length));
+  const maxInst      = Math.max(3, ...data.map(r => (r.installments||[]).length));
+
+  const q = v => '"' + String(v==null?'':v).replace(/"/g,'""') + '"';
+  const ord = n => { const s=['th','st','nd','rd'], v=n%100; return n+(s[(v-20)%10]||s[v]||s[0]); };
+
+  // Header row 1 — group headers
+  const h1 = ['','Center','Date of Admission','Student ERP ID','Name','Contact Number','Mail ID'];
+  h1.push('Ongoing Course / Module','','','','','');
+  for (let i=0;i<maxCompleted;i++) h1.push('Completed Module / Course','','','','','');
+  h1.push('Invoice Number','Actual Course Fee','Offered Course Fee','Batch Timings','Hrs / Day','Course Duration (Total Hrs)','Hrs Delivered','Hrs Pending','Total Paid','Total Pending');
+  for (let i=0;i<maxInst;i++) h1.push(ord(i+1)+' Inst','','','','');
+  h1.push('Fee Status','Modules Completed','Courses completed','Certificates Issued');
+
+  // Header row 2 — sub headers
+  const h2 = ['','','','','','',''];
+  h2.push('Ongoing Course / Module Name','Faculty Name','Batch ID','Mode','Start Date','Expected End Date');
+  for (let i=0;i<maxCompleted;i++) h2.push('Completed Module / Course Name','Faculty Name','Batch ID','Mode','Start Date','End Date');
+  for (let i=0;i<10;i++) h2.push('');
+  for (let i=0;i<maxInst;i++) h2.push('AMT','DUE DATE','AMT Received','Received Date','Receipt Number');
+  h2.push('','','','');
+
+  const lines = [ h1.map(q).join(','), h2.map(q).join(',') ];
+
+  data.forEach((r, idx) => {
+    const row = [ idx+1, r.center, r.admission_date, r.erp_id, r.name, r.contact, r.email ];
+    const og = r.ongoing || {};
+    row.push(og.name||'', og.faculty||'', og.batch_id||'', og.mode||'', og.start||'', og.end||'');
+    for (let i=0;i<maxCompleted;i++){
+      const c = (r.completed||[])[i] || {};
+      row.push(c.name||'', c.faculty||'', c.batch_id||'', c.mode||'', c.start||'', c.end||'');
+    }
+    row.push(r.invoice_number, r.actual_fee, r.offered_fee, r.batch_timings, r.hours_per_day, r.total_hours, r.hrs_delivered, r.hrs_pending, r.total_paid, r.total_pending);
+    for (let i=0;i<maxInst;i++){
+      const it = (r.installments||[])[i] || {};
+      row.push(it.amt!=null?it.amt:'', it.due_date||'', it.amt_received!=null?it.amt_received:'', it.received_date||'', it.receipt_number||'');
+    }
+    row.push(r.fee_status, r.modules_completed, r.courses_completed, r.certs_issued);
+    lines.push(row.map(q).join(','));
+  });
+
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'master-database-student-wise.csv'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+  toast('Exported module-wise master database','success');
 }
 
 // ===================================================
