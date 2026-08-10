@@ -5,13 +5,29 @@ name: CI
 # the first check the code met was `node --check` on the production box, during
 # the deploy itself (see deploy-changes.sh "Verifying"). This moves those gates
 # to push time, where a failure costs nothing.
+#
+# `push:` is branch-FILTERED because CI has to cover branches that are pushed to
+# directly, with no PR open — main, microservices and devops are all worked on
+# that way. A branch not listed here is covered by its `pull_request` run alone,
+# so anything long-lived enough to be pushed to bare belongs in this list.
 on:
   push:
+    branches: [main, microservices, devops]
   pull_request:
 
-# A new push to the same branch makes the in-flight run obsolete.
+# One run per BRANCH, not per event. An unfiltered `push:` alongside
+# `pull_request:` makes each commit on a branch with an open PR run CI twice —
+# once as refs/heads/<branch>, once as refs/pull/<n>/merge. That happened on PRs
+# #2 and #3: CI #5 (push) and CI #6 (pull_request) did the same five jobs on the
+# same tree.
+#
+# `github.head_ref` is the SOURCE branch on pull_request events and empty on
+# push, so this expression collapses to the same short branch name for both
+# views — and cancel-in-progress then kills the loser. Neither `github.ref`
+# (refs/heads/devops vs refs/pull/3/merge) nor the PR number (empty on push) can
+# do that, which is why the earlier attempts at this still double-ran.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -81,10 +97,10 @@ jobs:
     name: Deploy map + flatten invariants
     runs-on: ubuntu-latest
     steps:
+      # A full checkout is not needed, but the script's soft check runs
+      # `git ls-files backend/routes/*.js` to find routes with no MAP entry, so
+      # the index has to be present — a fetch-depth of 1 is enough for that.
       - uses: actions/checkout@v4
-        with:
-          # The soft check below diffs against the parent commit.
-          fetch-depth: 2
 
       - run: CHECK=1 ./deploy-changes.sh
 
