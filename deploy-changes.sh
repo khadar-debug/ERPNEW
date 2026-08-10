@@ -27,27 +27,54 @@
 #  Deploying only to backend/ or frontend/ changes nothing visible, so both
 #  copies are written and kept in sync.
 #
-#  The flat copies are NOT byte-identical to the nested ones — they differ only
-#  in upload-path constants, which MUST be preserved or photos/documents/lead
-#  custom-field files break:
-#     routes/auth.js   PHOTO_DIR/DOC_DIR : uploads/...        (not uploads/private/...)
-#     routes/leads.js  CF_DIR            : public/uploads/... (not uploads/public/...)
-#     pdf-docs.js      logo              : public/logo.png    (not ../frontend/legacy/logo.png)
-#  FLAT_SED below reproduces those, and the script aborts if a substitution
-#  stops matching (i.e. someone moved the constants upstream).
+#  PATH CONSTANTS: NOW ONE REWRITE, NOT FOUR
+#  The flat copies used to differ from the nested ones in four upload-path
+#  constants, each needing a sed rewrite here. Those are now resolved at runtime
+#  by lib/paths.js, which is shipped to both copies as identical text and derives
+#  its own root from __dirname (<root>/lib vs backend/lib). So auth.js, users.js,
+#  students.js and pdf-docs.js are plain copies — identical in both layouts.
+#
+#  ONE rewrite remains, for leads.js:
+#     routes/leads.js  CF_DIR : public/uploads/... (not uploads/public/...)
+#  It is NOT in lib/paths.js on purpose. Lead custom-field files are served by
+#  `app.use('/uploads', express.static(...))`, so their directory is coupled to
+#  the static root, and the flat copy mounts static differently. Unifying it
+#  without first diffing the live root server.js would break lead attachments —
+#  see Phase 0/1 in CUTOVER.md. The script still aborts if the substitution
+#  stops matching.
 #
 #  Instance: sahana-erp, i-0fd5c7f32fc4bf271, ap-south-1, served at hub.rooman.com.
 #  Public IP is not elastic (changes on stop/start) — always use the hostname.
-#  Key: ~/.ssh/sahana-erp (the AWS key pair "sahana" is not on this machine).
+#  Key: ~/.ssh/sahana-erp-ci2 (the AWS key pair "sahana" is not on this machine).
+#  Two earlier keys — ~/.ssh/sahana-erp ("sahana-erp-deploy") and
+#  ~/.ssh/sahana-erp-ci — were exposed and have been removed from the instance's
+#  authorized_keys. Neither authenticates any more, so neither is a fallback.
+#
+#  NB: `ssh -i <key>` does not guarantee that key is what authenticates — a loaded
+#  ssh-agent identity can satisfy the server instead, which makes a revoked key
+#  look like it still works. Add -o IdentitiesOnly=yes when testing a specific key.
 #  Fallback if SSH breaks: ./scripts/ssm-run.sh -f <script>   (AWS SSM)
 # ============================================================
 set -euo pipefail
 
-KEY="${KEY:-$HOME/.ssh/sahana-erp}"
+KEY="${KEY:-$HOME/.ssh/sahana-erp-ci2}"
 HOST="${HOST:-ubuntu@hub.rooman.com}"
 APP_DIR="${APP_DIR:-/home/ubuntu/rooman-erp}"
 DRY="${DRY:-0}"
 CHECK="${CHECK:-0}"
+# Remote paths to hold back from THIS deploy, space-separated.
+#
+# This script is content-based on the WORKING TREE, so every MAP entry whose local
+# file differs from the remote goes out — including work that merely happens to be
+# sitting uncommitted next to yours. When the tree holds more than one person's
+# changes and only part of it is ready, name the rest here rather than reverting
+# files or hand-editing the MAP. Held-back files are reported, not silently skipped.
+#
+#   HOLD="pdf-docs.js backend/pdf-docs.js" ./deploy-changes.sh
+#
+# NB: hold back a file and its DEPENDENTS keep whatever the remote already has, so
+# check that what you are shipping does not require something you are holding.
+HOLD="${HOLD:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o BatchMode=yes"
 
@@ -61,17 +88,39 @@ cd "$(dirname "$0")"
 # swapped in before the single pm2 restart, so listing order does not affect
 # runtime module resolution — but it MUST be present or the welcome-email path
 # throws MODULE_NOT_FOUND when first exercised.
+#
+# lib/doc-sends.js is the same shape of dependency: required by the flat
+# routes/students.js (and routes/fees.js) as '../lib/doc-sends'. It answers "has this
+# invoice reached the customer", which is what separates a still-editable draft from an
+# issued document, so a missing copy does not degrade gracefully — pressing Send throws.
+#
+# approvals, leaves, syllabus, tickets and track were the five routes the CHECK soft
+# warning kept naming: mounted in server.js, tracked in git, but absent from this MAP,
+# so an edit to any of them would have deployed nothing and reported success. They are
+# listed now. None has changed since the f577a53 restructure — they were moved, not
+# edited — so the live flat copies should already match and these rows should read
+# "up to date" on the next run. Confirm that with DRY=1 before trusting it: a
+# WILL UPDATE on one of these means the box holds something this repo does not, and
+# that difference deserves reading before it is overwritten.
 MAP="
-routes/auth.js	backend/routes/auth.js	flat
+routes/auth.js	backend/routes/auth.js	-
 backend/routes/auth.js	backend/routes/auth.js	-
 routes/leads.js	backend/routes/leads.js	flat
 backend/routes/leads.js	backend/routes/leads.js	-
 lib/base-url.js	backend/lib/base-url.js	-
 backend/lib/base-url.js	backend/lib/base-url.js	-
+lib/doc-sends.js	backend/lib/doc-sends.js	-
+backend/lib/doc-sends.js	backend/lib/doc-sends.js	-
+lib/paths.js	backend/lib/paths.js	-
+backend/lib/paths.js	backend/lib/paths.js	-
 middleware/center-scope.js	backend/middleware/center-scope.js	-
 backend/middleware/center-scope.js	backend/middleware/center-scope.js	-
 middleware/perm.js	backend/middleware/perm.js	-
 backend/middleware/perm.js	backend/middleware/perm.js	-
+middleware/audit.js	backend/middleware/audit.js	-
+backend/middleware/audit.js	backend/middleware/audit.js	-
+routes/audit.js	backend/routes/audit.js	-
+backend/routes/audit.js	backend/routes/audit.js	-
 routes/trainers.js	backend/routes/trainers.js	-
 backend/routes/trainers.js	backend/routes/trainers.js	-
 routes/assessments.js	backend/routes/assessments.js	-
@@ -82,9 +131,9 @@ routes/sessions.js	backend/routes/sessions.js	-
 backend/routes/sessions.js	backend/routes/sessions.js	-
 routes/batches.js	backend/routes/batches.js	-
 backend/routes/batches.js	backend/routes/batches.js	-
-routes/users.js	backend/routes/users.js	flat
+routes/users.js	backend/routes/users.js	-
 backend/routes/users.js	backend/routes/users.js	-
-routes/students.js	backend/routes/students.js	flat
+routes/students.js	backend/routes/students.js	-
 backend/routes/students.js	backend/routes/students.js	-
 routes/fees.js	backend/routes/fees.js	-
 backend/routes/fees.js	backend/routes/fees.js	-
@@ -94,29 +143,56 @@ routes/external-tickets.js	backend/routes/external-tickets.js	-
 backend/routes/external-tickets.js	backend/routes/external-tickets.js	-
 routes/sent-emails.js	backend/routes/sent-emails.js	-
 backend/routes/sent-emails.js	backend/routes/sent-emails.js	-
+routes/approvals.js	backend/routes/approvals.js	-
+backend/routes/approvals.js	backend/routes/approvals.js	-
+routes/leaves.js	backend/routes/leaves.js	-
+backend/routes/leaves.js	backend/routes/leaves.js	-
+routes/syllabus.js	backend/routes/syllabus.js	-
+backend/routes/syllabus.js	backend/routes/syllabus.js	-
+routes/tickets.js	backend/routes/tickets.js	-
+backend/routes/tickets.js	backend/routes/tickets.js	-
+routes/track.js	backend/routes/track.js	-
+backend/routes/track.js	backend/routes/track.js	-
 notifications.js	backend/notifications.js	-
 backend/notifications.js	backend/notifications.js	-
-pdf-docs.js	backend/pdf-docs.js	flat
+pdf-docs.js	backend/pdf-docs.js	-
 backend/pdf-docs.js	backend/pdf-docs.js	-
 public/index.html	frontend/legacy/index.html	-
 frontend/legacy/index.html	frontend/legacy/index.html	-
 public/qrcodegen.js	frontend/legacy/qrcodegen.js	-
 frontend/legacy/qrcodegen.js	frontend/legacy/qrcodegen.js	-
+db-adapter.js	backend/db-adapter.js	-
+backend/db-adapter.js	backend/db-adapter.js	-
+lib/ist.js	backend/lib/ist.js	-
+backend/lib/ist.js	backend/lib/ist.js	-
+lib/attendance-stats.js	backend/lib/attendance-stats.js	-
+backend/lib/attendance-stats.js	backend/lib/attendance-stats.js	-
+routes/certificates.js	backend/routes/certificates.js	-
+backend/routes/certificates.js	backend/routes/certificates.js	-
+routes/email-templates.js	backend/routes/email-templates.js	-
+backend/routes/email-templates.js	backend/routes/email-templates.js	-
+routes/enquiry.js	backend/routes/enquiry.js	-
+backend/routes/enquiry.js	backend/routes/enquiry.js	-
+routes/settings.js	backend/routes/settings.js	-
+backend/routes/settings.js	backend/routes/settings.js	-
+public/invoice-view.html	frontend/legacy/invoice-view.html	-
+frontend/legacy/invoice-view.html	frontend/legacy/invoice-view.html	-
+public/styles.css	frontend/legacy/styles.css	-
+frontend/legacy/styles.css	frontend/legacy/styles.css	-
 "
 
-flatten() {  # flatten <src> <dst> — rewrite nested upload paths to the flat layout
-  sed -e "s|'uploads', 'private', 'user-photos'|'uploads', 'user-photos'|" \
-      -e "s|'uploads', 'private', 'user-docs'|'uploads', 'user-docs'|" \
-      -e "s|'uploads', 'public', 'lead-fields'|'public', 'uploads', 'lead-fields'|" \
-      -e "s|'\.\.', 'frontend', 'legacy', 'logo\.png'|'public', 'logo.png'|" \
+flatten() {  # flatten <src> <dst> — rewrite the one remaining nested upload path
+  # Only CF_DIR is left. The photo, doc and logo rules that used to live here are
+  # gone because lib/paths.js resolves those at runtime instead — deleted rather
+  # than kept "just in case", since a stale rule that silently matches nothing is
+  # exactly how the flat copy would inherit a wrong path unnoticed.
+  sed -e "s|'uploads', 'public', 'lead-fields'|'public', 'uploads', 'lead-fields'|" \
       "$1" > "$2"
-  # If the source no longer contains a nested constant, the flat copy would
+  # If the source no longer contains the nested constant, the flat copy would
   # silently inherit the wrong path — fail loudly instead.
   case "$1" in
-    *auth.js)  grep -q "'uploads', 'user-photos'" "$2" || { echo "ERROR: PHOTO_DIR substitution failed in $1" >&2; return 1; } ;;
     *leads.js) grep -q "'public', 'uploads', 'lead-fields'" "$2" || { echo "ERROR: CF_DIR substitution failed in $1" >&2; return 1; } ;;
-    *users.js|*students.js) grep -q "'uploads', 'user-docs'" "$2" || { echo "ERROR: DOC_DIR substitution failed in $1" >&2; return 1; } ;;
-    *pdf-docs.js) grep -q "'public', 'logo.png'" "$2" || { echo "ERROR: logo path substitution failed in $1" >&2; return 1; } ;;
+    *) echo "ERROR: $1 is marked 'flat' but flatten() has no rule for it" >&2; return 1 ;;
   esac
 }
 
@@ -149,6 +225,9 @@ else REMOTE_MD5="$($SSH "$HOST" "cd $APP_DIR && md5sum $REMOTE_PATHS 2>/dev/null
 CHANGED=""
 while IFS=$'\t' read -r rpath lsrc flat; do
   [ -z "${rpath:-}" ] && continue
+  case " $HOLD " in
+    *" $rpath "*) printf '   HELD BACK  : %s  (HOLD)\n' "$rpath"; continue ;;
+  esac
   [ -f "$lsrc" ] || { echo "ERROR: local $lsrc missing" >&2; exit 1; }
   mkdir -p "$TMP/$(dirname "$rpath")"
   if [ "$flat" = "flat" ]; then flatten "$lsrc" "$TMP/$rpath"; else cp "$lsrc" "$TMP/$rpath"; fi
@@ -246,11 +325,24 @@ sleep 6
 pm2 list | grep rooman-erp
 
 echo "==> Health check"
-code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/auth/me)
-leads=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/leads)
-echo "   /api/auth/me -> $code   /api/leads -> $leads   (401 = alive, needs auth)"
+# WAIT for the port, do not assume it. Boot runs the whole ALTER TABLE ... IF NOT EXISTS
+# list against RDS before it listens, and on a busy instance that has taken longer than
+# the fixed 6s sleep above — which produced a 000 and a rollback of perfectly good code
+# while the app was, in fact, coming up fine. A false rollback is not a safe default: it
+# reverts a correct deploy and restarts a live app a second time for no reason.
+#
+# So: poll for up to 60s and only conclude the app is dead if it never answers at all.
+# Any HTTP status (401 included) means the process is listening and routing.
+code=000; leads=000
+for i in $(seq 1 20); do
+  code=$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://localhost:3000/api/auth/me)
+  if [ "$code" != "000" ]; then break; fi
+  sleep 3
+done
+leads=$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://localhost:3000/api/leads)
+echo "   /api/auth/me -> $code   /api/leads -> $leads   (401 = alive, needs auth)   after ${i} attempt(s)"
 if [ "$code" = "000" ] || [ "$leads" = "000" ]; then
-  echo "   APP DOWN — ROLLING BACK"; restore
+  echo "   APP DOWN after 60s — ROLLING BACK"; restore
   pm2 restart rooman-erp --update-env >/dev/null 2>&1; exit 1
 fi
 if pm2 list | grep -q errored; then

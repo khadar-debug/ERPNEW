@@ -116,11 +116,18 @@ DEFAULTS['export_reports'] = [...STAFF_ROLES];
 DEFAULTS['edit_attendance'] = ['admin', 'coordinator', 'trainer'];
 DEFAULTS['delete_batches']  = ['admin', 'coordinator'];
 
-// Fee & invoice ACTIONS (record payment / receipt, cancel, revise, edit installment,
-// edit payment details, cancel/reissue invoice) are now enforced by requirePerm('edit_fees').
-// Keep the DEFAULT at the original hard-coded access (admin + HO Manager 'coordinator')
-// so no role silently gains fee-editing until an admin ticks its "Edit Fees & Invoices"
-// box in Settings. (Destructive refund + hard-delete stay admin-only in the routes.)
+// edit_fees now covers ONE action: RECORDING a payment (PUT /fees/installments/:id/pay).
+// Default access is admin + HO Manager ('coordinator') so coordinators keep collecting
+// fees, and no other role gains it until an admin ticks "Edit Fees & Invoices" in Settings.
+//
+// It deliberately does NOT cover AMENDING an issued document. Cancelling or revising a
+// receipt, editing receipt details, editing an installment's schedule, and cancelling or
+// reissuing an invoice are all requireRole('admin') in the routes (admin === CEO), as are
+// refund and hard-delete. That is intentional: this matrix is editable from Settings
+// (loadMatrix() lets a role_permissions row override these DEFAULTS), so a permission
+// check could be widened without anyone noticing. requireRole cannot. Do not "simplify"
+// those routes back to requirePerm('edit_fees') — it would hand coordinators the ability
+// to rewrite invoices and receipts the customer already holds a copy of.
 DEFAULTS['edit_fees'] = ['admin', 'coordinator'];
 
 // Support tickets are a universal channel: EVERY role (including the student and

@@ -8,6 +8,7 @@ const notify = require('../notifications');
 const { getAttendanceStats, getAttendanceBreakdown } = require('../lib/attendance-stats');
 const router = express.Router();
 const SECRET = require('../lib/secret');
+const { todayIST, addDaysIST } = require('../lib/ist');
 router.use(authenticate);
 
 router.get('/', async (req, res) => {
@@ -95,7 +96,7 @@ router.get('/my', async (req, res) => {
       FROM students s LEFT JOIN batches b ON s.batch_id = b.id
       WHERE s.user_id = ?`).get(req.user.id);
     if (!student) return res.json({ student: null, records: [], today_session: null, today_sessions: [] });
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     // A batch can run more than one session in a day (e.g. two time slots) — return all of
     // them so the student can see what's scheduled, not just whichever comes first.
     // Deliberately excludes s.attendance_code: that code is the proof-of-presence secret the
@@ -147,7 +148,7 @@ router.post('/code-checkin', async (req, res) => {
       FROM sessions s LEFT JOIN batches b ON s.batch_id = b.id
       WHERE UPPER(s.attendance_code) = UPPER(?)`).get(code.trim());
     if (!session) return res.status(404).json({ error: 'Invalid code. Please check and try again.' });
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     if (session.date !== today) return res.status(400).json({ error: 'This code is for ' + session.date + ', not today.' });
     // A user can have more than one students row (multiple enrollments, or legacy
     // duplicate/orphan rows with a null batch_id). Match the row for THIS session's
@@ -215,12 +216,14 @@ router.get('/at-risk', async (req, res) => {
 // GET /attendance/kpis
 router.get('/kpis', async (req, res) => {
   try {
-    const today = new Date();
-    const dayOfWeek = today.getDay();
-    const weekStart = new Date(today);
-    weekStart.setDate(today.getDate() - (dayOfWeek === 0 ? 6 : dayOfWeek - 1));
-    const weekStartStr = weekStart.toISOString().split('T')[0];
-    const todayStr = today.toISOString().split('T')[0];
+    // "This week" runs Monday to today on the Indian calendar. Deriving the weekday
+    // from the IST date string (rather than from the server's local clock) keeps the
+    // week boundary right for the 00:00–05:30 IST window, when a UTC-based clock is
+    // still on the previous day — and on a Monday that shifted the whole window back
+    // by a week.
+    const todayStr = todayIST();
+    const dayOfWeek = new Date(todayStr + 'T00:00:00Z').getUTCDay();
+    const weekStartStr = addDaysIST(todayStr, -(dayOfWeek === 0 ? 6 : dayOfWeek - 1));
     const monthStr = todayStr.slice(0, 7);
     // Trainers only see numbers for their own batches
     let batchFilter = '';

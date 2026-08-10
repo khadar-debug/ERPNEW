@@ -7,6 +7,11 @@ const notify = require('../notifications');
 const pdfDocs = require('../pdf-docs');
 const { centerScopeIds } = require('../middleware/center-scope');
 const { inClause } = require('../middleware/trainer-scope');
+const { todayIST, monthIST } = require('../lib/ist');
+// Has this receipt reached the customer? Decides whether correcting it is housekeeping on a
+// draft or a numbered revision of a document somebody is holding. Counts the whole
+// cancel-and-reissue chain, so a receipt that replaced an emailed one is already "sent".
+const { receiptChainSent } = require('../lib/doc-sends');
 const router = express.Router();
 router.use(authenticate);
 
@@ -33,7 +38,7 @@ async function nextReceiptNumber() {
 
 router.get('/summary', async (req, res) => {
   try {
-    const thisMonth = new Date().toISOString().slice(0,7);
+    const thisMonth = monthIST();
     const totalDue = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status IN ('pending','overdue')").get()).t || 0;
     const totalCollected = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='paid' AND to_char(paid_date::date,'YYYY-MM')=to_char(CURRENT_DATE,'YYYY-MM')").get()).t || 0;
     const overdueCount = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status='overdue'").get()).c;
@@ -45,8 +50,12 @@ router.get('/summary', async (req, res) => {
 router.get('/installments', async (req, res) => {
   try {
     const { student_id } = req.query;
+    // invoice_number is the invoice THIS installment belongs to (via i.invoice_id).
+    // Left NULL for legacy rows that were never linked — the UI falls back to the
+    // student's latest invoice for those, matching the pre-existing behaviour.
     let q = `SELECT i.*, u.name as student_name, s.student_code, s.center_id, s.batch_id,
-        b.name as batch_name, b.course_id, co.name as course_name, ctr.name as center_name
+        b.name as batch_name, b.course_id, co.name as course_name, ctr.name as center_name,
+        (SELECT invoice_number FROM invoices WHERE id = i.invoice_id) as invoice_number
       FROM installments i
       JOIN students s ON i.student_id=s.id
       JOIN users u ON s.user_id=u.id
@@ -70,7 +79,7 @@ router.get('/installments', async (req, res) => {
 
 router.get('/overdue', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<?").run(today);
     const centerIds = await centerScopeIds(req.user);
     const params = [];
@@ -78,7 +87,8 @@ router.get('/overdue', async (req, res) => {
       SELECT i.*, u.name as student_name, s.student_code, s.parent_phone,
         s.center_id, s.batch_id, b.name as batch_name, b.course_id,
         co.name as course_name, ctr.name as center_name,
-        (CURRENT_DATE - i.due_date::date) as days_overdue
+        (CURRENT_DATE - i.due_date::date) as days_overdue,
+        (SELECT invoice_number FROM invoices WHERE id = i.invoice_id) as invoice_number
       FROM installments i
       JOIN students s ON i.student_id=s.id
       JOIN users u ON s.user_id=u.id
@@ -145,15 +155,28 @@ router.post('/installments/:id/remind-template', async (req, res) => {
 router.put('/installments/:id/pay', requirePerm('edit_fees'), async (req, res) => {
   try {
     const { payment_mode, reference_number, paid_date } = req.body;
+    // A cancelled installment is a dead claim (its invoice was cancelled, which now
+    // cascades to unpaid rows, or its receipt was voided). A stale screen's
+    // "Pay Now"/"Record" click must not resurrect it as recorded money.
+    const cur = await db.prepare('SELECT id, is_cancelled FROM installments WHERE id=?').get(req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Installment not found' });
+    if (Number(cur.is_cancelled) === 1) return res.status(400).json({ error: 'This installment is cancelled — no payment can be recorded against it' });
     const receipt = await nextReceiptNumber();
-    const today = paid_date || new Date().toISOString().split('T')[0];
+    const today = paid_date || todayIST();
     await db.prepare("UPDATE installments SET status='paid', payment_mode=?, reference_number=?, paid_date=?, receipt_number=? WHERE id=?").run(payment_mode || 'cash', reference_number || '', today, receipt, req.params.id);
     const inst = await db.prepare(`SELECT i.*, u.name as student_name, s.parent_phone, u.email as student_email
       FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id WHERE i.id=?`).get(req.params.id);
-    if (inst && inst.parent_phone) {
-      notify.notifyPaymentReceived({ studentName: inst.student_name, parentPhone: inst.parent_phone, studentEmail: inst.student_email || '', amount: inst.amount, receiptNumber: receipt, paidDate: today }).catch(() => {});
-    }
-    res.json({ message: 'Payment recorded', receipt_number: receipt, installment: inst });
+    // NO automatic notification. Recording a payment used to fire notifyPaymentReceived
+    // — a WhatsApp to the parent and a "Payment Received" email to the student — the
+    // instant the row flipped to paid, including the first payment taken during an
+    // admission that was still being typed in. Cancel, revise and refund already sent
+    // nothing by themselves; this makes a fresh payment behave the same way. The receipt
+    // goes to the customer when someone presses "Email Receipt" (POST
+    // /students/email-docs), after the document has been looked at.
+    //
+    // notify is still required by this file for the reminder endpoints above, which are
+    // themselves button-driven.
+    res.json({ message: 'Payment recorded', receipt_number: receipt, installment: inst, notified: false });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -161,7 +184,13 @@ router.put('/installments/:id/pay', requirePerm('edit_fees'), async (req, res) =
 // document). The paid installment row is kept intact for the audit trail; we only
 // flip is_cancelled and record the reason + timestamp. A revised payment is then
 // recorded separately, generating a fresh receipt number.
-router.post('/installments/:id/cancel', requirePerm('edit_fees'), async (req, res) => {
+//
+// ADMIN ONLY (admin === CEO). Cancelling a receipt is a financial reversal, so it
+// is locked to the role rather than to the edit_fees permission: edit_fees is also
+// held by coordinators, and a saved row in role_permissions can widen it further.
+// requireRole cannot be widened from Settings. Recording a payment (/pay above)
+// deliberately stays on edit_fees so coordinators keep collecting fees.
+router.post('/installments/:id/cancel', requireRole('admin'), async (req, res) => {
   try {
     const reason = (req.body && req.body.reason ? String(req.body.reason) : '').trim();
     if (!reason) return res.status(400).json({ error: 'A cancellation reason is required' });
@@ -172,23 +201,11 @@ router.post('/installments/:id/cancel', requirePerm('edit_fees'), async (req, re
     await db.prepare(
       "UPDATE installments SET is_cancelled=1, cancelled_reason=?, cancelled_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?"
     ).run(reason, req.params.id);
-    // Keep the student informed: email a plain cancellation notice (no PDF needed).
-    // Fire-and-forget + guarded to real inboxes, so mail never blocks the void.
-    try {
-      const info = await db.prepare(`SELECT i.receipt_number, i.amount, u.name AS student_name, u.email AS student_email
-        FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id WHERE i.id=?`).get(req.params.id);
-      const to = info && info.student_email;
-      if (to && !/@rooman\.local$/i.test(to)) {
-        const html = `<p>Dear ${info.student_name || 'Student'},</p>
-          <p>This is to inform you that your payment receipt <strong>${info.receipt_number || ''}</strong>` +
-          ` (₹${Number(info.amount||0).toLocaleString('en-IN')}) has been <strong>cancelled</strong>.</p>
-          <p><strong>Reason:</strong> ${reason}</p>
-          <p>If a revised receipt applies, it will be issued separately. For any queries, write to accounts@rooman.net.</p>
-          <br><p>— Rooman Technologies</p>`;
-        notify.sendEmail(to, `Payment Receipt Cancelled — ${info.receipt_number || ''}`, html).catch(() => {});
-      }
-    } catch (_) { /* non-fatal: cancellation already saved */ }
-    res.json({ success: true, message: 'Receipt cancelled' });
+    // NO automatic email. Voiding a receipt is an internal accounting action; whether
+    // the student is told, and when, is the admin's call. The admin sends it with the
+    // "Email Receipt" button in the receipt viewer (POST /students/email-docs).
+    // Do not reinstate a fire-and-forget notice here.
+    res.json({ success: true, message: 'Receipt cancelled', email_sent: false });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -197,7 +214,10 @@ router.post('/installments/:id/cancel', requirePerm('edit_fees'), async (req, re
 // create a NEW installment row for the same student/slot, link it back to the
 // cancelled one via cancels_installment_id, and immediately mark it paid with a
 // fresh, next-in-sequence receipt number.
-router.post('/installments/:id/revise', requirePerm('edit_fees'), async (req, res) => {
+//
+// ADMIN ONLY (admin === CEO) — pairs with /cancel above; a revision only ever
+// follows a cancellation, so the same role lock applies.
+router.post('/installments/:id/revise', requireRole('admin'), async (req, res) => {
   try {
     const { payment_mode, reference_number, paid_date, amount } = req.body;
     const orig = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
@@ -206,19 +226,64 @@ router.post('/installments/:id/revise', requirePerm('edit_fees'), async (req, re
       return res.status(400).json({ error: 'The original receipt must be cancelled before a revised payment can be issued' });
     }
     const receipt = await nextReceiptNumber();
-    const today = paid_date || new Date().toISOString().split('T')[0];
-    const newAmt = (amount != null && !isNaN(Number(amount))) ? Math.round(Number(amount)) : orig.amount;
+    const today = paid_date || todayIST();
     // Reuse the SAME schedule slot: resolve the chain ROOT so every correction in a
     // cancel-and-reissue chain shares ONE installment_number, even after several
     // revisions. Without this the number drifts (1 -> 2 -> 3) and the same payment
     // looks like multiple installments. Walk up cancels_installment_id to the origin.
     let slotNum = orig.installment_number;
+    let rootId = orig.id;
     { let cur = orig, guard = 0;
       while (cur && cur.cancels_installment_id != null && guard < 1000) {
         const parent = await db.prepare('SELECT id, installment_number, cancels_installment_id FROM installments WHERE id=?').get(cur.cancels_installment_id);
         if (!parent) break; cur = parent; guard++;
       }
       if (cur && cur.installment_number != null) slotNum = cur.installment_number;
+      if (cur) rootId = cur.id;
+    }
+    // The revised receipt TAKES OVER this schedule slot, so any live UNPAID row in the
+    // same chain must be consumed. /delete (payment deleted) reopens a fresh pending row
+    // for the slot; if the admin then reissues via THIS endpoint instead of recording a
+    // payment on that reopened row, the slot would otherwise end up with TWO live rows —
+    // one paid, one still overdue — and the student appears to owe money already paid
+    // (seen on PR2607010: rows 119+122 both live against slot 1). Deleting the unpaid
+    // row is the established rule for surplus schedule slots (the invoice /reissue
+    // reconcile does the same); it holds no receipt, so no financial document is lost.
+    // The scan collects matches FIRST (instead of deleting as it walks) because the live
+    // chain row also carries the slot's authoritative amount — see below.
+    const slotRows = [];
+    {
+      const liveUnpaid = await db.prepare(
+        `SELECT id, amount, cancels_installment_id FROM installments
+          WHERE student_id=? AND status <> 'paid' AND COALESCE(is_cancelled,0)=0
+            AND cancels_installment_id IS NOT NULL`
+      ).all(orig.student_id);
+      for (const cand of liveUnpaid) {
+        let cur = cand, guard = 0;
+        while (cur && cur.cancels_installment_id != null && guard < 1000) {
+          const parent = await db.prepare('SELECT id, cancels_installment_id FROM installments WHERE id=?').get(cur.cancels_installment_id);
+          if (!parent) break; cur = parent; guard++;
+        }
+        if (cur && Number(cur.id) === Number(rootId)) slotRows.push(cand);
+      }
+    }
+    // ── The INVOICE is the master for amounts ─────────────────────────────────────────
+    // A revised receipt must carry exactly what the invoice says this slot is worth, so
+    // the amount is never taken from the client. The slot's authoritative figure is the
+    // LIVE unpaid row in this chain when one exists (that row is what /delete reopened,
+    // or what an invoice edit's reconcile last wrote); with no live row it is the voided
+    // receipt's own amount — nothing has re-priced the slot since. A client that sends a
+    // DIFFERENT amount is told the rule rather than silently overridden: the admin must
+    // edit the invoice first (which re-balances the schedule to the total), then reissue.
+    const newAmt = Math.round(Number(slotRows.length ? slotRows[0].amount : orig.amount) || 0);
+    if (amount != null && String(amount).trim() !== '' && Math.round(Number(amount)) !== newAmt) {
+      return res.status(400).json({
+        error: 'The revised receipt must be \u20b9' + newAmt.toLocaleString('en-IN')
+          + ' as per the invoice. To change the amount: edit the invoice to the correct value first, then record the revised payment.'
+      });
+    }
+    for (const cand of slotRows) {
+      await db.prepare('DELETE FROM installments WHERE id=? AND status <> \'paid\'').run(cand.id);
     }
     const row = await db.prepare(
       `INSERT INTO installments
@@ -227,61 +292,164 @@ router.post('/installments/:id/revise', requirePerm('edit_fees'), async (req, re
        VALUES (?,?,?,?,?,?,?,?, 'paid', 0, ?, ?) RETURNING id`
     ).get(orig.student_id, slotNum, newAmt, orig.due_date, today,
       payment_mode || 'cash', reference_number || '', receipt, orig.id, orig.invoice_id != null ? orig.invoice_id : null);
-    const inst = await db.prepare(`SELECT i.*, u.name as student_name, s.parent_phone, u.email as student_email
-      FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id WHERE i.id=?`).get(row.id);
-    if (inst && inst.parent_phone) {
-      notify.notifyPaymentReceived({ studentName: inst.student_name, parentPhone: inst.parent_phone, studentEmail: inst.student_email || '', amount: inst.amount, receiptNumber: receipt, paidDate: today }).catch(() => {});
-    }
-    // Email the student their REVISED receipt with the PDF attached. Per policy, only
-    // send when the PDF can actually be built (Chrome available); otherwise skip the
-    // email silently — the portal already reflects the revised receipt either way.
-    (async () => {
-      try {
-        const to = inst && inst.student_email;
-        if (!to || /@rooman\.local$/i.test(to)) return;               // no real inbox
-        const recOut = await pdfDocs.buildReceiptPdf(row.id).catch(() => null);
-        if (!recOut) return;                                          // skip email if no PDF
-        const html = `<p>Dear ${inst.student_name || 'Student'},</p>
-          <p>Please find attached your <strong>revised payment receipt ${receipt}</strong>` +
-          ` (₹${Number(inst.amount||0).toLocaleString('en-IN')}), issued to replace a cancelled receipt.</p>
-          <p>Keep this document for your records. For any queries, write to accounts@rooman.net.</p>
-          <br><p>— Rooman Technologies</p>`;
-        notify.sendEmail(to, `Your Revised Payment Receipt — ${receipt}`, html,
-          [{ filename: recOut.filename, content: recOut.buffer, contentType: 'application/pdf' }]).catch(() => {});
-      } catch (_) { /* non-fatal: revised payment already saved */ }
-    })();
-    res.json({ message: 'Revised payment recorded', receipt_number: receipt, id: row.id });
+    // NO automatic email or WhatsApp. A revision corrects a document the student already
+    // holds, so it must not go out before the admin has seen it. The admin reviews the
+    // revised receipt and sends it with the "Email Receipt" button in the receipt viewer
+    // (POST /students/email-docs). Recording a FRESH payment (/pay above) still notifies
+    // automatically — that is a first-time receipt, not a correction.
+    res.json({ message: 'Revised payment recorded', receipt_number: receipt, id: row.id, email_sent: false });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// PUT /fees/installments/:id/payment-details — EDIT a receipt in place: correct the
-// payment MODE, REFERENCE/UTR, or DATE only. The amount is never touched here (to change
-// an amount, void the receipt and record a revised one). Admin + Coordinator.
-router.put('/installments/:id/payment-details', requirePerm('edit_fees'), async (req, res) => {
+// PUT /fees/installments/:id/payment-details — EDIT a receipt IN PLACE: correct the payment
+// MODE, REFERENCE/UTR or DATE. The AMOUNT can NOT be changed here (the invoice is the
+// master for amounts — see the guard below). The receipt NUMBER never changes here, and neither
+// does the identity block (name, contact, address) — those are not editable fields on this
+// route at all, which is a stronger guarantee than validating them.
+//
+// This is the correction path. Cancel & Reissue (/cancel then /revise above) is the VOID
+// path and is deliberately left exactly as it was: it still stamps is_cancelled=1 and issues
+// a FRESH receipt number, because reversing a payment is a different act from correcting the
+// record of one. Two paths with different numbering is a real cost; the alternative was
+// changing the meaning of receipts already in customers' hands.
+//
+// WHY IN PLACE RATHER THAN THE INVOICE'S NEW-ROW MODEL
+// An invoice revision inserts a row and marks the old one is_cancelled=1. Copying that would
+// import a bug fixed the same day: because that flag meant both "replaced by an edit" and
+// "genuinely voided", edited invoices surfaced under a red "⚠ Cancelled documents" notice.
+// An in-place edit writes no cancellation flag and adds no row, so a corrected receipt
+// CANNOT appear in the cancelled bucket. Structure beats remembering to filter.
+//
+// REVISIONS ARE GATED ON DELIVERY, NOT ON EDITING
+// A receipt nobody has received is a draft: correcting it is housekeeping, so it keeps
+// revision 1 and only records who touched it and when. Once the customer holds a copy, the
+// old values become history worth keeping and revision advances (Rev 1 -> Rev 2). Same rule
+// migration 0007 set for invoices; receiptChainSent() is the test and counts the whole
+// cancel-and-reissue chain, so a receipt that replaced an emailed one is treated as sent.
+//
+// ADMIN ONLY (admin === CEO), unchanged: editing an issued receipt rewrites a financial
+// record the customer may already hold, so it is not a coordinator action.
+router.put('/installments/:id/payment-details', requireRole('admin'), async (req, res) => {
   try {
-    const { payment_mode, reference_number, paid_date } = req.body || {};
-    const inst = await db.prepare('SELECT id, status, is_cancelled, is_refunded FROM installments WHERE id=?').get(req.params.id);
+    const { payment_mode, reference_number, paid_date, amount, reason } = req.body || {};
+    const inst = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
     if (!inst) return res.status(404).json({ error: 'Receipt not found' });
     if (inst.status !== 'paid') return res.status(400).json({ error: 'Only a paid receipt can be edited' });
-    if (Number(inst.is_cancelled) === 1) return res.status(400).json({ error: 'A cancelled receipt cannot be edited' });
+    // A voided receipt is not corrected, it is replaced — say so, and name the button that
+    // does it, rather than leaving the admin to guess why Edit refuses.
+    if (Number(inst.is_cancelled) === 1) {
+      return res.status(400).json({ error: 'This receipt is cancelled. Use Reissue Receipt to issue a corrected one.' });
+    }
     if (Number(inst.is_refunded) === 1) return res.status(400).json({ error: 'A refunded receipt cannot be edited' });
+
+    // ── What is actually being changed ────────────────────────────────────────────────
+    // Only fields whose value genuinely DIFFERS count as a change. Opening the form and
+    // pressing Save must not manufacture a revision out of nothing — that would put a
+    // meaningless "Rev 2" on a document the customer holds and make the history unreadable.
+    const changes = [];
     const sets = [], vals = [];
-    if (payment_mode != null) { sets.push('payment_mode=?'); vals.push(String(payment_mode)); }
-    if (reference_number != null) { sets.push('reference_number=?'); vals.push(String(reference_number)); }
-    if (paid_date) { sets.push('paid_date=?'); vals.push(String(paid_date)); }
-    if (!sets.length) return res.status(400).json({ error: 'Nothing to update' });
+    if (payment_mode != null && String(payment_mode) !== String(inst.payment_mode || '')) {
+      sets.push('payment_mode=?'); vals.push(String(payment_mode)); changes.push('payment mode');
+    }
+    if (reference_number != null && String(reference_number) !== String(inst.reference_number || '')) {
+      sets.push('reference_number=?'); vals.push(String(reference_number)); changes.push('reference');
+    }
+    // paid_date is compared on the date part only: the stored value may carry a time from an
+    // older write, while the form always submits YYYY-MM-DD.
+    if (paid_date && String(paid_date).slice(0, 10) !== String(inst.paid_date || '').slice(0, 10)) {
+      sets.push('paid_date=?'); vals.push(String(paid_date)); changes.push('payment date');
+    }
+    if (amount != null && String(amount).trim() !== '') {
+      const n = Number(amount);
+      if (!isFinite(n)) return res.status(400).json({ error: 'Amount must be a number' });
+      const newAmt = Math.round(n);
+      const oldAmt = Math.round(Number(inst.amount) || 0);
+      if (newAmt !== oldAmt) {
+        // ── The INVOICE is the master for amounts — changes from the payment side are
+        // refused outright ────────────────────────────────────────────────────────────
+        // A receipt's amount must always equal the installment amount on the invoice.
+        // Allowing it to be re-typed here is how a schedule silently stopped summing to
+        // its invoice total (a ₹10,000 slot became a ₹8,000 receipt with the missing
+        // ₹2,000 billed nowhere, and no record of the old value). The consistent flow —
+        // and the one that leaves a trail — is: delete/void the wrong payment, edit the
+        // INVOICE to the correct value (reissue forces the schedule to re-balance to the
+        // total), then record the payment again. The frontend locks the Amount field for
+        // the same reason; this check is what a stale screen cannot get around. It also
+        // supersedes the old overpayment guard: with no amount changes possible on this
+        // route there is nothing left for it to police.
+        return res.status(400).json({
+          error: 'The receipt amount must match the invoice (\u20b9' + oldAmt.toLocaleString('en-IN')
+            + '). To change the amount: delete this payment, edit the invoice to the correct value, then record the payment again.'
+        });
+      }
+    }
+    if (!changes.length) return res.status(400).json({ error: 'Nothing to update' });
+
+    // One timestamp for the row stamp AND the history snapshot, so the two can never
+    // disagree about when the edit happened. to_char(now(), ...) matches cancelled_at.
+    const stamp = (await db.prepare("SELECT to_char(now(),'YYYY-MM-DD HH24:MI:SS') AS t").get()).t;
+    const editor = (req.user && req.user.id != null) ? Number(req.user.id) : null;
+    const cur = Number(inst.revision) || 1;
+
+    // Has the customer actually received this receipt? Only then is the previous version
+    // history rather than a draft nobody saw.
+    const alreadySent = await receiptChainSent(inst.id);
+    if (alreadySent) {
+      // Snapshot the values BEING REPLACED, filed under the revision they belonged to.
+      await db.prepare(
+        `INSERT INTO installment_revisions
+           (installment_id, revision, receipt_number, amount, payment_mode,
+            reference_number, paid_date, edited_at, edited_by, reason)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`
+      ).run(inst.id, cur, inst.receipt_number, inst.amount, inst.payment_mode,
+        inst.reference_number, inst.paid_date, stamp, editor,
+        (reason != null && String(reason).trim()) ? String(reason).trim() : null);
+      sets.push('revision=?'); vals.push(cur + 1);
+    }
+    // Stamped on every edit, sent or not. An unsent correction creates no revision, as
+    // asked, but a financial record must never change with nothing to show who did it.
+    sets.push('edited_at=?'); vals.push(stamp);
+    sets.push('edited_by=?'); vals.push(editor);
+
     vals.push(req.params.id);
     await db.prepare('UPDATE installments SET ' + sets.join(', ') + ' WHERE id=?').run(...vals);
     const row = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
-    res.json({ message: 'Payment details updated', installment: row });
+    // NO automatic email, matching /cancel and /revise. A correction to a document the
+    // customer holds must not go out before the admin has looked at it; they send it with
+    // the "Email Receipt" button. Do not add a fire-and-forget notice here.
+    res.json({
+      message: alreadySent
+        ? 'Receipt corrected \u2014 revision ' + (cur + 1) + ' issued under the same number'
+        : 'Payment details updated',
+      installment: row, revised: alreadySent, revision: alreadySent ? cur + 1 : cur,
+      changed: changes, email_sent: false,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /fees/installments/:id/revisions — earlier versions of a receipt corrected after the
+// customer had it. Empty for a receipt that has only ever been edited as a draft, which is
+// the point: a row existing here means the customer holds a copy that is now out of date.
+router.get('/installments/:id/revisions', requireRole('admin'), async (req, res) => {
+  try {
+    const rows = await db.prepare(
+      `SELECT r.id, r.revision, r.receipt_number, r.amount, r.payment_mode, r.reference_number,
+              r.paid_date, r.edited_at, r.reason, u.name AS edited_by_name
+         FROM installment_revisions r
+         LEFT JOIN users u ON u.id = r.edited_by
+        WHERE r.installment_id = ? ORDER BY r.revision ASC`
+    ).all(req.params.id);
+    res.json(rows || []);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // PUT /fees/installments/:id — EDIT an UNPAID installment's schedule: amount, due date,
 // discount, and notes. Paid/cancelled/refunded rows are locked (mirrors Zoho Books, which
 // freezes a line once money is applied). To change a paid row, void it and re-record.
-// Admin + Coordinator.
-router.put('/installments/:id', requirePerm('edit_fees'), async (req, res) => {
+//
+// ADMIN ONLY (admin === CEO). Even on an unpaid row this changes the amount the
+// student owes against an invoice already sent out, so it is an admin decision.
+router.put('/installments/:id', requireRole('admin'), async (req, res) => {
   try {
     const { amount, due_date, discount, notes } = req.body || {};
     const inst = await db.prepare('SELECT * FROM installments WHERE id=?').get(req.params.id);
@@ -298,7 +466,7 @@ router.put('/installments/:id', requirePerm('edit_fees'), async (req, res) => {
       .run(newAmount, newDiscount, newDue, newNotes, req.params.id);
     // If the (now past-dated) row was pending, or a future date makes an overdue row current,
     // keep the status honest against today's date.
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     if (inst.status === 'pending' || inst.status === 'overdue') {
       const corrected = (newDue < today) ? 'overdue' : 'pending';
       if (corrected !== inst.status) await db.prepare('UPDATE installments SET status=? WHERE id=?').run(corrected, req.params.id);
@@ -464,7 +632,8 @@ router.get('/payment-history', async (req, res) => {
     const params = [];
     let q = `SELECT i.*, u.name as student_name, s.student_code,
         s.center_id, s.batch_id, b.name as batch_name, b.course_id,
-        co.name as course_name, ctr.name as center_name
+        co.name as course_name, ctr.name as center_name,
+        (SELECT invoice_number FROM invoices WHERE id = i.invoice_id) as invoice_number
       FROM installments i
       JOIN students s ON i.student_id=s.id
       JOIN users u ON s.user_id=u.id
@@ -498,6 +667,12 @@ router.get('/all-invoices', async (req, res) => {
         SELECT DISTINCT ON (inv.invoice_number)
           inv.invoice_number, inv.revision, inv.invoice_date, inv.due_date,
           inv.total, inv.fee_plan, inv.course_name, inv.is_cancelled, inv.student_id,
+          inv.first_sent_at, inv.first_sent_to, inv.last_sent_at, inv.send_count,
+          -- Per NUMBER, not per row: this list shows only the latest revision, but the
+          -- customer may be holding an earlier one. See backend/lib/doc-sends.js.
+          EXISTS (SELECT 1 FROM invoices x
+                   WHERE x.invoice_number = inv.invoice_number
+                     AND x.first_sent_at IS NOT NULL) AS number_sent,
           u.name AS student_name, s.student_code, ctr.name AS center_name
         FROM invoices inv
         JOIN students s ON inv.student_id=s.id
@@ -517,6 +692,7 @@ router.get('/all-receipts', async (req, res) => {
     const params = [];
     let q = `SELECT i.id, i.receipt_number, i.installment_number, i.amount, i.paid_date,
         i.payment_mode, i.reference_number, i.is_cancelled, i.is_refunded, i.student_id,
+        i.first_sent_at, i.first_sent_to, i.last_sent_at, i.send_count,
         u.name AS student_name, s.student_code, ctr.name AS center_name
       FROM installments i
       JOIN students s ON i.student_id=s.id
@@ -554,7 +730,7 @@ router.get('/my', async (req, res) => {
   try {
     const recs = await currentStudentRecords(req.user);
     if (!recs.length) return res.status(403).json({ error: 'Students only' });
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const ids = recs.map(r => r.id);
     // Flip now-past-due pending installments to overdue across ALL the student's courses.
     await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<? AND student_id IN (" + inClause(ids) + ")").run(today);
@@ -656,7 +832,7 @@ router.post('/installments/:id/verify-payment', async (req, res) => {
     if (inst0.status === 'paid') return res.json({ message: 'Already paid', receipt_number: inst0.receipt_number, emailed: false });
 
     const receipt = await nextReceiptNumber();
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     await db.prepare("UPDATE installments SET status='paid', payment_mode='online', reference_number=?, paid_date=?, receipt_number=? WHERE id=?")
       .run(razorpay_payment_id, today, receipt, id);
 
@@ -664,6 +840,13 @@ router.post('/installments/:id/verify-payment', async (req, res) => {
       FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id WHERE i.id=?`).get(id);
 
     // WhatsApp + short confirmation email (existing behaviour).
+    //
+    // THIS ONE IS DELIBERATELY STILL AUTOMATIC, unlike PUT /installments/:id/pay above.
+    // That endpoint is staff recording a payment on a record they are still working on;
+    // this one is the STUDENT paying online, by themselves, seconds ago. They are sitting
+    // in front of the payment result waiting for confirmation, so withholding it until an
+    // admin happens to press a button would look like the money vanished. Do not
+    // "consistency-fix" this to match the manual path.
     notify.notifyPaymentReceived({ studentName: inst.student_name, parentPhone: inst.parent_phone, studentEmail: inst.student_email || '', amount: inst.amount, receiptNumber: receipt, paidDate: today }).catch(() => {});
 
     // Email the receipt + latest invoice as PDF attachments to the student.

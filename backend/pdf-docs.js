@@ -70,7 +70,10 @@ let _logoDataUri = null;
 function logoDataUri() {
   if (_logoDataUri === null) {
     try {
-      const buf = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'legacy', 'logo.png'));
+      // lib/paths.js probes for the logo, because the flat copy keeps it at
+      // public/logo.png and the nested one at frontend/legacy/logo.png. Resolving
+      // it there is what lets this file be byte-identical in both layouts.
+      const buf = fs.readFileSync(require('./lib/paths').LOGO);
       _logoDataUri = 'data:image/png;base64,' + buf.toString('base64');
     } catch (e) {
       _logoDataUri = ''; // no logo on file — templates fall back to empty img
@@ -195,7 +198,54 @@ async function getInvoiceData(invoiceNumber) {
     WHERE inv.invoice_number = ?
     ORDER BY inv.revision DESC, inv.id DESC LIMIT 1`).get(invoiceNumber);
   if (!inv) return null;
-  inv.installments = await db.prepare('SELECT id, installment_number, amount, due_date, status, is_cancelled, cancels_installment_id FROM installments WHERE student_id=? ORDER BY installment_number, id').all(inv.student_id);
+  inv.installments = await db.prepare('SELECT id, installment_number, amount, due_date, status, is_cancelled, cancelled_reason, cancels_installment_id, receipt_number, invoice_id FROM installments WHERE student_id=? ORDER BY installment_number, id').all(inv.student_id);
+  // ── Invoice CHAIN ── mirrors routes/students.js: every revision of this number plus
+  // (recursively) the invoices this number replaced via cancels_invoice_id. Valid rows
+  // of an UNRELATED invoice (separate course invoice) do not belong on this PDF.
+  const chainIds = new Set([Number(inv.id)]);
+  {
+    const seenNumbers = new Set();
+    const queue = [inv.invoice_number];
+    let guard = 0;
+    while (queue.length && guard++ < 50) {
+      const num = queue.shift();
+      if (num == null || seenNumbers.has(num)) continue;
+      seenNumbers.add(num);
+      const rows = await db.prepare('SELECT id, cancels_invoice_id FROM invoices WHERE student_id=? AND invoice_number=?').all(inv.student_id, num);
+      for (const r of rows) {
+        chainIds.add(Number(r.id));
+        if (r.cancels_invoice_id != null) {
+          chainIds.add(Number(r.cancels_invoice_id));
+          const parent = await db.prepare('SELECT invoice_number FROM invoices WHERE id=?').get(r.cancels_invoice_id);
+          if (parent && parent.invoice_number) queue.push(parent.invoice_number);
+        }
+      }
+    }
+  }
+  // A LIVE invoice must not carry the corpse of a DIFFERENT invoice's schedule — this
+  // PDF is what gets emailed to the student. Rule (mirrors the on-screen viewer in
+  // index.html renderInvoiceViewer):
+  //   • live (non-cancelled) rows show when they belong to this invoice's CHAIN or
+  //     are legacy rows with no invoice_id — a VALID paid receipt whose own invoice
+  //     was cancelled-and-reissued into this one is carried-forward credit and keeps
+  //     appearing; a valid row of an UNRELATED invoice is hidden;
+  //   • VOID rows belonging to THIS invoice stay (its own audit trail — a receipt
+  //     cancelled while the invoice lives on);
+  //   • VOID rows belonging to ANOTHER invoice are dropped, even if once paid — a
+  //     cancelled receipt on a cancelled invoice carries nothing to a reissue;
+  //   • legacy VOID rows with no invoice_id keep the old cascade-stamp heuristic
+  //     (paid rows kept, unpaid rows stamped by another number dropped).
+  // A fully-cancelled number keeps everything struck-through as before.
+  if (Number(inv.is_cancelled) !== 1) {
+    const ownStamp = `Invoice ${inv.invoice_number || ''} cancelled:`;
+    inv.installments = inv.installments.filter(r => {
+      if (Number(r.is_cancelled) !== 1) return r.invoice_id == null || chainIds.has(Number(r.invoice_id));
+      if (r.invoice_id != null) return Number(r.invoice_id) === Number(inv.id);
+      if (r.status === 'paid') return true;
+      const why = String(r.cancelled_reason || '');
+      return !(why.startsWith('Invoice ') && !why.startsWith(ownStamp));
+    });
+  }
   return inv;
 }
 
@@ -439,7 +489,15 @@ function renderReceiptHtml(i) {
     <div style="background:#f0f0ff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1e1b4b">
       <div style="font-size:18px;font-weight:800;color:#1e1b4b;letter-spacing:2px">PAYMENT RECEIPT</div>
       <div style="text-align:right">
-        <div style="font-size:13px;font-weight:700">No: <span style="color:#4f46e5">${esc(recNum)}</span></div>
+        <!-- A corrected receipt keeps its number, so the revision is the ONLY thing on the
+             page distinguishing the copy the student is holding from the one that replaced
+             it. It has to be on the PDF and not just the web view: the PDF is what gets
+             emailed, and a screen that says Rev 2 beside a document that says nothing is
+             the paper-vs-database disagreement this whole path exists to prevent.
+             Suppressed at Rev 1 — the great majority of receipts, never corrected, where a
+             revision marker would only raise a question that has no answer. Same rule and
+             same wording as the invoice header above. -->
+        <div style="font-size:13px;font-weight:700">No: <span style="color:#4f46e5">${esc(recNum)}</span>${Number(i.revision) > 1 ? ` <span style="color:#6b7280;font-weight:600">(Rev ${Number(i.revision)})</span>` : ''}</div>
         <div style="font-size:12px;color:#6b7280">Date: ${paidDate}</div>
       </div>
     </div>

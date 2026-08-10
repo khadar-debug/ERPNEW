@@ -7,6 +7,21 @@ const { AsyncLocalStorage } = require('async_hooks');
 
 const txStorage = new AsyncLocalStorage();
 
+// Rooman operates entirely in India, and ~97 places stamp rows with
+// `to_char(now(), 'YYYY-MM-DD HH24:MI:SS')` into plain TEXT columns that carry no
+// timezone marker. RDS defaults its session timezone to UTC, so every one of those
+// stamps used to land 5h30m behind Indian time and was then displayed verbatim —
+// which is why the Audit Log read 06:34 while the wall clock said 12:04.
+//
+// Pinning the session timezone here fixes all of those call sites at once, without
+// touching a single query: now() simply returns Indian time on every connection.
+// It rides along in the connection startup packet, so it is already in effect for
+// the first statement on a brand-new pooled client — verified against RDS across
+// several fresh connections. Doing it instead via a pool.on('connect') query races
+// with the query that opened the client ("client.query() when the client is already
+// executing a query is deprecated"), so the startup option is the correct hook.
+const DB_TIMEZONE = 'Asia/Kolkata';
+
 const pool = new Pool({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT) || 5432,
@@ -14,6 +29,7 @@ const pool = new Pool({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+  options: `-c timezone=${DB_TIMEZONE}`,
 });
 
 // An IDLE pooled connection can die with no request in flight — RDS failover, a

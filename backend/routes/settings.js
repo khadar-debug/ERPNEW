@@ -195,7 +195,7 @@ router.get('/notification-templates', async (req, res) => {
 router.put('/notification-templates/:id', [authenticate, requireRole('admin')], async (req, res) => {
   try {
     const { name, channel, subject, body, is_active } = req.body;
-    const now = new Date().toISOString();
+    const now = nowIST();
     const r = await db.prepare('UPDATE notification_templates SET name=?,channel=?,subject=?,body=?,is_active=?,updated_at=? WHERE id=?').run(name, channel, subject||null, body, is_active===false?0:1, now, req.params.id);
     if (r.changes === 0) return res.status(404).json({ error: 'Template not found' });
     res.json({ message: 'Template updated' });
@@ -696,6 +696,7 @@ async function effectiveSlaHours(role, priority) {
 // overrides on top of the built-in defaults) plus the defaults and the role
 // list; PUT upserts one raiser role's ladder; DELETE reverts one to default.
 const ladderMw = require('../middleware/ticket-ladder');
+const { nowIST } = require('../lib/ist');
 
 router.get('/escalation-ladders', [authenticate, requireRole('admin')], async (req, res) => {
   try {

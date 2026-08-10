@@ -4,6 +4,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { getAttendanceStats } = require('../lib/attendance-stats');
 const { centerScopeIds } = require('../middleware/center-scope');
 const { inClause } = require('../middleware/trainer-scope');
+const { todayIST, monthIST } = require('../lib/ist');
 const router = express.Router();
 router.use(authenticate);
 
@@ -13,7 +14,7 @@ router.use(authenticate);
 // Admins (or any unscoped user) hitting this endpoint see all centers.
 router.get('/manager-dashboard', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const thisMonth = today.slice(0, 7);
     const ids = await centerScopeIds(req.user);            // null => no restriction
     const inList = ids ? inClause(ids) : null;
@@ -75,7 +76,7 @@ router.get('/manager-dashboard', async (req, res) => {
 
 router.get('/dashboard', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const thisMonth = today.slice(0, 7);
     const activeStudents = (await db.prepare("SELECT COUNT(*) as c FROM students WHERE status='active'").get()).c;
     const activeBatches = (await db.prepare("SELECT COUNT(*) as c FROM batches WHERE status='active'").get()).c;
@@ -96,7 +97,7 @@ router.get('/dashboard', async (req, res) => {
 
 router.get('/revenue', async (req, res) => {
   try {
-    const thisMonth = new Date().toISOString().slice(0, 7);
+    const thisMonth = monthIST();
     const totalRev = (await db.prepare("SELECT COALESCE(SUM(amount),0) as t FROM installments WHERE status='paid'").get()).t;
     const monthRev = (await db.prepare("SELECT COALESCE(SUM(amount),0) as t FROM installments WHERE status='paid' AND to_char(paid_date::date,'YYYY-MM')=?").get(thisMonth)).t;
     const pending = (await db.prepare("SELECT COALESCE(SUM(amount),0) as t FROM installments WHERE status IN ('pending','overdue')").get()).t;
@@ -141,7 +142,7 @@ router.get('/trainer-hours', async (req, res) => {
 // GET /reports/mis-full - single call for all MIS card stats
 router.get('/mis-full', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const thisMonth = today.slice(0, 7);
 
     const overdueAmt = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='overdue'").get()).t || 0;
@@ -266,7 +267,7 @@ router.get('/trainer-effectiveness', async (req, res) => {
 // GET /reports/fees-overdue - detailed overdue installments
 router.get('/fees-overdue', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<?").run(today);
     const rows = await db.prepare("SELECT i.*, u.name as student_name, s.student_code, s.phone, b.name as batch_name, (CURRENT_DATE - i.due_date::date) as days_overdue FROM installments i JOIN students s ON i.student_id=s.id JOIN users u ON s.user_id=u.id LEFT JOIN batches b ON s.batch_id=b.id WHERE i.status='overdue' ORDER BY i.due_date ASC").all();
     res.json(rows);
@@ -304,7 +305,7 @@ router.get('/cert-pipeline', async (req, res) => {
 router.get('/master-database', async (req, res) => {
   try {
     // Keep pending→overdue status current so the fee-status column is accurate.
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<?").run(today);
 
     const params = [];
@@ -462,7 +463,7 @@ router.get('/master-database', async (req, res) => {
 // centre scope. Degrades gracefully (course-level) if module tables are absent.
 router.get('/master-student-wise', async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     await db.prepare("UPDATE installments SET status='overdue' WHERE status='pending' AND due_date<?").run(today);
 
     const params = [];

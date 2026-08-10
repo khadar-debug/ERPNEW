@@ -23,6 +23,7 @@ const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { file
 // ── Custom fields (admin-defined extra fields on leads) ───────────────────────
 const path = require('path');
 const fs = require('fs');
+const { todayIST, addDaysIST } = require('../lib/ist');
 const CF_DIR = path.join(__dirname, '..', 'uploads', 'public', 'lead-fields');
 try { fs.mkdirSync(CF_DIR, { recursive: true }); } catch(e) {}
 const cfUpload = multer ? multer({
@@ -278,7 +279,9 @@ router.post('/bulk-email', async (req, res) => {
 // ── GET /leads/overdue-followup  (MUST be before /:id) ───────────────────────
 router.get('/overdue-followup', async (req, res) => {
   try {
-    const cutoff = new Date(Date.now() - 3*24*60*60*1000).toISOString().split('T')[0];
+    // "Not contacted for 3 days" counted in Indian calendar days — last_contact is a
+    // plain 'YYYY-MM-DD' business date, so both sides of the comparison must be too.
+    const cutoff = addDaysIST(todayIST(), -3);
     const params = [cutoff];
     let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id
       WHERE l.stage NOT IN ('converted') AND (l.last_contact IS NULL OR l.last_contact < ?)`;
@@ -342,7 +345,7 @@ router.post('/', async (req, res) => {
       }
     }
 
-    const today = new Date().toISOString().slice(0,10);
+    const today = todayIST();
     const r = await db.prepare("INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,next_contact,salutation,first_name,last_name,highest_qualification,city_district,referred_by,training_centre,custom_data,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))")
       .run(name, phone||null, email||null, whatsapp||null, course_interest||null, source||'walk-in', stage||'enquiry', assigned_to||req.user.id, notes||null, today, next_contact||null,
         salutation||null, first_name||null, last_name||null, highest_qualification||null, city_district||null, referred_by||null, training_centre||null, customJson);
@@ -432,7 +435,7 @@ router.post('/import',
       }
 
       // Pass 3 — all clean, insert every row.
-      const today = new Date().toISOString().slice(0,10);
+      const today = todayIST();
       const insert = db.prepare('INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact) VALUES (?,?,?,?,?,?,?,?,?,?)');
       let created = 0;
       for (const p of parsed) {
