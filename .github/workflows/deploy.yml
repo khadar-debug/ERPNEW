@@ -1,20 +1,28 @@
 name: Build and Deploy
 
-# WHY THE DEPLOY JOB IS BEHIND A MANUAL SWITCH
+# PUSH TO MAIN -> BUILD -> DEPLOY -> HEALTH-CHECK -> KEEP OR ROLL BACK
 # ------------------------------------------------------------------------------
-# Production does NOT run this image. pm2 runs `server.js` from the root of
-# /home/ubuntu/rooman-erp, serving the flat routes/ + public/ copy — files that
-# are not even tracked in this repo. See CUTOVER.md.
+# The deploy job used to be behind a manual switch, for a real reason: production
+# runs the app under pm2, from a FLAT copy of the source (root server.js +
+# routes/ + public/) that is not tracked in this repo, and pm2 already owns host
+# port 3000. `docker compose up -d` there did not replace the running app — it
+# started a second one that fought for the port. See CUTOVER.md.
 #
-# So `docker compose up -d` on that box does not replace the running app. It
-# starts a SECOND app that tries to bind host port 3000, which pm2 already owns
-# (docker-compose.yml maps 3000:3000). Best case the container crash-loops on
-# EADDRINUSE; worse, it half-succeeds and two processes contend for the same RDS
-# database. Firing that automatically on every push to main is a bad trade.
+# That is now handled explicitly rather than avoided. The deploy detects pm2,
+# stops it to hand the port over, and if the container does not come up healthy
+# it starts pm2 again and leaves production the way it found it.
 #
-# Until the cutover in CUTOVER.md is done, deploying is an explicit, deliberate
-# act: run the workflow by hand and tick `deploy`. Building and publishing the
-# image stays automatic — that part is safe and keeps the artifact fresh.
+# READ THIS BEFORE THE FIRST RUN
+# The first successful deploy IS the cutover described in CUTOVER.md: it swaps
+# the flat pm2 copy for the image built from this repo. The rollback below covers
+# "the container is unhealthy". It cannot cover "the container is healthy but
+# behaves DIFFERENTLY from the flat copy" — divergent upload paths, a route that
+# only exists in one copy. Ruling that out is what CUTOVER.md step 3 (prove the
+# image against a restored RDS snapshot) is for. Do that first.
+#
+# pm2 is STOPPED, never deleted, so the handover stays reversible by hand
+# (`docker compose down && pm2 start rooman-erp`) until someone deliberately runs
+# `pm2 delete rooman-erp`.
 
 on:
   push:
@@ -22,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: 'Also deploy to EC2 (requires the cutover in CUTOVER.md to be complete)'
+        description: 'Also deploy to EC2 (pushes to main already deploy on their own)'
         type: boolean
         default: false
 
@@ -62,11 +70,24 @@ jobs:
   deploy:
     name: Deploy to EC2
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    # Every push to main deploys. A manual run deploys only when `deploy` is
+    # ticked, so workflow_dispatch stays usable for a build-only run.
+    if: github.event_name == 'push' || inputs.deploy
     runs-on: ubuntu-latest
     # Attach required reviewers / branch restrictions to this environment in
     # repo settings so a deploy cannot be triggered by anyone with push access.
+    # The environment does not exist yet — GitHub creates it on first reference
+    # with NO protection rules, so until reviewers are attached this gate is
+    # nominal.
     environment: production
+    # Deploys must never overlap. Two pushes landing close together would
+    # otherwise have two runs recreating the same container and reading each
+    # other's health checks. cancel-in-progress is false deliberately: killing a
+    # deploy halfway leaves the box in whatever half-state it had reached, which
+    # is strictly worse than letting it finish and roll itself back.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     permissions:
       packages: read
     steps:
@@ -98,35 +119,113 @@ jobs:
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
           envs: GHCR_TOKEN,GHCR_ACTOR,IMAGE
+          # Two health loops of up to 60s each, plus the image pull, fits well
+          # inside this. The action's default is 10m.
+          command_timeout: 20m
           script: |
             set -euo pipefail
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
-            cd ~/rooman-erp
-            export IMAGE
 
-            # What is running RIGHT NOW, captured before anything changes, so a
-            # failed deploy has somewhere to go back to. Without this the old
-            # behaviour was to exit 1 and walk away, leaving the broken image
-            # serving production — a deploy that fails loudly but still breaks
-            # the site is worse than one that fails and reverts.
-            PREV="$(docker inspect --format='{{.Config.Image}}' rooman-erp 2>/dev/null || true)"
-            echo "Currently running: ${PREV:-<no container>}"
-            echo "Deploying:         $IMAGE"
+            APP_DIR="$HOME/rooman-erp"
+            # The image is node:24-slim plus the full production dependency set
+            # (googleapis, puppeteer-core, xlsx, docx, pdf-parse). The instance
+            # has run at 96% full, and `docker image prune` below only runs after
+            # a PASSING health check — so it can never free space for this pull.
+            # Refusing up front beats failing midway with the port already taken.
+            MIN_FREE_MB=2000
 
+            cd "$APP_DIR" 2>/dev/null || { echo "::error::$APP_DIR does not exist"; exit 1; }
+
+            # ── Preflight ────────────────────────────────────────────────────
+            # Each of these is either unverified on this box or known missing
+            # (CUTOVER.md blockers 3 and 4). Checked together so one run reports
+            # everything wrong, rather than one thing per failed deploy.
+            bad=0
+            command -v docker >/dev/null 2>&1 || {
+              echo "::error::docker is not installed on the host"; bad=1; }
+            docker compose version >/dev/null 2>&1 || {
+              echo "::error::Docker Compose v2 plugin missing — this script calls 'docker compose', not 'docker-compose'"; bad=1; }
+            [ -f docker-compose.yml ] || {
+              echo "::error::$APP_DIR/docker-compose.yml is missing. NOTHING ships it: it has no deploy-changes.sh MAP row, and that script is the only thing that copies files here. Put it on the box."; bad=1; }
+            [ -f .env ] || {
+              echo "::error::$APP_DIR/.env is missing. compose declares env_file: .env and fails outright without it."; bad=1; }
+            [ "$bad" -eq 0 ] || exit 1
+
+            FREE_MB="$(df -Pm . | awk 'NR==2 {print $4}')"
+            if [ "$FREE_MB" -lt "$MIN_FREE_MB" ]; then
+              echo "::error::only ${FREE_MB}MB free on $APP_DIR, need ${MIN_FREE_MB}MB for the image pull"
+              exit 1
+            fi
+
+            # ── What is serving RIGHT NOW ────────────────────────────────────
+            # Captured before anything changes, so a failed deploy has somewhere
+            # to go back to. There are two possible predecessors: a container
+            # from an earlier deploy, or pm2 running the flat copy. Before the
+            # cutover it is pm2, and pm2 is not an image — which is exactly the
+            # case the old rollback could not handle.
+            PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' rooman-erp 2>/dev/null || true)"
+
+            PM2_WAS_ONLINE=false
+            if command -v pm2 >/dev/null 2>&1; then
+              # Parse `pm2 jlist` as JSON rather than grepping its table output,
+              # which is column-formatted and changes between pm2 versions.
+              if pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let a=[];try{a=JSON.parse(s)}catch(e){process.exit(1)}process.exit(a.some(p=>p.name==="rooman-erp"&&p.pm2_env&&p.pm2_env.status==="online")?0:1)})'; then
+                PM2_WAS_ONLINE=true
+              fi
+            fi
+
+            echo "Container now: ${PREV_IMAGE:-<none>}"
+            echo "pm2 online:    $PM2_WAS_ONLINE"
+            echo "Deploying:     $IMAGE"
+
+            # Probe the CONTAINER, never host port 3000. Both pm2 and the
+            # container can answer on :3000, so a host curl cannot tell "the new
+            # image is healthy" from "the container crash-looped on EADDRINUSE
+            # and pm2 answered instead" — the second one reads as a successful
+            # deploy that shipped nothing. `docker exec` can only reach the
+            # container's own process, so it cannot be fooled that way.
+            #
             # /api/health needs no auth and runs a real query, so a 200 means the
-            # app is genuinely serving — not merely that `up -d` returned.
+            # app is genuinely serving, not merely that `up -d` returned.
             healthy() {
-              local code
               for _ in $(seq 1 20); do
-                code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://localhost:3000/api/health || true)
-                if [ "$code" = "200" ]; then return 0; fi
+                if [ "$(docker inspect -f '{{.State.Running}}' rooman-erp 2>/dev/null || echo false)" = "true" ] \
+                   && docker exec rooman-erp node -e "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+                  return 0
+                fi
                 sleep 3
               done
-              echo "last status: ${code:-000}"
               return 1
             }
 
+            # pm2 runs the FLAT copy, which has no /api/health — that endpoint is
+            # one of the two fixes CUTOVER.md records as not yet in production.
+            # A 401 from /api/auth/me is the signal deploy-changes.sh already
+            # trusts for it. 200 is accepted too, so this keeps working the day
+            # /api/health is ported across.
+            pm2_healthy() {
+              local code
+              for _ in $(seq 1 20); do
+                code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://localhost:3000/api/auth/me || true)"
+                case "$code" in 200|401) return 0 ;; esac
+                sleep 3
+              done
+              echo "last status from pm2: ${code:-000}"
+              return 1
+            }
+
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+            export IMAGE
+
+            # Pull BEFORE touching what is serving. A registry-auth or disk
+            # failure here costs nothing; the same failure after pm2 is stopped
+            # is an outage.
             docker compose pull
+
+            if [ "$PM2_WAS_ONLINE" = true ]; then
+              echo "Stopping pm2 rooman-erp to release port 3000 (stop, not delete)"
+              pm2 stop rooman-erp
+            fi
+
             docker compose up -d
 
             if healthy; then
@@ -142,16 +241,28 @@ jobs:
             echo "::error::Health check failed on $IMAGE"
             docker compose logs --tail=50
 
-            if [ -z "$PREV" ]; then
-              echo "::error::No previous image recorded — cannot roll back automatically."
-              exit 1
-            fi
-            echo "Rolling back to $PREV"
-            IMAGE="$PREV" docker compose up -d
-            if healthy; then
-              echo "::warning::Deploy of $IMAGE failed; rolled back to $PREV, which is healthy."
+            # Free the port before restoring anything, or the rollback hits the
+            # same EADDRINUSE the failed container may have died of.
+            docker compose down --remove-orphans || true
+
+            if [ -n "$PREV_IMAGE" ]; then
+              echo "Rolling back to container $PREV_IMAGE"
+              IMAGE="$PREV_IMAGE" docker compose up -d
+              if healthy; then
+                echo "::warning::Deploy of $IMAGE failed; rolled back to $PREV_IMAGE, which is healthy."
+              else
+                echo "::error::Rollback to $PREV_IMAGE is ALSO unhealthy. Production is down — intervene by hand."
+              fi
+            elif [ "$PM2_WAS_ONLINE" = true ]; then
+              echo "Rolling back to pm2 (the flat copy that was serving before this run)"
+              pm2 start rooman-erp
+              if pm2_healthy; then
+                echo "::warning::Deploy of $IMAGE failed; pm2 was restarted and is healthy. Production is back on the flat copy."
+              else
+                echo "::error::pm2 was restarted but is NOT answering. Production is down — intervene by hand."
+              fi
             else
-              echo "::error::Rollback to $PREV is ALSO unhealthy. Production is down — intervene by hand."
+              echo "::error::Nothing was serving before this run — no container image and no pm2 process — so there is nothing to roll back to."
             fi
             exit 1
         env:
