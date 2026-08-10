@@ -3,6 +3,7 @@
 // in the CRM Enquiry pipeline. Kept intentionally minimal + defensive.
 const express = require('express');
 const { db } = require('../database');
+const { todayIST } = require('../lib/ist');
 
 const router = express.Router();
 
@@ -27,7 +28,7 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Please provide a phone number or email so we can reach you.' });
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIST();
     const notes = message ? ('Website enquiry: ' + message) : 'Website enquiry';
 
     const r = await db.prepare(

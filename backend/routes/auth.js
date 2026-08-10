@@ -14,10 +14,9 @@ const memUpload = multer ? multer({ storage: multer.memoryStorage(), limits: { f
 const photoMw = memUpload ? memUpload.single('photo') : (req, res, next) => next();
 const docMw = memUpload ? memUpload.single('document') : (req, res, next) => next();
 
-const PHOTO_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-photos');
-const DOC_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-docs');
-try { fs.mkdirSync(PHOTO_DIR, { recursive: true }); } catch (e) {}
-try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
+// Resolved in lib/paths.js so the flat and nested copies of this file are
+// byte-identical — see the header there. mkdir also happens in that module.
+const { PHOTO_DIR, DOC_DIR } = require('../lib/paths');
 
 const router = express.Router();
 const SECRET = require('../lib/secret');

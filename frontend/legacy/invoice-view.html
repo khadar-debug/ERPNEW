@@ -74,8 +74,11 @@
     token: authToken,
     invoiceNumber: invoiceNumber,
     invoiceId: (idParam != null && idParam !== '' ? Number(idParam) : null),
-    // Mirrors canEditFees() in index.html.
-    canVoid: !!(user && (user.role === 'admin' || (user.perms && user.perms.edit_fees)))
+    // Shows/hides Edit Invoice, Cancel Invoice and Reissue. Mirrors canAmendFees() in
+    // index.html: ADMIN (CEO) ONLY, checked on the role rather than the edit_fees
+    // permission, because edit_fees is also held by coordinators and can be widened
+    // from Settings. Matches requireRole('admin') on the cancel/reissue endpoints.
+    canVoid: !!(user && user.role === 'admin')
   };
 
   document.title = 'Invoice ' + invoiceNumber;

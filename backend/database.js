@@ -133,6 +133,26 @@ async function initDb() {
       receipt_number TEXT,
       status TEXT DEFAULT 'pending' CHECK(status IN ('pending','paid','overdue'))
     );
+    -- Past versions of a receipt that was corrected AFTER the customer had been emailed it.
+    -- Deliberately NOT extra rows in installments: every financial sum in the app reads that
+    -- table, so a history row there would have to be excluded from each one and the first
+    -- query that forgot would double-count a payment. Nothing is written here for an unsent
+    -- correction. See migrations/0008_receipt_in_place_revisions.sql.
+    CREATE TABLE IF NOT EXISTS installment_revisions (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      installment_id INTEGER NOT NULL REFERENCES installments(id),
+      revision INTEGER NOT NULL,
+      receipt_number TEXT,
+      amount REAL,
+      payment_mode TEXT,
+      reference_number TEXT,
+      paid_date TEXT,
+      edited_at TEXT,
+      edited_by INTEGER REFERENCES users(id),
+      reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_installment_revisions_installment
+      ON installment_revisions (installment_id, revision);
     CREATE TABLE IF NOT EXISTS assessments (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       batch_id INTEGER REFERENCES batches(id),
@@ -358,6 +378,23 @@ async function initDb() {
     "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS shift TEXT",
     "ALTER TABLE courses ADD COLUMN IF NOT EXISTS description TEXT",
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS course_items TEXT",
+    // Courses selected on a skip-invoice admission. The course normally lives on the
+    // invoice row, so an admission that raises none used to DISCARD the selection —
+    // the profile then showed the summed fee with no course names and no way to bill
+    // them one by one. This JSON ([{name,fee},…]) remembers them until each course is
+    // invoiced via POST /students/:id/course-invoice, which removes its entry.
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS pending_course_items TEXT",
+    // Audit log v2: the middleware also stores the endpoint's sub-action
+    // (e.g. 'installments/cancel'), a human label for the affected record
+    // ("Sanvi Sinha (SA2608028)", "REC-2026-065"), and a plain-language summary
+    // of the operation, so the Settings → Audit Log screen is readable.
+    "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS sub_action TEXT",
+    "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS entity_label TEXT",
+    "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS summary TEXT",
+    // Suspend & Shift: a class day lost to an institute closure or trainer leave is
+    // marked status='suspended' (row kept as the record that class did NOT happen)
+    // and the schedule cascades forward. The reason is stored on the suspended row.
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS suspended_reason TEXT",
     // Cancel & Revise receipts: financial docs are never deleted, only voided.
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS is_cancelled INTEGER DEFAULT 0",
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS cancelled_reason TEXT",
@@ -371,6 +408,15 @@ async function initDb() {
     // Editable schedule fields for UNPAID installments (amount/due date live on the row; these add an optional discount + free-text note).
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS discount REAL DEFAULT 0",
     "ALTER TABLE installments ADD COLUMN IF NOT EXISTS notes TEXT",
+    // Receipt corrections made IN PLACE: the receipt keeps its number and bumps revision,
+    // rather than being voided and reissued under a new number (Cancel & Revise above is
+    // untouched and still does that). revision only advances once the receipt has actually
+    // been emailed; before that a correction is housekeeping, stamped by edited_at/edited_by
+    // but not versioned. See migrations/0008_receipt_in_place_revisions.sql.
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS revision INTEGER DEFAULT 1",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS edited_at TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS edited_by INTEGER REFERENCES users(id)",
+    "UPDATE installments SET revision = 1 WHERE revision IS NULL",
     // Link each installment (and thus its receipt) to the SPECIFIC invoice it belongs to,
     // so a receipt shows the invoice for the course actually paid — not merely the student
     // record's latest invoice. New installments are stamped at creation; legacy rows are
@@ -388,6 +434,70 @@ async function initDb() {
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cancels_invoice_id INTEGER",
     // Invoice revisions: a corrected invoice keeps the SAME number and bumps revision (Rev 1 -> Rev 2).
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision INTEGER DEFAULT 1",
+    // JSON copy of the student's installment schedule, frozen at the moment this invoice
+    // row was cancelled (see POST /invoice/:n/cancel). Edit Invoice amends installment
+    // rows IN PLACE, so without this an archived revision could only show the current
+    // schedule. NULL on rows cancelled before this existed; the viewer falls back to the
+    // live schedule (with an explanatory note) when it is missing.
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS schedule_snapshot TEXT",
+    // Unapplied-credit journal. When an invoice is cancelled AFTER receiving payments,
+    // the paid receipt rows stay exactly where they are (their invoice_id keeps pointing
+    // at the cancelled invoice — that is their audit home). This table is the ONLY thing
+    // that moves: one row per explicit admin decision "apply receipt X's money to invoice
+    // Y". Everything credit-related is computed from here at read time; no installment,
+    // receipt or invoice row is ever mutated by a credit application, and dropping this
+    // table returns the system to exactly its prior behavior.
+    //   source_installment_id — the paid (receipt-bearing) installment whose invoice
+    //                           number has no live revision (a stranded payment)
+    //   target_invoice_id     — the invoice row the credit was applied to; counts toward
+    //                           that NUMBER's whole chain, so it survives edit/reissue.
+    //                           If the target number is later fully cancelled the row is
+    //                           simply ignored (credit auto-releases) — never deleted.
+    `CREATE TABLE IF NOT EXISTS invoice_credits (
+      id SERIAL PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      source_installment_id INTEGER NOT NULL REFERENCES installments(id),
+      target_invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+      amount REAL NOT NULL,
+      applied_by INTEGER,
+      applied_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    // WHY an Additional Discount was given. The amount was always recorded, the reason
+    // never was — so a discounted invoice carried no justification and discounts could
+    // not be grouped by cause. reason holds a controlled slug ('online-mode' |
+    // 'package-course' | 'hybrid-mode' | 'other') so the dropdown's label can be
+    // reworded without orphaning historic rows; note is free text and only meaningful
+    // when reason='other'. Both live on `invoices` and NOT on `students`, because
+    // students.manual_discount_amount is a derived SUM across invoices and could not
+    // represent two invoices discounted for two different reasons. Required-ness is
+    // enforced in routes/students.js, not as a CHECK, because pre-existing discounted
+    // invoices legitimately have NULL. See migrations/0006_add_manual_discount_reason.sql.
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS manual_discount_reason TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS manual_discount_note TEXT",
+    // Has this document reached the customer? first_sent_at NULL means never, which is what
+    // makes an invoice a DRAFT: correctable in silence, no revision stamp, nothing emailed.
+    // The first send ends that permanently. last_sent_at and send_count are separate because
+    // a document may legitimately be re-sent many times and only the FIRST send matters to
+    // the rule. first_sent_to records where it actually went rather than trusting the
+    // student's current address, which may since have been corrected.
+    //
+    // READ IT PER INVOICE NUMBER, NOT PER ROW. A reissue keeps the number and adds a row, so
+    // once ANY revision has been emailed the number is public and every later change is a
+    // correction — including to a Rev 2 nobody has received. Writes stamp only the row that
+    // was actually sent (the honest record of which revision the customer holds), so reads
+    // must use EXISTS over the number. See migrations/0007_track_document_sends.sql, which
+    // also carries the deliberately over-inclusive backfill of pre-tracking rows.
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS first_sent_at TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS first_sent_to TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS last_sent_at TEXT",
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS send_count INTEGER DEFAULT 0",
+    // Receipts differ: a corrected receipt takes a FRESH NUMBER rather than a revision, so a
+    // row IS its own document and the per-row stamp is the whole answer. Where the chain
+    // matters, walk cancels_installment_id as /revise already does.
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS first_sent_at TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS first_sent_to TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS last_sent_at TEXT",
+    "ALTER TABLE installments ADD COLUMN IF NOT EXISTS send_count INTEGER DEFAULT 0",
     "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS is_flat BOOLEAN DEFAULT FALSE",
     "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS substitute_trainer_id_online INTEGER REFERENCES trainers(id)",
     "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS planned_topic TEXT",

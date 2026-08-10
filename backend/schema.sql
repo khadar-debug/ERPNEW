@@ -131,6 +131,15 @@ CREATE TABLE IF NOT EXISTS invoices (
   base_fee REAL DEFAULT 0,
   center_discount_amount REAL DEFAULT 0,
   manual_discount_amount REAL DEFAULT 0,
+  -- Why the per-case Additional Discount was given. A controlled slug
+  -- ('online-mode' | 'package-course' | 'hybrid-mode' | 'other') so discounts can be
+  -- grouped and counted; the note is free text and only meaningful when the reason is
+  -- 'other'. Required-ness is enforced by the API (a reason whenever the discount is
+  -- above zero, a note when the reason is 'other') rather than by a CHECK, because
+  -- invoices raised before this was captured legitimately hold NULL. Shown inside the
+  -- ERP only, never on the student's invoice or receipt PDF.
+  manual_discount_reason TEXT,
+  manual_discount_note TEXT,
   discount_total REAL DEFAULT 0,
   taxable_amount REAL DEFAULT 0,
   gst_applied INTEGER DEFAULT 0,

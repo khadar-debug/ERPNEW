@@ -108,6 +108,7 @@ app.use('/api/approvals',    require('./routes/approvals'));
 app.use('/api/tickets',      require('./routes/tickets'));
 app.use('/api/external-tickets', require('./routes/external-tickets')); // public API-key submit + admin view/email
 app.use('/api/email-templates', require('./routes/email-templates'));
+app.use('/api/sent-emails',  require('./routes/sent-emails')); // admin "Sent Mails" log (admin-only, enforced in the router)
 
 // ── HOLIDAYS ─────────────────────────────────────────────────────────────────
 (function() {
@@ -185,10 +186,13 @@ app.use('/api/email-templates', require('./routes/email-templates'));
 //
 //   frontend/legacy   the original SPA shell + the marketing pages
 //   frontend/web/dist the migrated React app, served at /app (built artefact)
-//   backend/uploads   runtime data, NOT frontend — split by who may read it:
-//                       public/   served statically at /uploads
-//                       private/  served only through authenticated sendFile
-//                                 handlers in routes/ (profile photos, documents)
+//   uploads/public    runtime data served statically at /uploads
+//   uploads/          profile photos and documents, served ONLY through the
+//                     authenticated sendFile handlers in routes/. Their exact
+//                     location comes from lib/paths.js (PHOTO_DIR / DOC_DIR),
+//                     which resolves it per layout so the flat and nested copies
+//                     of those routes can be identical — see the header there.
+//                     They used to sit under uploads/private/ in this copy only.
 const LEGACY_DIR = path.join(__dirname, '..', 'frontend', 'legacy');
 
 // Serve user-uploaded files with a correct Content-Type so the browser can

@@ -4,6 +4,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { requirePerm } = require('../middleware/perm');
 const notify = require('../notifications');
 const { getAttendanceStats } = require('../lib/attendance-stats');
+const { todayIST } = require('../lib/ist');
 const router = express.Router();
 router.use(authenticate);
 
@@ -125,7 +126,7 @@ router.get('/eligible', async (req, res) => {
 router.post('/:student_id/issue', requirePerm('issue_certificates'), async (req, res) => {
   try {
     const certNum = await nextCertNumber();
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
     const stu = await db.prepare('SELECT * FROM students WHERE id=?').get(req.params.student_id);
     if (!stu) return res.status(404).json({ error: 'Student not found' });
     // batch_id identifies which enrollment this certificate is for — falls back to the

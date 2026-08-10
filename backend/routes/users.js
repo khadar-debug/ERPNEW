@@ -11,8 +11,8 @@ try { multer = require('multer'); } catch (e) {}
 const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 10 } }) : null;
 const uploadMw = upload ? upload.array('documents', 10) : (req, res, next) => next();
 
-const DOC_DIR = path.join(__dirname, '..', 'uploads', 'private', 'user-docs');
-try { fs.mkdirSync(DOC_DIR, { recursive: true }); } catch (e) {}
+// See lib/paths.js — keeps the flat and nested copies of this file identical.
+const { DOC_DIR } = require('../lib/paths');
 
 const router = express.Router();
 router.use(authenticate);

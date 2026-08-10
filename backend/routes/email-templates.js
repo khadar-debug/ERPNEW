@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { nowIST } = require('../lib/ist');
 
 let multer;
 try { multer = require('multer'); } catch (e) { /* optional */ }
@@ -69,7 +70,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
     const { name, category, subject, body, is_default, is_active, attachments } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'Template name is required' });
     if (!body || !String(body).trim()) return res.status(400).json({ error: 'Message body is required' });
-    const now = new Date().toISOString();
+    const now = nowIST();
     const def = is_default ? 1 : 0;
     const r = await db.prepare('INSERT INTO email_templates (name,category,subject,body,is_default,is_active,attachments,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(String(name).trim(), category || null, subject || null, body, def, is_active === false ? 0 : 1, JSON.stringify(cleanAttachments(attachments)), req.user.id, now, now);
@@ -84,7 +85,7 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
     const { name, category, subject, body, is_default, is_active, attachments } = req.body;
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'Template name is required' });
     if (!body || !String(body).trim()) return res.status(400).json({ error: 'Message body is required' });
-    const now = new Date().toISOString();
+    const now = nowIST();
     const def = is_default ? 1 : 0;
     const r = await db.prepare('UPDATE email_templates SET name=?,category=?,subject=?,body=?,is_default=?,is_active=?,attachments=?,updated_at=? WHERE id=?')
       .run(String(name).trim(), category || null, subject || null, body, def, is_active === false ? 0 : 1, JSON.stringify(cleanAttachments(attachments)), now, req.params.id);

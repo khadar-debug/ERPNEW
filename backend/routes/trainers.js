@@ -4,6 +4,7 @@ const { body, validationResult } = require('express-validator');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { checkFieldEdits } = require('../middleware/perm');
+const { todayIST } = require('../lib/ist');
 router.use(authenticate);
 
 function validate(req, res) {
@@ -202,7 +203,7 @@ router.get('/my-dashboard', async (req, res) => {
     const trainer = await db.prepare('SELECT t.id, t.user_id, u.name FROM trainers t JOIN users u ON t.user_id=u.id WHERE t.user_id=?').get(req.user.id);
     if (!trainer) return res.status(404).json({ error: 'No trainer record found for your account' });
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIST();
 
     // Today's sessions for this trainer
     const todaySessions = await db.prepare(`

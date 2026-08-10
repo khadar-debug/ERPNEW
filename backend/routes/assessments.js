@@ -3,6 +3,7 @@ const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { trainerScope, inClause } = require('../middleware/trainer-scope');
 const notify = require('../notifications');
+const { monthIST } = require('../lib/ist');
 const router = express.Router();
 router.use(authenticate);
 
@@ -109,7 +110,7 @@ router.put('/submissions/:id/grade', requireRole('admin', 'coordinator', 'traine
 // GET /assessments/summary
 router.get('/summary', async (req, res) => {
   try {
-    const monthStr = new Date().toISOString().slice(0, 7);
+    const monthStr = monthIST();
     // Trainers only see numbers for their own batches
     let bf = '';
     if (req.user.role === 'trainer') {

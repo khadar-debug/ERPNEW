@@ -8,6 +8,7 @@ const { centerScopeIds } = require('../middleware/center-scope');
 const { inClause } = require('../middleware/trainer-scope');
 const { resolveCode } = require('../codegen');
 const { getRoleSettings, createApprovalRequest } = require('../middleware/role-settings');
+const { todayIST } = require('../lib/ist');
 const router = express.Router();
 
 // days_per_week -> which JS getDay() weekdays a batch runs on
@@ -156,7 +157,9 @@ router.get('/', async (req, res) => {
     for (const b of rows) {
       const studentCount = (await db.prepare('SELECT COUNT(*) as cnt FROM students WHERE batch_id=?').get(b.id)).cnt;
       const sessionsDone = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).cnt;
-      const sessionsCount = (await db.prepare('SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=?').get(b.id)).cnt;
+      // Suspended rows are kept as records but are not live classes — counting them
+      // would inflate the batch's session count after a suspend/postpone.
+      const sessionsCount = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status<>'suspended'").get(b.id)).cnt;
       const completionPct = b.total_sessions > 0 ? Math.round((sessionsDone / b.total_sessions) * 100) : 0;
       result.push({ ...b, student_count: studentCount, sessions_done: sessionsDone, sessions_count: sessionsCount, completion_pct: completionPct });
     }
@@ -389,7 +392,8 @@ router.put('/:id', requirePerm('manage_batches'), async (req, res) => {
     // mirroring the logic in POST /:id/sessions/generate.
     if (time_slot !== undefined && time_slot) {
       try {
-        const todayIST = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+        // "Future" means from today onward on the Indian calendar — see lib/ist.js.
+        const today = todayIST();
         const overrides = await db.prepare('SELECT module_id, time_slot FROM batch_module_trainers WHERE batch_id = ?').all(req.params.id);
         const ovByModule = {};
         for (const o of overrides) ovByModule[o.module_id] = o.time_slot;
@@ -397,7 +401,7 @@ router.put('/:id', requirePerm('manage_batches'), async (req, res) => {
           if (slot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(slot)) { const [s, e] = slot.split('-'); return [s, e]; }
           return [null, null];
         };
-        const futureSessions = await db.prepare("SELECT id, module_id FROM sessions WHERE batch_id=? AND date >= ? AND status <> 'completed'").all(req.params.id, todayIST);
+        const futureSessions = await db.prepare("SELECT id, module_id FROM sessions WHERE batch_id=? AND date >= ? AND status <> 'completed'").all(req.params.id, today);
         for (const s of futureSessions) {
           const slot = (s.module_id && ovByModule[s.module_id]) || time_slot;
           const [st, en] = splitSlot(slot);
@@ -458,8 +462,8 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
     // so a single-module batch generates sessions for just that module.
     const coveredIds = (await db.prepare('SELECT module_id FROM batch_modules WHERE batch_id=?').all(req.params.id)).map(r => r.module_id);
     const modules = coveredIds.length
-      ? await db.prepare(`SELECT id, title FROM syllabus_modules WHERE course_id = ? AND id IN (${coveredIds.map(() => '?').join(',')}) ORDER BY module_number, id`).all(batch.course_id, ...coveredIds)
-      : await db.prepare('SELECT id, title FROM syllabus_modules WHERE course_id = ? ORDER BY module_number, id').all(batch.course_id);
+      ? await db.prepare(`SELECT id, title, no_of_sessions, hours_per_session FROM syllabus_modules WHERE course_id = ? AND id IN (${coveredIds.map(() => '?').join(',')}) ORDER BY module_number, id`).all(batch.course_id, ...coveredIds)
+      : await db.prepare('SELECT id, title, no_of_sessions, hours_per_session FROM syllabus_modules WHERE course_id = ? ORDER BY module_number, id').all(batch.course_id);
     for (const m of modules) {
       m.topics = (await db.prepare('SELECT title FROM syllabus_topics WHERE module_id = ? ORDER BY topic_number, id').all(m.id)).map(t => t.title);
     }
@@ -486,18 +490,37 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
 
     const insert = db.prepare('INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, planned_topic, start_time, end_time, room) VALUES (?,?,?,?,?,?,?,?,?,?)');
     let created = 0;
+    let genWarning = null;
 
     if (scheduleMode === 'parallel' && modules.length > 0) {
-      // Parallel: every assigned module runs each working day in its own slot, so a
-      // day can have several sessions (one per module). Each module gets a share of
-      // days proportional to its topic count; shorter modules simply finish earlier.
-      const totalTopics = modules.reduce((s, m) => s + m.topics.length, 0) || modules.length;
+      // Parallel: every assigned module runs each working day in its own time slot, so a
+      // day can have several sessions (one per module). Each module's day count comes from
+      // its own content hours divided by its daily slot hours — NOT from splitting the
+      // batch's day pool proportionally (that crammed topics into too few days). Shorter
+      // modules simply finish earlier; the batch runs as long as its longest module needs.
+      const slotHours = (slot) => {
+        if (slot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(slot)) {
+          const [s, e] = slot.split('-');
+          const mins = (Number(e.slice(0,2)) * 60 + Number(e.slice(3))) - (Number(s.slice(0,2)) * 60 + Number(s.slice(3)));
+          if (mins > 0) return mins / 60;
+        }
+        return 0;
+      };
       const tracks = modules.map(m => {
-        const share = m.topics.length || 1;
-        const days = Math.max(1, Math.round((totalSessions || workingDays.length) * share / totalTopics));
+        const o = overrideByModule[m.id];
+        const daily = slotHours(o && o.time_slot)
+          || ((Number(batch.hours_per_day) || 0) / modules.length)
+          || slotHours(batch.time_slot)
+          || 1;
+        const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
+        const days = Math.max(1, Math.ceil(content / daily));
         const cappedDays = Math.min(days, workingDays.length || 1);
-        return { module: m, days: cappedDays, tps: Math.max(1, Math.ceil((m.topics.length || 1) / cappedDays)), topicIdx: 0, done: 0 };
+        return { module: m, neededDays: days, days: cappedDays, tps: Math.max(1, Math.ceil((m.topics.length || 1) / cappedDays)), topicIdx: 0, done: 0 };
       });
+      const neededDays = tracks.reduce((mx, t) => Math.max(mx, t.neededDays), 0);
+      if (neededDays > workingDays.length) {
+        genWarning = 'Batch period has only ' + workingDays.length + ' working days but the longest module needs ' + neededDays + ' — topics were compressed. Extend the batch end date and regenerate for the intended pace.';
+      }
       let sn = 1;
       outer:
       for (const ds of workingDays) {
@@ -531,7 +554,13 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       }
     }
 
-    res.json({ created, mode: scheduleMode, message: created + ' sessions generated (' + scheduleMode + ')' });
+    // Sync the stored total to what was ACTUALLY generated. For parallel batches the
+    // real count comes from each module's own track (hours ÷ slot), which can differ
+    // from the number typed at batch creation — leaving the old value made the batch
+    // view show e.g. 0/16 while the Sessions page had 23 rows.
+    if (created > 0) await db.prepare('UPDATE batches SET total_sessions=? WHERE id=?').run(created, req.params.id);
+
+    res.json({ created, mode: scheduleMode, warning: genWarning || undefined, message: created + ' sessions generated (' + scheduleMode + ')' + (genWarning ? '. Warning: ' + genWarning : '') });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
