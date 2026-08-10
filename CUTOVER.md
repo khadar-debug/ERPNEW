@@ -72,9 +72,15 @@ a crash loop and is four lines.
    `ghcr.io/rooman-itsd/rooman-erp`. That is a brand-new org-owned package:
    confirm org settings let `GITHUB_TOKEN` create packages, and grant the instance
    read access (new packages are private by default).
-5. **`uploads/` must survive.** The flat copy serves user photos, documents and
-   lead attachments from paths on disk. Containerising without mounting a volume
-   for `uploads/` loses them on every deploy. Add a bind mount before cutting over.
+5. ~~**`uploads/` must survive.**~~ **DONE** — `docker-compose.yml` now bind-mounts
+   `./uploads:/app/backend/uploads`. Verified against the built image: `paths.js`
+   resolves `PHOTO_DIR` to `/app/backend/uploads/user-photos` and `DOC_DIR` to
+   `.../user-docs`, and `server.js` serves `/uploads` statically from
+   `/app/backend/uploads/public` — all three inside the mount. Confirmed by test
+   that a file written in one container survives the container being destroyed and
+   replaced, and that without the mount it does not. The host side is
+   `/home/ubuntu/rooman-erp/uploads`, which is where the flat copy already keeps
+   these files, so the container inherits them and step 4 migrates nothing.
 
 ## Cutover, in order
 
@@ -89,11 +95,18 @@ Run in a maintenance window. Each step is reversible until step 4.
    instance, run the container against it on a non-3000 port, and run
    `run_uat.js` at it. This is the step that tells you whether the nested copy is
    actually equivalent to the flat one — nothing before it does.
-4. **Cut over.** `pm2 stop rooman-erp` → start the container on 3000 with the
-   `uploads/` volume mounted → verify `/api/health` → verify a login, a photo, a
-   document download, and a receipt PDF (the four things the flat/nested
-   divergence would break) → `pm2 delete rooman-erp`.
+4. **Cut over.** `pm2 stop rooman-erp` → start the container on 3000 (the
+   `uploads/` volume is already in `docker-compose.yml`, blocker 5) → verify
+   `/api/health` → verify a login, a photo, a document download, and a receipt PDF
+   (the four things the flat/nested divergence would break) →
+   `pm2 delete rooman-erp`.
    Rollback: stop the container, `pm2 start rooman-erp`.
+
+   Note this is the ONE deploy with no automatic safety net. `deploy.yml` rolls
+   back by restoring the previously-running *container image*, and at this point
+   there isn't one — the thing being replaced is pm2. Every deploy after the
+   cutover is covered; this one is manual, which is why it wants a maintenance
+   window.
 5. **Simplify.** Delete the flat copy from the box. Then in this repo: delete
    `MAP`, `flatten()`, and `FLAT_SED` from `deploy-changes.sh` (or delete the
    script entirely), drop the `deploy-map` job from `ci.yml`, and change

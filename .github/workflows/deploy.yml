@@ -102,24 +102,65 @@ jobs:
             set -euo pipefail
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
             cd ~/rooman-erp
+            export IMAGE
+
+            # What is running RIGHT NOW, captured before anything changes, so a
+            # failed deploy has somewhere to go back to. Without this the old
+            # behaviour was to exit 1 and walk away, leaving the broken image
+            # serving production — a deploy that fails loudly but still breaks
+            # the site is worse than one that fails and reverts.
+            PREV="$(docker inspect --format='{{.Config.Image}}' rooman-erp 2>/dev/null || true)"
+            echo "Currently running: ${PREV:-<no container>}"
+            echo "Deploying:         $IMAGE"
+
+            # /api/health needs no auth and runs a real query, so a 200 means the
+            # app is genuinely serving — not merely that `up -d` returned.
+            healthy() {
+              local code
+              for _ in $(seq 1 20); do
+                code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://localhost:3000/api/health || true)
+                if [ "$code" = "200" ]; then return 0; fi
+                sleep 3
+              done
+              echo "last status: ${code:-000}"
+              return 1
+            }
+
             docker compose pull
             docker compose up -d
-            # Fail the deploy if the app is not answering, instead of reporting
-            # green because `up -d` returned. /api/health needs no auth and
-            # touches the database, so a 200 means the app is genuinely serving.
-            for i in $(seq 1 20); do
-              code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/health || true)
-              [ "$code" = "200" ] && break
-              sleep 3
-            done
-            if [ "${code:-000}" != "200" ]; then
-              echo "Health check failed (last status ${code:-000}) — see: docker compose logs --tail=50"
-              docker compose logs --tail=50
+
+            if healthy; then
+              echo "Healthy on $IMAGE"
+              # Only prune once the new image is confirmed good. Pruning before
+              # the health check would collect the previous image as dangling
+              # (`:latest` having just been retagged) and destroy the rollback
+              # target we are about to need.
+              docker image prune -f
+              exit 0
+            fi
+
+            echo "::error::Health check failed on $IMAGE"
+            docker compose logs --tail=50
+
+            if [ -z "$PREV" ]; then
+              echo "::error::No previous image recorded — cannot roll back automatically."
               exit 1
             fi
-            echo "Healthy."
-            docker image prune -f
+            echo "Rolling back to $PREV"
+            IMAGE="$PREV" docker compose up -d
+            if healthy; then
+              echo "::warning::Deploy of $IMAGE failed; rolled back to $PREV, which is healthy."
+            else
+              echo "::error::Rollback to $PREV is ALSO unhealthy. Production is down — intervene by hand."
+            fi
+            exit 1
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_ACTOR: ${{ github.actor }}
-          IMAGE: ${{ env.IMAGE }}
+          # Pinned to the commit, NOT :latest. The build job above pushed both
+          # tags, but :latest is a moving target — with two runs in flight, a
+          # `docker compose pull` of :latest can fetch the other run's image and
+          # deploy a commit nobody asked for. The sha tag is the exact artifact
+          # this run built, which is the only thing the health check below can
+          # meaningfully be said to have verified.
+          IMAGE: ${{ env.IMAGE }}:${{ github.sha }}

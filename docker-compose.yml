@@ -14,6 +14,23 @@ services:
     env_file: .env
     ports:
       - "3000:3000"
+    # RUNTIME DATA — without this mount, every deploy destroys user uploads.
+    #
+    # backend/lib/paths.js resolves APP_ROOT from __dirname, so in the image
+    # (backend/lib/paths.js) it lands on /app/backend, putting user photos at
+    # /app/backend/uploads/user-photos and documents at .../user-docs. server.js
+    # also serves /uploads statically from /app/backend/uploads/public. All three
+    # live inside the container filesystem, which is replaced wholesale on
+    # `docker compose up -d` with a new image — so photos, documents and lead
+    # attachments would vanish on the first deploy and every one after it.
+    #
+    # The host side is ./uploads, i.e. /home/ubuntu/rooman-erp/uploads, which is
+    # where the flat copy pm2 runs ALREADY keeps these files (flat APP_ROOT is
+    # <root>, so <root>/uploads/user-photos). Mapping to the same directory means
+    # the container inherits the existing files rather than starting empty, and
+    # the cutover in CUTOVER.md does not have to migrate anything.
+    volumes:
+      - ./uploads:/app/backend/uploads
     # /api/health runs a real query, so an unhealthy container means the app
     # cannot reach RDS — not merely that it is still booting.
     healthcheck:
