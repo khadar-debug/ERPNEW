@@ -488,24 +488,27 @@ router.get('/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Admission save. Normally gated by "Edit Student Records" (edit_records), but
-// admissions are converted from enquiries, so we ALSO allow anyone whose role has
-// BOTH "Edit" and "Update" on Leads & Enquiry (edit_leads + update_leads). Admins
-// always pass. This lets counsellors/managers with enquiry edit rights admit
-// students without also needing the separate student-records edit permission.
+// Admission save. Gated by the "Add Students" checkbox (create_students) in the
+// User Roles matrix, with the two original rules kept as fallbacks so existing
+// flows don't break: "Edit Student Records" (edit_records) still passes, and —
+// because admissions are converted from enquiries — so does anyone whose role has
+// BOTH "Edit" and "Update" on Leads & Enquiry (edit_leads + update_leads). That
+// last rule is what lets Telecallers admit students without student-records
+// permissions. Admins always pass.
 async function canSaveAdmission(req, res, next) {
   try {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
     if (req.user.role === 'admin') return next();
     const role = req.user.role;
-    const [editRecords, editLeads, updateLeads] = await Promise.all([
+    const [createStudents, editRecords, editLeads, updateLeads] = await Promise.all([
+      can(role, 'create_students'),
       can(role, 'edit_records'),
       can(role, 'edit_leads'),
       can(role, 'update_leads')
     ]);
-    if (editRecords || (editLeads && updateLeads)) return next();
+    if (createStudents || editRecords || (editLeads && updateLeads)) return next();
     return res.status(403).json({
-      error: 'Your role needs either "Edit Student Records", or both "Edit" and "Update" on Leads & Enquiry, to save an admission.'
+      error: 'Your role needs "Add Students", or "Edit Student Records", or both "Edit" and "Update" on Leads & Enquiry, to save an admission.'
     });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
@@ -2463,14 +2466,15 @@ router.post('/bulk-import',
   }
 );
 
-// DELETE /students/:id — ADMIN ONLY. Hard-deletes one student record and every
-// dependent row that hangs off it (attendance, submissions, certificates,
-// installments, invoices, enrolments) because the FKs are NO ACTION, so the
-// children must be removed first. If the underlying login account has no other
-// student records left afterwards, that account (and its documents) is removed
-// too. This is irreversible — the frontend gates it behind an admin-only button
-// and a typed confirmation.
-router.delete('/:id', requireRole('admin'), async (req, res) => {
+// DELETE /students/:id — gated by the "Delete Students" checkbox (delete_students)
+// in the User Roles matrix (was hard-locked to admin before; admins always pass).
+// Hard-deletes one student record and every dependent row that hangs off it
+// (attendance, submissions, certificates, installments, invoices, enrolments)
+// because the FKs are NO ACTION, so the children must be removed first. If the
+// underlying login account has no other student records left afterwards, that
+// account (and its documents) is removed too. This is irreversible — the frontend
+// shows the Delete button only with the permission, behind a typed confirmation.
+router.delete('/:id', requirePerm('delete_students'), async (req, res) => {
   try {
     const id = req.params.id;
     const stu = await db.prepare('SELECT id, user_id FROM students WHERE id=?').get(id);
