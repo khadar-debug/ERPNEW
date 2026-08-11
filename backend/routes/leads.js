@@ -740,8 +740,8 @@ router.get('/:id/razorpay-status', async (req, res) => {
       if (!pl) { if (shortUrl) links.push({ short_url: shortUrl, status: 'unknown', sent_at: a.created_at }); continue; }
       let paidAt = null, payment = null;
       if (pl.status === 'paid') {
-        // List-matched (legacy) links come without the payments array — fetch the full link.
-        if (!Array.isArray(pl.payments)) {
+        // List-matched (legacy) links come with an empty/missing payments array — fetch the full link.
+        if (!Array.isArray(pl.payments) || !pl.payments.length) {
           try {
             const r = await fetch('https://api.razorpay.com/v1/payment_links/'+pl.id, { headers: hdrs });
             const d = await r.json();
