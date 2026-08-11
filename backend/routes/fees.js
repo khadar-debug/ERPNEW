@@ -144,6 +144,50 @@ router.post('/payment-link', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── POST /fees/installments/:id/payment-link — Razorpay link for ONE pending
+// installment, emailed to the student. The installment is looked up server-side
+// so the amount and email can never disagree with what the profile shows.
+router.post('/installments/:id/payment-link', async (req, res) => {
+  try {
+    const rpKey = process.env.RAZORPAY_KEY_ID, rpSecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!rpKey || !rpSecret) return res.status(400).json({ error: 'Razorpay not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env' });
+    const i = await db.prepare(`SELECT inst.*, v.invoice_number, u.name AS student_name, u.email AS user_email, s.email AS student_email, s.phone
+      FROM installments inst JOIN students s ON inst.student_id=s.id JOIN users u ON s.user_id=u.id
+      LEFT JOIN invoices v ON inst.invoice_id=v.id WHERE inst.id=?`).get(req.params.id);
+    if (!i) return res.status(404).json({ error: 'Installment not found' });
+    if (Number(i.is_cancelled) === 1) return res.status(400).json({ error: 'This installment is cancelled' });
+    if (i.status === 'paid') return res.status(400).json({ error: 'This installment is already paid' });
+    const email = i.student_email || i.user_email;
+    if (!email) return res.status(400).json({ error: 'No email address on record for this student' });
+    const amount = Number(i.amount);
+    if (!(amount > 0)) return res.status(400).json({ error: 'Installment amount is invalid' });
+    const payload = {
+      amount: Math.round(amount * 100),
+      currency: 'INR',
+      description: 'Fee installment #' + (i.installment_number || '') + (i.invoice_number ? ' — Invoice ' + i.invoice_number : ''),
+      customer: { name: i.student_name || undefined, contact: i.phone || undefined, email },
+      notify: { sms: false, email: false },
+      reminder_enable: true,
+      notes: { source: 'installment', installment_id: String(i.id), student_id: String(i.student_id), created_by: String(req.user.id) }
+    };
+    const auth = Buffer.from(rpKey + ':' + rpSecret).toString('base64');
+    const rpRes = await fetch('https://api.razorpay.com/v1/payment_links', {
+      method: 'POST', headers: { 'Authorization': 'Basic ' + auth, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const rpData = await rpRes.json();
+    if (!rpRes.ok) return res.status(400).json({ error: rpData.error?.description || 'Razorpay error' });
+    const shortUrl = rpData.short_url;
+    const result = await notify.sendEmail(email, 'Complete Your Fee Payment — Rooman Technologies',
+      `<p>Dear ${i.student_name || 'Student'},</p>
+       <p>Please complete your fee installment #${i.installment_number || ''} payment of <strong>₹${Math.round(amount).toLocaleString('en-IN')}</strong>${i.due_date ? ' (due ' + i.due_date + ')' : ''} using the secure link below:</p>
+       <p><a href="${shortUrl}">${shortUrl}</a></p>
+       <br><p>— Rooman Technologies</p>`);
+    if (result.skipped) return res.status(400).json({ error: 'Email is not configured (missing SMTP credentials)', url: shortUrl, id: rpData.id });
+    if (result.error) return res.status(502).json({ error: 'Payment link created but email failed: ' + result.error, url: shortUrl, id: rpData.id });
+    res.json({ message: 'Payment link emailed to ' + email, url: shortUrl, id: rpData.id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.post('/installments/:id/remind', async (req, res) => {
   try {
     const i = await db.prepare(`SELECT inst.*, u.name as student_name, s.phone, s.parent_phone

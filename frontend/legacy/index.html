@@ -16747,8 +16747,13 @@ function _renderStudentCourseSection(s, opts) {
     const svPayBtn = ((i.status === 'pending' || i.status === 'overdue') && typeof canEditFees === 'function' && canEditFees())
       ? '<button class="btn btn-primary btn-sm" onclick="svRecordPayment('+i.id+','+s.id+',\''+(s.name||'').replace(/'/g,"\\'")+'\',\''+fmt(i.amount)+'\')">Record Payment</button>'
       : '';
-    const docs = (receiptBtn || invoiceBtn || svPayBtn)
-      ? '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+receiptBtn+invoiceBtn+svPayBtn+'</div>'
+    // Emails the student a Razorpay link for exactly this installment (amount and
+    // address are resolved server-side from the installment, so they cannot drift).
+    const svLinkBtn = ((i.status === 'pending' || i.status === 'overdue') && typeof canEditFees === 'function' && canEditFees())
+      ? '<button class="btn btn-outline btn-sm" style="color:#0ea5e9;border-color:#0ea5e9" onclick="svSendInstallmentLink('+i.id+',this)">&#9993; Send Payment Link</button>'
+      : '';
+    const docs = (receiptBtn || invoiceBtn || svPayBtn || svLinkBtn)
+      ? '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+receiptBtn+invoiceBtn+svPayBtn+svLinkBtn+'</div>'
       : '<span style="color:var(--gray-400)">—</span>';
     // Only a PAID installment is a document that could have been emailed. An unpaid slot has
     // no receipt number and nothing to send, so a "Not sent" badge on it would be noise
@@ -18143,6 +18148,24 @@ let _payReopenStudentId = null;
 function svRecordPayment(installmentId, studentId, student, amount) {
   openPaymentModalAPI(installmentId, student, amount, '');
   _payReopenStudentId = studentId; // set AFTER: openPaymentModalAPI resets it
+}
+
+// "Send Payment Link" on a pending installment row in the student profile:
+// the backend looks the installment up itself (amount + student email), creates
+// a Razorpay payment link and emails it. Nothing about the installment changes —
+// staff still record the payment as usual once the student has paid.
+async function svSendInstallmentLink(installmentId, btn) {
+  if (!confirm('Email a Razorpay payment link for this installment to the student?')) return;
+  const was = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = 'Sending…';
+  try {
+    const r = await api('POST', '/fees/installments/' + installmentId + '/payment-link');
+    toast(r.message || 'Payment link sent', 'success');
+    btn.innerHTML = '&#10003; Link Sent';
+  } catch (e) {
+    toast(e.message || 'Could not send payment link', 'error');
+    btn.disabled = false; btn.innerHTML = was;
+  }
 }
 
 function openPaymentModalAPI(installmentId, student, amount, rowId) {
