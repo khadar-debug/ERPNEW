@@ -4774,9 +4774,21 @@ const topbarBtns = {
       + '<button class="btn btn-outline btn-sm" onclick="openTrainerLeaveModal()">Trainer Leave</button> '
       + '<button class="btn btn-primary" onclick="openSessionFormAPI()">+ Schedule Session</button>';
   },
-  students:'<button class="btn btn-outline btn-sm" onclick="openBulkStudentModal()">&#11014; Bulk Import</button> <button class="btn btn-primary" onclick="openStudentFormAPI()">+ Add Student</button>',
+  // "+ Add Student" / "+ New Admission" follow the same matrix rule as the backend
+  // (canAddCourse: Add Students OR Edit Student Records OR Edit+Update Leads).
+  // Bulk Import POSTs /students/bulk-import, which requires Edit Student Records.
+  students: function(){
+    var admin = currentUser && currentUser.role === 'admin';
+    var p = (currentUser && currentUser.perms) || {};
+    var b = '';
+    if (admin || p.edit_records) b += '<button class="btn btn-outline btn-sm" onclick="openBulkStudentModal()">&#11014; Bulk Import</button> ';
+    if (canAddCourse()) b += '<button class="btn btn-primary" onclick="openStudentFormAPI()">+ Add Student</button>';
+    return b;
+  },
   trainers:'<button class="btn btn-primary" onclick="openTrainerFormAPI()">+ Add Trainer</button>',
-  admissions:'<button class="btn btn-primary" onclick="openAdmissionModal()">+ New Admission</button>',
+  admissions: function(){
+    return canAddCourse() ? '<button class="btn btn-primary" onclick="openAdmissionModal()">+ New Admission</button>' : '';
+  },
   fees:'<button class="btn btn-outline btn-sm" onclick="loadFees()">&#x21bb; Refresh</button> <button class="btn btn-warning" onclick="sendAllFeeReminders()">Send All Reminders</button>',
   leads: function(){
     var custBtn = (currentUser && currentUser.role === 'admin')
@@ -7430,14 +7442,15 @@ function canAmendFees() {
   return !!(currentUser && currentUser.role === 'admin');
 }
 
-// Mirrors the backend canSaveAdmission gate: admins always, else "Edit Student
-// Records" OR both "Edit" and "Update" on Leads & Enquiry. Used to decide whether
-// to show the "Add Course & Raise Invoice" button (which POSTs a new admission).
+// Mirrors the backend canSaveAdmission gate: admins always, else "Add Students",
+// OR "Edit Student Records", OR both "Edit" and "Update" on Leads & Enquiry.
+// Used to decide whether to show "+ Add Student", "+ New Admission" and the
+// "Add Course & Raise Invoice" button (all POST a new admission).
 function canAddCourse() {
   if (!currentUser) return false;
   if (currentUser.role === 'admin') return true;
   const p = currentUser.perms || {};
-  return !!(p.edit_records || (p.edit_leads && p.update_leads));
+  return !!(p.create_students || p.edit_records || (p.edit_leads && p.update_leads));
 }
 
 // Pull the logged-in user's effective permissions from the server so the nav
@@ -8770,15 +8783,21 @@ function renderBatchRows(batches) {
       const mC = b.mode==='online' ? 'badge-green' : b.mode==='hybrid' ? 'badge-purple' : 'badge-blue';
       const pct = b.completion_pct || 0;
       const noSess = (b.sessions_count === 0 || b.sessions_count == null);
-      // Trainers have read-only access to the batches they teach — only "View".
-      // Create/edit/delete/status changes are admin/coordinator/manager actions
-      // (enforced server-side by manage_batches), so hide those controls for them.
-      const isTrainer = currentUser && currentUser.role === 'trainer';
+      // Action buttons follow the User Roles permission matrix (same as "+ New Batch"):
+      // Edit / Gen Sessions / status changes need "Edit Batches" (manage_batches),
+      // Delete needs "Delete Batches" (delete_batches). Admin always has both.
+      // Server-side enforced too (requirePerm / checkFieldEdits in routes/batches.js).
+      const canEditB = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.manage_batches));
+      const canDeleteB = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_batches));
       let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button>';
-      if (!isTrainer) {
+      if (canEditB) {
         sb += ' <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
-        + (noSess ? ' <button class="btn btn-sm" style="background:#EBF4FF;color:#1E40AF;border:1px solid #93C5FD;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="promptGenerateSessions('+b.id+',\''+b.name+'\','+b.total_sessions+')">⚡ Gen Sessions</button>' : '')
-        + ' <button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteBatch('+b.id+')">Delete</button>';
+        + (noSess ? ' <button class="btn btn-sm" style="background:#EBF4FF;color:#1E40AF;border:1px solid #93C5FD;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="promptGenerateSessions('+b.id+',\''+b.name+'\','+b.total_sessions+')">⚡ Gen Sessions</button>' : '');
+      }
+      if (canDeleteB) {
+        sb += ' <button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteBatch('+b.id+')">Delete</button>';
+      }
+      if (canEditB) {
         if (b.status === 'active') {
           sb += ' <button class="btn btn-sm" style="background:#D1FAE5;color:#065F46;border:1px solid #10B981;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'completed\')">&#10003; Complete</button>';
           sb += ' <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1px solid #EF4444;font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer" onclick="changeBatchStatus('+b.id+',\'cancelled\')">&#10007; Cancel</button>';
@@ -12775,7 +12794,11 @@ async function loadCertificates() {
           '>⬇ Download</button>';
       } else if (s.cert_status === 'eligible') {
         statusBadge = badge('Eligible','bg');
-        action = '<button class="btn btn-primary btn-sm cert-issue-btn"' +
+        // "Issue Certificate" follows the User Roles matrix (Issue Certificates checkbox).
+        // Server-side enforced too: POST /certificates/:id/issue has requirePerm('issue_certificates').
+        const canIssueCert = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.issue_certificates));
+        if (!canIssueCert) { action = '--'; }
+        else action = '<button class="btn btn-primary btn-sm cert-issue-btn"' +
           ' data-id="' + s.id + '"' +
           ' data-batch-id="' + (s.batch_id||'') + '"' +
           ' data-name="' + s.name.replace(/"/g,'&quot;') + '"' +
@@ -15096,8 +15119,9 @@ function refreshBulkBar(kind){
     sa.indeterminate = selected>0 && selected<boxes.length;
   }
 }
-// ADMIN ONLY — permanently delete every selected person (and all their course
-// records) from Students or Admissions. Loops the admin-gated DELETE /students/:id.
+// Needs "Delete Students" (admin always) — permanently delete every selected person
+// (and all their course records) from Students or Admissions. Loops DELETE /students/:id,
+// which enforces delete_students server-side.
 async function massDeletePersons(kind){
   var keys = Object.keys(_bulkSel[kind]);
   if(!keys.length){ toast('Select at least one row first.','error'); return; }
@@ -15123,7 +15147,7 @@ async function massDeletePersons(kind){
   if(document.querySelector('#page-admissions tbody')) loadAdmissions();
 }
 
-// ADMIN ONLY — permanently delete a person's admission(s). `ids` is a comma list
+// Needs "Delete Students" (admin always) — permanently delete a person's admission(s). `ids` is a comma list
 // of student record ids (one person may hold several courses). Unlike Deactivate,
 // this destroys the records and their fees/invoices/attendance/certificates on
 // the server and cannot be undone. Refreshes whichever table is on screen.
@@ -15169,11 +15193,16 @@ async function loadStudents() {
     // selected across a refresh, which the old inline version dropped.
     fillFilterOptions('student-batch-filter', 'All Batches', students.map(s=>s.batch_name));
     if(!tbody) return;
-    // Bulk selection resets on each (re)load; only admins get the checkboxes.
+    // Bulk selection resets on each (re)load. Row actions follow the User Roles
+    // matrix: Edit needs "Edit Student Records" or "Update Students"; Delete (and
+    // the bulk-delete checkboxes) need "Delete Students". Admin always has both.
     const admin = !!(currentUser && currentUser.role === 'admin');
+    const _sp = (currentUser && currentUser.perms) || {};
+    const canEditStu = admin || !!(_sp.edit_records || _sp.update_students);
+    const canDeleteStu = admin || !!_sp.delete_students;
     _bulkSel.students = {};
     const saWrap = document.getElementById('students-select-all-wrap');
-    if(saWrap) saWrap.style.display = admin ? '' : 'none';
+    if(saWrap) saWrap.style.display = canDeleteStu ? '' : 'none';
     if(!students.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No students found</td></tr>';
       refreshBulkBar('students');
@@ -15198,7 +15227,7 @@ async function loadStudents() {
       // Filter attributes cover ALL of the person's codes/batches so search & batch filter still hit.
       const dataId = g.codes.join(' ').toLowerCase();
       const dataBatch = g.batches.join('|');
-      const cbCell = admin
+      const cbCell = canDeleteStu
         ? '<td><input type="checkbox" class="students-row-check" value="'+s.id+'" data-ids="'+g.records.map(r=>r.id).join(',')+'" onclick="bulkRowCheck(\'students\',this)"></td>'
         : '<td></td>';
       return '<tr data-name="'+(s.name||'').toLowerCase()+'" data-id="'+dataId+'" data-batch="'+dataBatch+'" data-status="'+statusLabel+'">'
@@ -15212,13 +15241,15 @@ async function loadStudents() {
         +'<td>'+sbdg+'</td>'
         +'<td><div style="display:flex;gap:4px;flex-wrap:wrap">'
         +'<button class="btn btn-outline btn-sm" onclick="openStudentModalAPI('+s.id+')">View</button>'
-        +'<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>'
+        +(canEditStu ? '<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>' : '')
         +'<button class="btn btn-sm" style="background:#25d366;color:#fff;border-radius:6px;padding:4px 8px" onclick="sendStudentWhatsApp('+s.id+',\''+safeName+'\',\''+(s.phone||'')+'\')">💬</button>'
         +'<button class="btn btn-sm" style="background:#1a73e8;color:#fff;border-radius:6px;padding:4px 8px" onclick="sendStudentEmail('+s.id+',\''+safeName+'\',\''+(s.user_email||'')+'\')">✉️</button>'
-        +(isInactive
-          ? '<button class="btn btn-sm" style="background:#065f46;color:#fff;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',false)">Reactivate</button>'
-          : '<button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',true)">Deactivate</button>')
-        +((currentUser && currentUser.role==='admin')
+        +(canEditStu
+          ? (isInactive
+            ? '<button class="btn btn-sm" style="background:#065f46;color:#fff;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',false)">Reactivate</button>'
+            : '<button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border-radius:6px;padding:4px 8px" onclick="toggleStudentActive('+s.id+',\''+safeName+'\',true)">Deactivate</button>')
+          : '')
+        +(canDeleteStu
           ? '<button class="btn btn-sm" style="background:#991b1b;color:#fff;border-radius:6px;padding:4px 8px" onclick="deleteStudentPerson(\''+g.records.map(r=>r.id).join(',')+'\',\''+safeName+'\','+g.count+')">Delete</button>'
           : '')
         +'</div></td></tr>';
@@ -20687,10 +20718,16 @@ async function loadAdmissions() {
     fillFilterOptions('admission-batch-filter',  'All Batches',  students.map(s=>s.batch_name));
     if(!tbody) return;
     // Bulk selection resets on each (re)load; only admins get the checkboxes.
+    // Row actions follow the User Roles matrix (same as the Students page):
+    // Edit needs "Edit Student Records" or "Update Students"; Delete (and the
+    // bulk-delete checkboxes) need "Delete Students". Admin always has both.
     const admin = !!(currentUser && currentUser.role === 'admin');
+    const _sp = (currentUser && currentUser.perms) || {};
+    const canEditStu = admin || !!(_sp.edit_records || _sp.update_students);
+    const canDeleteStu = admin || !!_sp.delete_students;
     _bulkSel.admissions = {};
     const saWrap = document.getElementById('admissions-select-all-wrap');
-    if(saWrap) saWrap.style.display = admin ? '' : 'none';
+    if(saWrap) saWrap.style.display = canDeleteStu ? '' : 'none';
     if(!students.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No admissions yet. Click "New Admission" to add one.</td></tr>';
       refreshBulkBar('admissions');
@@ -20704,7 +20741,7 @@ async function loadAdmissions() {
       const batchCell = g.batches.length ? g.batches.join(', ') : '<em style="color:var(--gray-400)">Not assigned</em>';
       const planCell = multi ? 'Multiple' : (s.fee_plan||'--');
       const safeName = (s.name||'').replace(/'/g,"\\'");
-      const cbCell = admin
+      const cbCell = canDeleteStu
         ? '<td><input type="checkbox" class="admissions-row-check" value="'+s.id+'" data-ids="'+g.records.map(r=>r.id).join(',')+'" onclick="bulkRowCheck(\'admissions\',this)"></td>'
         : '<td></td>';
       // Filter attributes, same convention as the Students table: they cover ALL of
@@ -20722,8 +20759,8 @@ async function loadAdmissions() {
         +'<td>'+feeStatus+'</td>'
         +'<td>'+statusBadge(s.status||'active')+'</td>'
         +'<td><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openStudentModalAPI('+s.id+')">View</button>'
-        +'<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>'
-        +(admin
+        +(canEditStu ? '<button class="btn btn-outline btn-sm" onclick="openStudentFormAPI('+s.id+')">Edit</button>' : '')
+        +(canDeleteStu
           ? '<button class="btn btn-sm" style="background:#991b1b;color:#fff;border-radius:6px;padding:4px 8px" onclick="deleteStudentPerson(\''+g.records.map(r=>r.id).join(',')+'\',\''+safeName+'\','+g.count+')">Delete</button>'
           : '')
         +'</div></td></tr>';

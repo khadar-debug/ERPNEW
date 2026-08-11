@@ -2,7 +2,7 @@ const express = require('express');
 const { body, validationResult } = require('express-validator');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
-const { requirePerm } = require('../middleware/perm');
+const { requirePerm, checkFieldEdits } = require('../middleware/perm');
 const googleMeet = require('../lib/googleMeet');
 const { centerScopeIds } = require('../middleware/center-scope');
 const { inClause } = require('../middleware/trainer-scope');
@@ -346,11 +346,18 @@ router.post('/',
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.put('/:id', requirePerm('manage_batches'), async (req, res) => {
+// Per-field Edit vs Update enforcement (same model as Students/Leads/Trainers):
+// changing a value that already exists needs "Edit Batches" (manage_batches);
+// filling a field that was blank needs "Update Batches" (update_batches).
+// Unchanged fields need no permission, so the blanket requirePerm guard is gone.
+router.put('/:id', async (req, res) => {
   try {
     const { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode } = req.body;
     const current = await db.prepare('SELECT * FROM batches WHERE id=?').get(req.params.id);
     if (!current) return res.status(404).json({ error: 'Batch not found' });
+    const _fp = await checkFieldEdits(req.user.role, { edit: 'manage_batches', update: 'update_batches' }, current,
+      { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode });
+    if (!_fp.ok) return res.status(403).json({ error: _fp.error });
 
     // Effective values after this edit (new value if supplied, else existing).
     const effStart = start_date || current.start_date;
