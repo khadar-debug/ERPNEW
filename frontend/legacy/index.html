@@ -4096,7 +4096,7 @@
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Payment Mode *</label>
-              <select class="form-control" id="as-pay-mode">
+              <select class="form-control" id="as-pay-mode" onchange="togglePayLinkRow('as')">
                 <option value="">-- Select --</option>
                 <option value="cash">Cash</option>
                 <option value="upi">UPI</option>
@@ -4109,6 +4109,10 @@
               <label class="form-label">Reference / Transaction No</label>
               <input type="text" class="form-control" id="as-pay-ref" placeholder="UTR / Txn ID (optional)">
             </div>
+          </div>
+          <div id="as-paylink-row" style="display:none;margin-bottom:10px">
+            <button type="button" class="btn btn-outline btn-sm" id="as-paylink-btn" onclick="sendFormPaymentLink('as')">&#9993; Send Payment Link by Email</button>
+            <span id="as-paylink-status" style="font-size:11px;color:var(--gray-500);margin-left:8px"></span>
           </div>
           <div class="form-row">
             <div class="form-group">
@@ -4455,7 +4459,7 @@
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Payment Mode *</label>
-              <select class="form-control" id="adm-pay-mode">
+              <select class="form-control" id="adm-pay-mode" onchange="togglePayLinkRow('adm')">
                 <option value="">-- Select --</option>
                 <option value="cash">Cash</option>
                 <option value="upi">UPI</option>
@@ -4468,6 +4472,10 @@
               <label class="form-label">Reference / Transaction No</label>
               <input type="text" class="form-control" id="adm-pay-ref" placeholder="UTR / Txn ID (optional)">
             </div>
+          </div>
+          <div id="adm-paylink-row" style="display:none;margin-bottom:10px">
+            <button type="button" class="btn btn-outline btn-sm" id="adm-paylink-btn" onclick="sendFormPaymentLink('adm')">&#9993; Send Payment Link by Email</button>
+            <span id="adm-paylink-status" style="font-size:11px;color:var(--gray-500);margin-left:8px"></span>
           </div>
           <div class="form-row">
             <div class="form-group">
@@ -5371,6 +5379,8 @@ async function openAdmissionModal() {
   const custCount = document.getElementById('adm-custom-count'); if(custCount) custCount.value = '3';
   const bk = document.getElementById('adm-fee-breakup'); if(bk) bk.style.display = 'none';
   const payModeEl = document.getElementById('adm-pay-mode'); if(payModeEl) payModeEl.value = '';
+  const _admPlRow = document.getElementById('adm-paylink-row'); if(_admPlRow) _admPlRow.style.display = 'none';
+  const _admPlSt = document.getElementById('adm-paylink-status'); if(_admPlSt) _admPlSt.textContent = '';
   const payDateEl = document.getElementById('adm-pay-date'); if(payDateEl) payDateEl.value = new Date().toISOString().slice(0,10);
   const payChk = document.getElementById('adm-record-payment'); if(payChk) payChk.checked = false;
   const payFields = document.getElementById('adm-payment-fields'); if(payFields) payFields.style.display = 'none';
@@ -15669,6 +15679,46 @@ function updateStudentPayAmount() {
   el.value = amt > 0 ? '\u20b9' + amt.toLocaleString('en-IN') : '';
 }
 
+// ── "Send Payment Link by Email" (first-payment section, UPI mode) ────────────
+// Shared by New Admission (adm-), Add Student (as-) and Add Course & Raise
+// Invoice (ci-). Visible only when Payment Mode = UPI: creates a Razorpay link
+// for the Installment #1 amount and emails it to the candidate, who pays online;
+// the staff member then records the payment with the UPI reference number.
+function togglePayLinkRow(prefix) {
+  const mode = (document.getElementById(prefix + '-pay-mode') || {}).value || '';
+  const row = document.getElementById(prefix + '-paylink-row');
+  if (row) row.style.display = (String(mode).toLowerCase() === 'upi') ? '' : 'none';
+}
+async function sendFormPaymentLink(prefix) {
+  const btn = document.getElementById(prefix + '-paylink-btn');
+  const st = document.getElementById(prefix + '-paylink-status');
+  const gv = id => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+  let name, email, phone;
+  if (prefix === 'ci') {
+    const r = window._ciStudentRec || {};
+    name = r.name || ''; email = r.user_email || r.email || ''; phone = r.phone || '';
+  } else {
+    name = gv(prefix + '-name'); email = gv(prefix + '-email'); phone = gv(prefix + '-phone');
+  }
+  const amount = Math.round(Number(gv(prefix + '-pay-amount').replace(/[^\d.]/g, '')) || 0);
+  if (!(amount > 0)) { toast('Installment #1 amount is not set yet — choose the course, fee and plan first', 'error'); return; }
+  if (!email) { toast('Candidate email is required to send the payment link', 'error'); return; }
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = 'Sending\u2026';
+  try {
+    const r = await api('POST', '/fees/payment-link', {
+      name, email, phone, amount,
+      description: 'Course fee \u2014 first installment' + (name ? ' \u2014 ' + name : '')
+    });
+    if (st) st.innerHTML = 'Sent to ' + email + ' \u2014 <a href="' + r.url + '" target="_blank" rel="noopener">' + r.url + '</a>';
+    toast(r.message || 'Payment link sent', 'success');
+  } catch (e) {
+    if (st) st.textContent = '';
+    toast(e.message, 'error');
+  }
+  if (btn) btn.disabled = false;
+}
+
 function buildStudentCustomRows(fresh) {
   const rowsEl = document.getElementById('as-custom-rows');
   if(!rowsEl) return;
@@ -15791,6 +15841,8 @@ async function openStudentFormAPI(editId) {
   const _payChk = document.getElementById('as-record-payment'); if(_payChk) _payChk.checked = false;
   const _payFields = document.getElementById('as-payment-fields'); if(_payFields) _payFields.style.display = 'none';
   const _payMode = document.getElementById('as-pay-mode'); if(_payMode) _payMode.value = '';
+  const _asPlRow = document.getElementById('as-paylink-row'); if(_asPlRow) _asPlRow.style.display = 'none';
+  const _asPlSt = document.getElementById('as-paylink-status'); if(_asPlSt) _asPlSt.textContent = '';
   const _payRef = document.getElementById('as-pay-ref'); if(_payRef) _payRef.value = '';
   const _payAmt = document.getElementById('as-pay-amount'); if(_payAmt) _payAmt.value = '';
   const _payDate = document.getElementById('as-pay-date'); if(_payDate) _payDate.value = new Date().toISOString().slice(0,10);
@@ -17029,6 +17081,7 @@ async function openCourseInvoiceModal(studentId, courseName) {
     rec = stu || {};
     R = { batches: batches||[], centers: centers||[], courses: courses||[] };
   } catch(e) { toast('Could not open Add Invoice: ' + (e.message||e), 'error'); return; }
+  window._ciStudentRec = rec; // candidate identity for "Send Payment Link by Email"
 
   const norm = x => String(x||'').trim().toLowerCase();
   const rup = n => '\u20B9' + Math.round(Number(n)||0).toLocaleString('en-IN');
@@ -17164,6 +17217,10 @@ async function openCourseInvoiceModal(studentId, courseName) {
           + '<select id="ci-pay-mode" style="' + fld + '"><option value="">-- Select --</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank_transfer">Bank Transfer</option><option value="dd">DD / Cheque</option></select></div>'
           + '<div><label style="' + lbl + '">Reference / Transaction No</label>'
           + '<input id="ci-pay-ref" type="text" placeholder="UTR / Txn ID (optional)" style="' + fld + '"></div>'
+        + '</div>'
+        + '<div id="ci-paylink-row" style="display:none;margin-top:8px">'
+          + '<button type="button" class="btn btn-outline btn-sm" id="ci-paylink-btn" onclick="sendFormPaymentLink(\'ci\')">&#9993; Send Payment Link by Email</button>'
+          + '<span id="ci-paylink-status" style="font-size:11px;color:#6b7280;margin-left:8px"></span>'
         + '</div>'
         + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px">'
           + '<div><label style="' + lbl + '">Payment Date</label>'
@@ -17363,6 +17420,7 @@ async function openCourseInvoiceModal(studentId, courseName) {
     G('ci-pay-fields').style.display = this.checked ? '' : 'none';
     if (this.checked && !G('ci-pay-date').value) G('ci-pay-date').value = today;
   };
+  G('ci-pay-mode').onchange = function() { togglePayLinkRow('ci'); };
   G('ci-mdisc-reason').onchange = function() { toggleDiscountNote('ci-mdisc-reason', 'ci-mdisc-note'); };
   G('ci-plan').onchange = function() {
     // A plan change is a fresh choice — drop any hand edits so the new plan's own
