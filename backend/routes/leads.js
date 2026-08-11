@@ -750,16 +750,31 @@ router.get('/:id/razorpay-status', async (req, res) => {
         }
         const pay = Array.isArray(pl.payments) ? pl.payments.find(p => p.status === 'captured') || pl.payments[0] : null;
         paidAt = istStamp((pay && pay.created_at) || pl.updated_at);
-        // Pull the full payment entity: method, payer UPI id, UPI reference no, contact.
+        // Pull the full payment entity — every detail Razorpay exposes to merchants.
+        // (The payer's bank name / account last-digits / account-holder name are shown
+        // only inside the payer's own UPI app; Razorpay's API does not provide them.)
         if (pay && pay.payment_id) {
           try {
-            const r = await fetch('https://api.razorpay.com/v1/payments/'+pay.payment_id, { headers: hdrs });
+            const r = await fetch('https://api.razorpay.com/v1/payments/'+pay.payment_id+'?expand[]=card', { headers: hdrs });
             const p = await r.json();
-            if (r.ok) payment = {
-              id: p.id, method: p.method || null, vpa: p.vpa || null,
-              contact: p.contact || null, bank: p.bank || null, wallet: p.wallet || null,
-              rrn: (p.acquirer_data && p.acquirer_data.rrn) || null
-            };
+            if (r.ok) {
+              const acq = p.acquirer_data || {};
+              payment = {
+                id: p.id, order_id: p.order_id || null, method: p.method || null, status: p.status || null,
+                vpa: p.vpa || null, contact: p.contact || null,
+                email: (p.email && p.email !== 'void@razorpay.com') ? p.email : null,
+                bank: p.bank || null, wallet: p.wallet || null,
+                rrn: acq.rrn || null, bank_txn_id: acq.bank_transaction_id || null,
+                upi_txn_id: acq.upi_transaction_id || null, auth_code: acq.auth_code || null,
+                upi_flow: (p.upi && p.upi.flow) || null,
+                payer_account_type: (p.upi && p.upi.payer_account_type) || null,
+                fee: p.fee != null ? p.fee/100 : null, tax: p.tax != null ? p.tax/100 : null,
+                currency: p.currency || 'INR', international: !!p.international,
+                amount_refunded: p.amount_refunded ? Math.round(p.amount_refunded/100) : 0,
+                refund_status: p.refund_status || null,
+                card: p.card ? { last4: p.card.last4 || null, network: p.card.network || null, type: p.card.type || null, issuer: p.card.issuer || null, name: p.card.name || null } : null
+              };
+            }
           } catch (e) {}
         }
       }
@@ -767,6 +782,7 @@ router.get('/:id/razorpay-status', async (req, res) => {
         plink_id: pl.id, short_url: pl.short_url, status: pl.status,
         amount: Math.round((pl.amount||0)/100), amount_paid: Math.round((pl.amount_paid||0)/100),
         description: pl.description || null,
+        customer: pl.customer ? { name: pl.customer.name || null, email: pl.customer.email || null, contact: pl.customer.contact || null } : null,
         paid_at: paidAt, sent_at: a.created_at, payment
       });
       // First time we see a link paid, record it permanently in the activity log.
