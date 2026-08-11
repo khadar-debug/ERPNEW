@@ -372,6 +372,50 @@ jobs:
               return 1
             }
 
+            # ── Image retention: keep exactly two ────────────────────────────
+            # `docker image prune -f` only removes DANGLING images. Every build
+            # is tagged :latest and :<sha>, so a superseded image keeps its sha
+            # tag, is never dangling, and survives the prune indefinitely. At
+            # ~2GB each that refills the volume in roughly ten deploys — which is
+            # how the disk got full enough to block a deploy in the first place.
+            #
+            # Keep the running image and the one it replaced. The second is not
+            # sentiment: it is exactly what the rollback path above restores, so
+            # deleting it would leave the next failed deploy with nowhere to go.
+            #
+            # Deletion is by image ID, not by tag. :latest and :<sha> can point
+            # at the same image, and removing one of two tags only untags — it
+            # frees nothing.
+            prune_old_images() {
+              local repo cur prev keep
+              repo="${IMAGE%%:*}"
+              cur="$(docker inspect -f '{{.Image}}' rooman-erp 2>/dev/null || true)"
+              prev=""
+              if [ -n "$PREV_IMAGE" ]; then
+                prev="$(docker image inspect -f '{{.Id}}' "$PREV_IMAGE" 2>/dev/null || true)"
+              fi
+              # `|| true` is load-bearing: grep exits 1 when it selects nothing,
+              # and under `pipefail` that fails the assignment, which under
+              # `set -e` aborts this script AFTER a passing health check — a red
+              # run on a deploy that actually worked.
+              keep="$(printf '%s\n%s\n' "$cur" "$prev" | grep -v '^$' | sort -u || true)"
+
+              # Never run the delete with an empty keep-list; that would remove
+              # the image currently serving production.
+              if [ -z "$keep" ]; then
+                echo "retention: could not identify the running image, keeping everything"
+                return 0
+              fi
+
+              docker images --no-trunc --format '{{.ID}} {{.Repository}}' \
+                | awk -v r="$repo" '$2 == r { print $1 }' \
+                | sort -u \
+                | grep -vxF "$keep" \
+                | xargs -r docker rmi -f >/dev/null 2>&1 || true
+
+              echo "retention: kept $(docker images "$repo" --format '{{.Tag}}' | sort | tr '\n' ' ')"
+            }
+
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
             export IMAGE
 
@@ -394,6 +438,10 @@ jobs:
               # (`:latest` having just been retagged) and destroy the rollback
               # target we are about to need.
               docker image prune -f
+              # Dangling layers are what prune reaches; superseded sha-tagged
+              # images are not, and they are the ones that fill the disk.
+              prune_old_images
+              df -Pm . | awk 'NR==2 {print "disk: " $4 "MB free (" $5 " used)"}'
               exit 0
             fi
 
