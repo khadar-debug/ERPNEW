@@ -672,7 +672,7 @@ router.post('/:id/razorpay', async (req, res) => {
     const rpData = await rpRes.json();
     if (!rpRes.ok) return res.status(400).json({ error: rpData.error?.description||'Razorpay error' });
     const shortUrl = rpData.short_url;
-    await logActivity(l.id,'razorpay','Payment link ₹'+amount+': '+shortUrl,req.user.id);
+    await logActivity(l.id,'razorpay','Payment link ₹'+amount+': '+shortUrl+' ['+rpData.id+']',req.user.id);
     if (l.phone) {
       const textMsg = 'Dear '+l.name+', complete your registration for '+(l.course_interest||'Rooman Technologies')+': '+shortUrl;
       notify.sendSMS(l.phone, textMsg).catch(()=>{});
@@ -689,6 +689,99 @@ router.post('/:id/razorpay', async (req, res) => {
     }
     await db.prepare("UPDATE leads SET last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD') WHERE id=?").run(l.id);
     res.json({ message: 'Payment link created and sent', url: shortUrl, id: rpData.id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /leads/:id/razorpay-status — check payment links & record payments ───
+router.get('/:id/razorpay-status', async (req, res) => {
+  try {
+    const l = await db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
+    if (!l) return res.status(404).json({ error: 'Lead not found' });
+    const rpKey=process.env.RAZORPAY_KEY_ID, rpSecret=process.env.RAZORPAY_KEY_SECRET;
+    if (!rpKey||!rpSecret) return res.json({ links: [] });
+    const acts = await db.prepare("SELECT id, note, created_at FROM lead_activities WHERE lead_id=? AND type='razorpay' ORDER BY created_at DESC").all(l.id);
+    if (!acts.length) return res.json({ links: [] });
+    const auth = Buffer.from(rpKey+':'+rpSecret).toString('base64');
+    const hdrs = { 'Authorization': 'Basic '+auth };
+    const istStamp = (epoch) => epoch ? new Date(epoch*1000).toLocaleString('sv-SE',{ timeZone:'Asia/Kolkata' }).slice(0,16) : null;
+    // Legacy activity notes lack the plink id — resolve them by matching short_url
+    // against the account's recent payment links (fetched at most once).
+    let listCache = null;
+    async function fetchList() {
+      if (listCache) return listCache;
+      // Razorpay's list endpoint errors on large counts — page through 25 at a time.
+      listCache = [];
+      try {
+        for (let skip = 0; skip < 100; skip += 25) {
+          const r = await fetch('https://api.razorpay.com/v1/payment_links?count=25&skip='+skip, { headers: hdrs });
+          const d = await r.json();
+          if (!r.ok || !Array.isArray(d.payment_links) || !d.payment_links.length) break;
+          listCache = listCache.concat(d.payment_links);
+          if (d.payment_links.length < 25) break;
+        }
+      } catch (e) {}
+      return listCache;
+    }
+    const links = [];
+    for (const a of acts) {
+      const idMatch = (a.note||'').match(/\[(plink_\w+)\]/);
+      const urlMatch = (a.note||'').match(/https:\/\/rzp\.io\/[^\s\]]+/);
+      const shortUrl = urlMatch ? urlMatch[0] : null;
+      let pl = null;
+      if (idMatch) {
+        try {
+          const r = await fetch('https://api.razorpay.com/v1/payment_links/'+idMatch[1], { headers: hdrs });
+          const d = await r.json();
+          if (r.ok) pl = d;
+        } catch (e) {}
+      } else if (shortUrl) {
+        pl = (await fetchList()).find(x => x.short_url === shortUrl) || null;
+      }
+      if (!pl) { if (shortUrl) links.push({ short_url: shortUrl, status: 'unknown', sent_at: a.created_at }); continue; }
+      let paidAt = null, payment = null;
+      if (pl.status === 'paid') {
+        // List-matched (legacy) links come without the payments array — fetch the full link.
+        if (!Array.isArray(pl.payments)) {
+          try {
+            const r = await fetch('https://api.razorpay.com/v1/payment_links/'+pl.id, { headers: hdrs });
+            const d = await r.json();
+            if (r.ok) pl = d;
+          } catch (e) {}
+        }
+        const pay = Array.isArray(pl.payments) ? pl.payments.find(p => p.status === 'captured') || pl.payments[0] : null;
+        paidAt = istStamp((pay && pay.created_at) || pl.updated_at);
+        // Pull the full payment entity: method, payer UPI id, UPI reference no, contact.
+        if (pay && pay.payment_id) {
+          try {
+            const r = await fetch('https://api.razorpay.com/v1/payments/'+pay.payment_id, { headers: hdrs });
+            const p = await r.json();
+            if (r.ok) payment = {
+              id: p.id, method: p.method || null, vpa: p.vpa || null,
+              contact: p.contact || null, bank: p.bank || null, wallet: p.wallet || null,
+              rrn: (p.acquirer_data && p.acquirer_data.rrn) || null
+            };
+          } catch (e) {}
+        }
+      }
+      links.push({
+        plink_id: pl.id, short_url: pl.short_url, status: pl.status,
+        amount: Math.round((pl.amount||0)/100), amount_paid: Math.round((pl.amount_paid||0)/100),
+        description: pl.description || null,
+        paid_at: paidAt, sent_at: a.created_at, payment
+      });
+      // First time we see a link paid, record it permanently in the activity log.
+      if (pl.status === 'paid') {
+        const seen = await db.prepare("SELECT id FROM lead_activities WHERE lead_id=? AND type='payment' AND note LIKE ?").get(l.id, '%'+pl.id+'%');
+        if (!seen) {
+          const bits = ['Payment received ₹'+Math.round((pl.amount_paid||pl.amount||0)/100)+' via Razorpay'];
+          if (payment && payment.method) bits.push((payment.method||'').toUpperCase()+(payment.vpa ? ' '+payment.vpa : ''));
+          if (payment && payment.rrn) bits.push('Ref '+payment.rrn);
+          bits.push('paid on '+paidAt);
+          await logActivity(l.id, 'payment', bits.join(' · ')+' ['+pl.id+']', req.user.id);
+        }
+      }
+    }
+    res.json({ links });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

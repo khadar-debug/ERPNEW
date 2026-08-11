@@ -106,6 +106,44 @@ router.get('/overdue', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── POST /fees/payment-link — create a Razorpay payment link & email it ───────
+// Used by the first-payment section of New Admission / Add Student / Add Course &
+// Raise Invoice when the counsellor picks UPI: the candidate gets the link by email
+// and pays online; the staff member then records the payment with the reference no.
+router.post('/payment-link', async (req, res) => {
+  try {
+    const rpKey = process.env.RAZORPAY_KEY_ID, rpSecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!rpKey || !rpSecret) return res.status(400).json({ error: 'Razorpay not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env' });
+    const { name, email, phone, amount, description } = req.body;
+    if (!amount || !(parseFloat(amount) > 0)) return res.status(400).json({ error: 'Amount is required' });
+    if (!email) return res.status(400).json({ error: 'Candidate email is required to send the payment link' });
+    const payload = {
+      amount: Math.round(parseFloat(amount) * 100),
+      currency: 'INR',
+      description: description || 'Course fee — ' + (name || 'candidate'),
+      customer: { name: name || undefined, contact: phone || undefined, email },
+      notify: { sms: false, email: false },
+      reminder_enable: true,
+      notes: { source: 'first_payment', candidate: String(name || ''), created_by: String(req.user.id) }
+    };
+    const auth = Buffer.from(rpKey + ':' + rpSecret).toString('base64');
+    const rpRes = await fetch('https://api.razorpay.com/v1/payment_links', {
+      method: 'POST', headers: { 'Authorization': 'Basic ' + auth, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const rpData = await rpRes.json();
+    if (!rpRes.ok) return res.status(400).json({ error: rpData.error?.description || 'Razorpay error' });
+    const shortUrl = rpData.short_url;
+    const result = await notify.sendEmail(email, 'Complete Your Fee Payment — Rooman Technologies',
+      `<p>Dear ${name || 'Candidate'},</p>
+       <p>Please complete your fee payment of <strong>₹${Math.round(parseFloat(amount)).toLocaleString('en-IN')}</strong> using the secure link below:</p>
+       <p><a href="${shortUrl}">${shortUrl}</a></p>
+       <br><p>— Rooman Technologies</p>`);
+    if (result.skipped) return res.status(400).json({ error: 'Email is not configured (missing SMTP credentials)', url: shortUrl, id: rpData.id });
+    if (result.error) return res.status(502).json({ error: 'Payment link created but email failed: ' + result.error, url: shortUrl, id: rpData.id });
+    res.json({ message: 'Payment link emailed to ' + email, url: shortUrl, id: rpData.id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.post('/installments/:id/remind', async (req, res) => {
   try {
     const i = await db.prepare(`SELECT inst.*, u.name as student_name, s.phone, s.parent_phone
