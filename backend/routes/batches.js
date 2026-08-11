@@ -303,7 +303,10 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
 });
 
 router.post('/',
-  requirePerm('manage_batches'),
+  // Creating a batch is governed by the matrix's "Add Batches" checkbox
+  // (create_batches), not "Edit Batches" — so unticking Add actually blocks
+  // the API, matching what admins see in Settings -> User Roles.
+  requirePerm('create_batches'),
   body('name').trim().notEmpty().withMessage('Batch name is required'),
   body('course_id').notEmpty().withMessage('course_id is required'),
   body('start_date').isISO8601().withMessage('Valid start_date required (YYYY-MM-DD)'),

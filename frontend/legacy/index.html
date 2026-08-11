@@ -4752,13 +4752,14 @@ const pageTitles = {
   sentmails:'Sent Mails'
 };
 const topbarBtns = {
-  // Trainers view their batches read-only (creating/editing batches is an
-  // admin/coordinator/manager job, enforced server-side by the manage_batches
-  // permission). Hide the "+ New Batch" button for them so the UI matches.
+  // "+ New Batch" follows the Settings matrix "Add Batches" checkbox
+  // (create_batches) so the button appears exactly for the roles an admin has
+  // ticked — the server enforces the same permission on POST /batches.
   batches: function(){
-    return (currentUser && currentUser.role === 'trainer')
-      ? ''
-      : '<button class="btn btn-primary" onclick="openBatchFormAPI()">+ New Batch</button>';
+    var allowed = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_batches));
+    return allowed
+      ? '<button class="btn btn-primary" onclick="openBatchFormAPI()">+ New Batch</button>'
+      : '';
   },
   // Scheduling sessions is a coordinator/admin job; trainers only log content on
   // sessions that already exist. Hide the "+ Schedule Session" button for them.
