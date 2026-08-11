@@ -136,11 +136,28 @@ Express is listening.
 
 ## CI/CD
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every branch and PR:
-backend syntax, web lint/typecheck/build, the `deploy-changes.sh` invariants, and
-a Docker image build.
+One workflow, [.github/workflows/ci.yml](.github/workflows/ci.yml). It was two —
+`deploy.yml` has been folded in, because both subscribed to `push` on `main` and
+so every merge started two runs that built the image twice and, worse, had no
+ordering between them: the deploy could finish while lint was still running, or
+after it had failed.
 
-[.github/workflows/deploy.yml](.github/workflows/deploy.yml) builds and publishes
-the image on pushes to `main`. Its **deploy** job is behind a manual switch on
-purpose — production runs pm2, not this image, so `docker compose up -d` there
-would fight pm2 for port 3000. [CUTOVER.md](CUTOVER.md) is how that gets fixed.
+| Event | What runs |
+|---|---|
+| PR, or push to `microservices`/`devops` | the four gates + `image` (builds, publishes nothing) |
+| push to `main` | the four gates → build+push → **deploy to EC2** |
+| `workflow_dispatch` on `main` | the four gates → build+push; deploys only if `deploy` is ticked |
+
+The four gates are backend syntax, web lint/typecheck/build, the
+`deploy-changes.sh` invariants, and `cfn-lint`. `build` declares `needs:` on all
+four, so a failure in any of them stops the deploy rather than racing it.
+
+**A push to `main` deploys to production.** The deploy pulls the image tagged
+with that exact commit, hands port 3000 over from pm2 if pm2 still holds it,
+health-checks the container through `docker exec` (not host port 3000 — pm2 can
+answer there and a host probe cannot tell the two apart), and on failure restores
+whatever was serving before: the previous container image, or pm2.
+
+`concurrency` cancels superseded runs on every branch **except** `main`, where a
+run may be mid-deploy — pm2 stopped, container not yet up — and cancelling would
+abandon the box in that half-state.

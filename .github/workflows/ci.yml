@@ -1,34 +1,74 @@
-name: CI
+name: CI and Deploy
 
-# Runs on EVERY branch, not just main. The deploy workflow is main-only, which
-# meant day-to-day work on `microservices` was never validated by anything —
-# the first check the code met was `node --check` on the production box, during
-# the deploy itself (see deploy-changes.sh "Verifying"). This moves those gates
-# to push time, where a failure costs nothing.
+# ONE WORKFLOW, ONE RUN PER PUSH — AND THE DEPLOY IS GATED ON THE GATES
+# ------------------------------------------------------------------------------
+# This file used to be two: ci.yml and deploy.yml. Both subscribed to
+# `push: branches: [main]`, so every merge to main started TWO runs. That cost
+# two things, and the second one mattered.
 #
-# `push:` is branch-FILTERED because CI has to cover branches that are pushed to
-# directly, with no PR open — main, microservices and devops are all worked on
-# that way. A branch not listed here is covered by its `pull_request` run alone,
-# so anything long-lived enough to be pushed to bare belongs in this list.
+# The image was built twice — once here with push:false to prove it builds, once
+# in deploy.yml with push:true to publish it. They shared the GHA cache, so the
+# duplicate was cheap, but it was still a duplicate of the largest job.
+#
+# The real problem: the deploy did not WAIT for CI. Separate workflows have no
+# ordering between them, so `Build and Deploy` could pull ahead and finish
+# deploying while lint and typecheck were still running — or after they had
+# already failed. Nothing linked them. Merging the files makes `build` depend on
+# the four gate jobs, so a lint error, a type error, a backend syntax error or a
+# broken deploy-changes.sh MAP now stops the deploy instead of racing it.
+#
+# WHAT RUNS WHERE
+#   PRs and pushes to microservices/devops -> the four gates + `image`
+#                                             (build only, publishes nothing)
+#   push to main                           -> the four gates -> build+push -> deploy
+#   workflow_dispatch on main              -> the four gates -> build+push,
+#                                             and deploy only if `deploy` is ticked
+#
+# PUSH TO MAIN -> BUILD -> DEPLOY -> HEALTH-CHECK -> KEEP OR ROLL BACK
+# ------------------------------------------------------------------------------
+# The deploy job was once behind a manual switch, for a real reason: production
+# ran the app under pm2, from a FLAT copy of the source (root server.js +
+# routes/ + public/) not tracked in this repo, and pm2 owned host port 3000.
+# `docker compose up -d` there did not replace the running app — it started a
+# second one that fought for the port. See CUTOVER.md.
+#
+# That is handled explicitly rather than avoided. The deploy detects pm2, stops
+# it to hand the port over, and if the container does not come up healthy it
+# starts pm2 again and leaves production the way it found it.
+#
+# The cutover has been done: production now runs the container. pm2 is STOPPED,
+# not deleted, so the handover stays reversible by hand
+# (`docker compose down && pm2 start rooman-erp`) until someone deliberately runs
+# `pm2 delete rooman-erp`.
+
 on:
   push:
     branches: [main, microservices, devops]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Also deploy to EC2 (pushes to main already deploy on their own)'
+        type: boolean
+        default: false
 
 # One run per BRANCH, not per event. An unfiltered `push:` alongside
-# `pull_request:` makes each commit on a branch with an open PR run CI twice —
-# once as refs/heads/<branch>, once as refs/pull/<n>/merge. That happened on PRs
-# #2 and #3: CI #5 (push) and CI #6 (pull_request) did the same five jobs on the
-# same tree.
+# `pull_request:` makes each commit on a branch with an open PR run twice — once
+# as refs/heads/<branch>, once as refs/pull/<n>/merge. `github.head_ref` is the
+# SOURCE branch on pull_request events and empty on push, so this expression
+# collapses to the same short branch name for both views.
 #
-# `github.head_ref` is the SOURCE branch on pull_request events and empty on
-# push, so this expression collapses to the same short branch name for both
-# views — and cancel-in-progress then kills the loser. Neither `github.ref`
-# (refs/heads/devops vs refs/pull/3/merge) nor the PR number (empty on push) can
-# do that, which is why the earlier attempts at this still double-ran.
+# cancel-in-progress is FALSE on main and true everywhere else. On a feature
+# branch, superseding a run is what you want. On main a run can be mid-deploy —
+# pm2 stopped, container not yet up — and cancelling there would abandon the box
+# in that half-state with no rollback, which is far worse than letting the run
+# finish and roll itself back.
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/rooman-erp
 
 jobs:
   # ── backend ────────────────────────────────────────────────────────────────
@@ -125,11 +165,16 @@ jobs:
       # the build over decisions already made in the account.
       - run: cfn-lint infra/rooman-erp.cfn.yaml
 
-  # ── container image ────────────────────────────────────────────────────────
+  # ── container image (non-main only) ────────────────────────────────────────
   # Build only, never push: proves the image is still buildable on every branch
-  # without publishing anything. deploy.yml owns pushing, from main only.
+  # without publishing anything.
+  #
+  # Skipped on main, where `build` below does the same work and publishes the
+  # result — running both there was the duplicate build that merging these two
+  # files set out to remove.
   image:
     name: Docker image builds
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,3 +187,250 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  build:
+    name: Build and publish image
+    # THE GATE. Nothing is published or deployed until backend syntax, web
+    # lint/typecheck/build, the deploy-changes.sh invariants and the CFN
+    # template all pass. As two separate workflows these ran alongside the
+    # deploy rather than before it, so a red CI could not stop a deploy.
+    needs: [backend, web, deploy-map, infra]
+    # main only: other branches get `image` above, which publishes nothing.
+    # workflow_dispatch is included so a manual deploy still has an image to
+    # deploy — `deploy` needs this job, and a skipped need skips the dependant.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to EC2
+    needs: build
+    # Every push to main deploys. A manual run deploys only when `deploy` is
+    # ticked, so workflow_dispatch stays usable for a build-only run.
+    if: github.event_name == 'push' || inputs.deploy
+    runs-on: ubuntu-latest
+    # Attach required reviewers / branch restrictions to this environment in
+    # repo settings so a deploy cannot be triggered by anyone with push access.
+    # The environment does not exist yet — GitHub creates it on first reference
+    # with NO protection rules, so until reviewers are attached this gate is
+    # nominal.
+    environment: production
+    # Deploys must never overlap. Two pushes landing close together would
+    # otherwise have two runs recreating the same container and reading each
+    # other's health checks. cancel-in-progress is false deliberately: killing a
+    # deploy halfway leaves the box in whatever half-state it had reached, which
+    # is strictly worse than letting it finish and roll itself back.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      packages: read
+    steps:
+      # appleboy/ssh-action's error for an empty host is opaque ("missing server
+      # host"), and an unset secret is the single most likely failure in a repo
+      # that has just been moved. Say so plainly instead.
+      - name: Preflight — required secrets are set
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          USER: ${{ secrets.EC2_USER }}
+          KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          missing=""
+          [ -n "$HOST" ] || missing="$missing EC2_HOST"
+          [ -n "$USER" ] || missing="$missing EC2_USER"
+          [ -n "$KEY" ]  || missing="$missing EC2_SSH_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            echo "Secrets do not travel with the code — a repo moved to a new"
+            echo "remote starts with none. Add them under"
+            echo "Settings -> Secrets and variables -> Actions. See CUTOVER.md."
+            exit 1
+          fi
+
+      - name: SSH and redeploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: GHCR_TOKEN,GHCR_ACTOR,IMAGE
+          # Two health loops of up to 60s each, plus the image pull, fits well
+          # inside this. The action's default is 10m.
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+
+            APP_DIR="$HOME/rooman-erp"
+            # The image is node:24-slim plus the full production dependency set
+            # (googleapis, puppeteer-core, xlsx, docx, pdf-parse). The instance
+            # has run at 96% full, and `docker image prune` below only runs after
+            # a PASSING health check — so it can never free space for this pull.
+            # Refusing up front beats failing midway with the port already taken.
+            MIN_FREE_MB=2000
+
+            cd "$APP_DIR" 2>/dev/null || { echo "::error::$APP_DIR does not exist"; exit 1; }
+
+            # ── Preflight ────────────────────────────────────────────────────
+            # Each of these is either unverified on this box or known missing
+            # (CUTOVER.md blockers 3 and 4). Checked together so one run reports
+            # everything wrong, rather than one thing per failed deploy.
+            bad=0
+            command -v docker >/dev/null 2>&1 || {
+              echo "::error::docker is not installed on the host"; bad=1; }
+            docker compose version >/dev/null 2>&1 || {
+              echo "::error::Docker Compose v2 plugin missing — this script calls 'docker compose', not 'docker-compose'"; bad=1; }
+            [ -f docker-compose.yml ] || {
+              echo "::error::$APP_DIR/docker-compose.yml is missing. NOTHING ships it: it has no deploy-changes.sh MAP row, and that script is the only thing that copies files here. Put it on the box."; bad=1; }
+            [ -f .env ] || {
+              echo "::error::$APP_DIR/.env is missing. compose declares env_file: .env and fails outright without it."; bad=1; }
+            [ "$bad" -eq 0 ] || exit 1
+
+            FREE_MB="$(df -Pm . | awk 'NR==2 {print $4}')"
+            if [ "$FREE_MB" -lt "$MIN_FREE_MB" ]; then
+              echo "::error::only ${FREE_MB}MB free on $APP_DIR, need ${MIN_FREE_MB}MB for the image pull"
+              exit 1
+            fi
+
+            # ── What is serving RIGHT NOW ────────────────────────────────────
+            # Captured before anything changes, so a failed deploy has somewhere
+            # to go back to. There are two possible predecessors: a container
+            # from an earlier deploy, or pm2 running the flat copy. Before the
+            # cutover it is pm2, and pm2 is not an image — which is exactly the
+            # case the old rollback could not handle.
+            PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' rooman-erp 2>/dev/null || true)"
+
+            PM2_WAS_ONLINE=false
+            if command -v pm2 >/dev/null 2>&1; then
+              # Parse `pm2 jlist` as JSON rather than grepping its table output,
+              # which is column-formatted and changes between pm2 versions.
+              if pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let a=[];try{a=JSON.parse(s)}catch(e){process.exit(1)}process.exit(a.some(p=>p.name==="rooman-erp"&&p.pm2_env&&p.pm2_env.status==="online")?0:1)})'; then
+                PM2_WAS_ONLINE=true
+              fi
+            fi
+
+            echo "Container now: ${PREV_IMAGE:-<none>}"
+            echo "pm2 online:    $PM2_WAS_ONLINE"
+            echo "Deploying:     $IMAGE"
+
+            # Probe the CONTAINER, never host port 3000. Both pm2 and the
+            # container can answer on :3000, so a host curl cannot tell "the new
+            # image is healthy" from "the container crash-looped on EADDRINUSE
+            # and pm2 answered instead" — the second one reads as a successful
+            # deploy that shipped nothing. `docker exec` can only reach the
+            # container's own process, so it cannot be fooled that way.
+            #
+            # /api/health needs no auth and runs a real query, so a 200 means the
+            # app is genuinely serving, not merely that `up -d` returned.
+            healthy() {
+              for _ in $(seq 1 20); do
+                if [ "$(docker inspect -f '{{.State.Running}}' rooman-erp 2>/dev/null || echo false)" = "true" ] \
+                   && docker exec rooman-erp node -e "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+                  return 0
+                fi
+                sleep 3
+              done
+              return 1
+            }
+
+            # pm2 runs the FLAT copy, which has no /api/health — that endpoint is
+            # one of the two fixes CUTOVER.md records as not yet in production.
+            # A 401 from /api/auth/me is the signal deploy-changes.sh already
+            # trusts for it. 200 is accepted too, so this keeps working the day
+            # /api/health is ported across.
+            pm2_healthy() {
+              local code
+              for _ in $(seq 1 20); do
+                code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://localhost:3000/api/auth/me || true)"
+                case "$code" in 200|401) return 0 ;; esac
+                sleep 3
+              done
+              echo "last status from pm2: ${code:-000}"
+              return 1
+            }
+
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+            export IMAGE
+
+            # Pull BEFORE touching what is serving. A registry-auth or disk
+            # failure here costs nothing; the same failure after pm2 is stopped
+            # is an outage.
+            docker compose pull
+
+            if [ "$PM2_WAS_ONLINE" = true ]; then
+              echo "Stopping pm2 rooman-erp to release port 3000 (stop, not delete)"
+              pm2 stop rooman-erp
+            fi
+
+            docker compose up -d
+
+            if healthy; then
+              echo "Healthy on $IMAGE"
+              # Only prune once the new image is confirmed good. Pruning before
+              # the health check would collect the previous image as dangling
+              # (`:latest` having just been retagged) and destroy the rollback
+              # target we are about to need.
+              docker image prune -f
+              exit 0
+            fi
+
+            echo "::error::Health check failed on $IMAGE"
+            docker compose logs --tail=50
+
+            # Free the port before restoring anything, or the rollback hits the
+            # same EADDRINUSE the failed container may have died of.
+            docker compose down --remove-orphans || true
+
+            if [ -n "$PREV_IMAGE" ]; then
+              echo "Rolling back to container $PREV_IMAGE"
+              IMAGE="$PREV_IMAGE" docker compose up -d
+              if healthy; then
+                echo "::warning::Deploy of $IMAGE failed; rolled back to $PREV_IMAGE, which is healthy."
+              else
+                echo "::error::Rollback to $PREV_IMAGE is ALSO unhealthy. Production is down — intervene by hand."
+              fi
+            elif [ "$PM2_WAS_ONLINE" = true ]; then
+              echo "Rolling back to pm2 (the flat copy that was serving before this run)"
+              pm2 start rooman-erp
+              if pm2_healthy; then
+                echo "::warning::Deploy of $IMAGE failed; pm2 was restarted and is healthy. Production is back on the flat copy."
+              else
+                echo "::error::pm2 was restarted but is NOT answering. Production is down — intervene by hand."
+              fi
+            else
+              echo "::error::Nothing was serving before this run — no container image and no pm2 process — so there is nothing to roll back to."
+            fi
+            exit 1
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          # Pinned to the commit, NOT :latest. The build job above pushed both
+          # tags, but :latest is a moving target — with two runs in flight, a
+          # `docker compose pull` of :latest can fetch the other run's image and
+          # deploy a commit nobody asked for. The sha tag is the exact artifact
+          # this run built, which is the only thing the health check below can
+          # meaningfully be said to have verified.
+          IMAGE: ${{ env.IMAGE }}:${{ github.sha }}
