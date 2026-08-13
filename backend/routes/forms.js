@@ -34,8 +34,9 @@ const NON_INPUT = new Set(['heading']);
 const NEEDS_OPTIONS = new Set(['dropdown', 'radio', 'checkbox']);
 
 // Lead columns a field may be mapped onto. Anything not mapped still reaches the
-// lead — as a line in `notes` and a key in `custom_data` — so no answer is ever
-// silently dropped just because nobody set up a mapping.
+// lead as a key in `custom_data`, so no answer is ever silently dropped just
+// because nobody set up a mapping. Notes is kept clean for counsellors — it only
+// receives a field explicitly mapped to it (see createLeadFromAnswers).
 const LEAD_TARGETS = new Set([
   'name', 'phone', 'email', 'whatsapp', 'course_interest', 'city_district',
   'highest_qualification', 'referred_by', 'training_centre', 'notes'
@@ -218,24 +219,23 @@ router.post('/public/:slug', async (req, res) => {
 });
 
 // Turn a submission into a leads row. Mapped answers go to their columns; every
-// answer (mapped or not) is also written into notes and custom_data so nothing
-// the person typed is lost, and the counsellor sees the whole form at a glance.
+// answer (mapped or not) is also kept in custom_data so nothing the person typed
+// is lost. Notes deliberately receives ONLY a field mapped to it — dumping the
+// whole form there duplicated the mapped columns and buried counsellors' notes.
 async function createLeadFromAnswers(form, stored) {
   const lead = {};
   const custom = {};
-  const lines = [];
   for (const a of stored) {
     if (!a.value) continue;
-    lines.push(a.label + ': ' + a.value);
     custom[a.id] = a.value;
-    if (a.map_to && !lead[a.map_to]) lead[a.map_to] = a.value.slice(0, 300);
+    if (a.map_to && !lead[a.map_to]) lead[a.map_to] = a.value.slice(0, a.map_to === 'notes' ? 4000 : 300);
   }
   // A lead with no name is useless in the pipeline; fall back to the phone or
   // email rather than dropping the submission on the floor.
   const name = lead.name || lead.phone || lead.email;
   if (!name) return null;
 
-  const notes = ['Form: ' + form.title].concat(lines).join('\n').slice(0, 4000);
+  const notes = lead.notes || null;
   const r = await db.prepare(
     `INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,
                         city_district,highest_qualification,referred_by,training_centre,custom_data,updated_at)
