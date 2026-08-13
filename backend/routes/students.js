@@ -2182,8 +2182,10 @@ router.get('/:id/documents/:docId', requirePerm('view_students'), async (req, re
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// POST /students/:id/documents — upload one named document for a student (max 5MB)
-router.post('/:id/documents', requirePerm('edit_records'), _docMw, async (req, res) => {
+// POST /students/:id/documents — upload one named document for a student (max 5MB).
+// Adding a document is filling in NEW data, so it needs Update Students — not the
+// stronger Edit Student Records, which stays required for deleting documents.
+router.post('/:id/documents', requirePerm('update_students'), _docMw, async (req, res) => {
   try {
     await _ensureDocTable();
     if (!_memUpload) return res.status(503).json({ error: 'File uploads unavailable: run npm install multer' });
