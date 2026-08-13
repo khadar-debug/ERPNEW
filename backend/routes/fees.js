@@ -40,10 +40,12 @@ router.get('/summary', async (req, res) => {
   try {
     const thisMonth = monthIST();
     const totalDue = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status IN ('pending','overdue')").get()).t || 0;
+    // Distinct students behind total_due — drives the "Across N students" sub-label on the Fees page.
+    const dueStudents = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status IN ('pending','overdue')").get()).c;
     const totalCollected = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='paid' AND to_char(paid_date::date,'YYYY-MM')=to_char(CURRENT_DATE,'YYYY-MM')").get()).t || 0;
     const overdueCount = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status='overdue'").get()).c;
     const pendingCount = (await db.prepare("SELECT COUNT(*) as c FROM installments WHERE status='pending'").get()).c;
-    res.json({ total_due: totalDue, collected_this_month: totalCollected, overdue_count: overdueCount, pending_count: pendingCount });
+    res.json({ total_due: totalDue, due_students: dueStudents, collected_this_month: totalCollected, overdue_count: overdueCount, pending_count: pendingCount });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
