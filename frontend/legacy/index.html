@@ -778,7 +778,7 @@
 <div id="page-fees" class="page">
   <div class="kpi-row kpi-4">
     <div class="kpi-card danger"><div class="kpi-label">Total Due</div><div class="kpi-value">--</div><div class="kpi-sub">--</div></div>
-    <div class="kpi-card danger"><div class="kpi-label">Overdue Students</div><div class="kpi-value">5</div><div class="kpi-sub">Immediate action needed</div></div>
+    <div class="kpi-card danger"><div class="kpi-label">Total Overdue</div><div class="kpi-value">--</div><div class="kpi-sub">--</div></div>
     <div class="kpi-card success"><div class="kpi-label">Collected June</div><div class="kpi-value">₹1.2L</div><div class="kpi-sub">57% of target</div></div>
     <div class="kpi-card warning"><div class="kpi-label">Pending Installments</div><div class="kpi-value">18</div><div class="kpi-sub">Total upcoming</div></div>
   </div>
@@ -821,6 +821,7 @@
   </div>
   <div class="tab-bar">
     <button class="tab-btn active" onclick="switchTab(this,'fees-tabs','fees-overdue');updateFeeCount()">Overdue</button>
+    <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-dues');updateFeeCount()">All Dues</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-all');updateFeeCount()">All Installments</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-history');updateFeeCount()">Payment History</button>
     <button class="tab-btn" onclick="switchTab(this,'fees-tabs','fees-invoices');updateFeeCount()">All Invoices</button>
@@ -840,6 +841,16 @@
               <tr id="fee-anif"><td><strong>Anif K</strong></td><td>STU-008</td><td>#1</td><td>₹1,666</td><td>Jun 17</td><td><span class="badge badge-yellow">9 days</span></td><td style="display:flex;gap:6px"><button class="btn btn-success btn-sm" onclick="toast('Fee reminder sent to Anif K via WhatsApp','success')">WhatsApp</button><button class="btn btn-primary btn-sm" onclick="openPaymentModal('Anif K','₹1,666','fee-anif')">Record Payment</button></td></tr>
               <tr id="fee-jilan"><td><strong>Jilan R</strong></td><td>STU-007</td><td>#1</td><td>₹833</td><td>Jun 17</td><td><span class="badge badge-yellow">9 days</span></td><td style="display:flex;gap:6px"><button class="btn btn-success btn-sm" onclick="toast('Fee reminder sent to Jilan R via WhatsApp','success')">WhatsApp</button><button class="btn btn-primary btn-sm" onclick="openPaymentModal('Jilan R','₹833','fee-jilan')">Record Payment</button></td></tr>
             </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div id="fees-dues" class="tab-panel">
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Student</th><th>ID</th><th>Centre</th><th>Batch</th><th>Installment</th><th>Amount</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody><tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">Loading&#8230;</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -18815,12 +18826,46 @@ async function loadFees() {
       // Sub-label was a hardcoded template placeholder ("Across 5 students") — fill it with the real count.
       const s = kpis[0].querySelector('.kpi-sub'); if(s) { const n = summary.due_students||0; s.textContent = 'Across ' + n + ' student' + (n===1?'':'s'); }
     }
-    if(kpis[1]) { const v = kpis[1].querySelector('.kpi-value'); if(v) v.textContent = summary.overdue_count||0; }
+    if(kpis[1]) {
+      const v = kpis[1].querySelector('.kpi-value'); if(v) v.textContent = fmt(summary.overdue_amount||0);
+      const s = kpis[1].querySelector('.kpi-sub'); if(s) { const n = summary.overdue_count||0; s.textContent = 'Across ' + n + ' student' + (n===1?'':'s'); }
+    }
     if(kpis[2]) { const v = kpis[2].querySelector('.kpi-value'); if(v) { const c=summary.collected_this_month||0; v.textContent=c>=100000?'Rs.'+(c/100000).toFixed(1)+'L':fmt(c); } }
     if(kpis[3]) { const v = kpis[3].querySelector('.kpi-value'); if(v) v.textContent = summary.pending_count||0; }
 
     renderFeeTables();
   } catch(e) { console.error('loadFees:', e); toast('Fees error: '+e.message,'error'); }
+}
+
+// Builds one installment row. Shared by the All Installments and All Dues tabs —
+// idPrefix keeps the row ids unique per tab ('fee-all-' / 'fee-due-') so
+// openPaymentModalAPI can still find and update the right row in place.
+function _feeInstRowHtml(i, idPrefix){
+  const rowId = idPrefix + i.id;
+  const sn = (i.student_name||'').replace(/'/g,"\\'");
+  const fa = fmt(i.amount);
+  // A voided receipt is kept on record: show it struck-through with a VOID badge and
+  // only a View action, so a reopened slot (fresh pending row) reads cleanly beside it.
+  if(Number(i.is_cancelled) === 1){
+    const action0 = '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View</button></div>';
+    return '<tr id="'+rowId+'" style="text-decoration:line-through;color:#9ca3af"><td><strong>'+(i.student_name||'--')+'</strong></td><td>'+(i.student_code||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>#'+(i.installment_number||'--')+'</td><td>'+fa+'</td><td>'+(i.due_date||'--')+'</td><td><span class="badge badge-red" style="text-decoration:none">VOID</span></td><td>'+action0+'</td></tr>';
+  }
+  const canPay = i.status === 'pending' || i.status === 'overdue';
+  const receiptBtn = i.status === 'paid'
+    ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>'
+    : '';
+  const recordBtn = (canPay && canEditFees())
+    ? '<button class="btn btn-primary btn-sm" onclick="openPaymentModalAPI('+i.id+',\''+sn+'\',\''+fa+'\',\''+rowId+'\')">Record</button>'
+    : '';
+  // Editing an UNPAID installment's amount / due date / discount / notes changes what the
+  // student owes against an invoice already sent out, so it is admin-only (PUT /fees/installments/:id).
+  const canEditInst = canAmendFees();
+  const editInstBtn = (canPay && canEditInst)
+    ? '<button class="btn btn-outline btn-sm" style="color:#4f46e5;border-color:#4f46e5" onclick="openEditInstallmentModal('+i.id+')">\u270E Edit</button>'
+    : '';
+  const invoiceBtn = feeInvoiceBtn(i);
+  const action = '<div style="display:flex;gap:6px;flex-wrap:wrap">'+receiptBtn+invoiceBtn+recordBtn+editInstBtn+'</div>';
+  return '<tr id="'+rowId+'"><td><strong>'+(i.student_name||'--')+'</strong></td><td>'+(i.student_code||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>#'+(i.installment_number||'--')+'</td><td>'+fa+'</td><td>'+(i.due_date||'--')+'</td><td>'+statusBadge(i.status)+'</td><td>'+action+'</td></tr>';
 }
 
 // Render all three tables from _feesRaw, applying the client-side search box.
@@ -18846,35 +18891,15 @@ function renderFeeTables(){
       +feeInvoiceBtn(i)+'</td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No overdue fees</td></tr>';
 
-  // All installments table
+  // All installments table (row builder shared with the All Dues tab below)
   const allTb = document.querySelector('#fees-all tbody');
-  if(allTb) allTb.innerHTML = all.map(i => {
-    const rowId2 = 'fee-all-' + i.id;
-    const sn2 = (i.student_name||'').replace(/'/g,"\\'");
-    const fa2 = fmt(i.amount);
-    // A voided receipt is kept on record: show it struck-through with a VOID badge and
-    // only a View action, so a reopened slot (fresh pending row) reads cleanly beside it.
-    if(Number(i.is_cancelled) === 1){
-      const action0 = '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View</button></div>';
-      return '<tr id="'+rowId2+'" style="text-decoration:line-through;color:#9ca3af"><td><strong>'+(i.student_name||'--')+'</strong></td><td>'+(i.student_code||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>#'+(i.installment_number||'--')+'</td><td>'+fa2+'</td><td>'+(i.due_date||'--')+'</td><td><span class="badge badge-red" style="text-decoration:none">VOID</span></td><td>'+action0+'</td></tr>';
-    }
-    const canPay = i.status === 'pending' || i.status === 'overdue';
-    const receiptBtn = i.status === 'paid'
-      ? '<button class="btn btn-outline btn-sm" onclick="openReceiptByInstallmentId('+i.id+')">View Receipt</button>'
-      : '';
-    const recordBtn = (canPay && canEditFees())
-      ? '<button class="btn btn-primary btn-sm" onclick="openPaymentModalAPI('+i.id+',\''+sn2+'\',\''+fa2+'\',\''+rowId2+'\')">Record</button>'
-      : '';
-    // Editing an UNPAID installment's amount / due date / discount / notes changes what the
-    // student owes against an invoice already sent out, so it is admin-only (PUT /fees/installments/:id).
-    const canEditInst = canAmendFees();
-    const editInstBtn = (canPay && canEditInst)
-      ? '<button class="btn btn-outline btn-sm" style="color:#4f46e5;border-color:#4f46e5" onclick="openEditInstallmentModal('+i.id+')">\u270E Edit</button>'
-      : '';
-    const invoiceBtn = feeInvoiceBtn(i);
-    const action = '<div style="display:flex;gap:6px;flex-wrap:wrap">'+receiptBtn+invoiceBtn+recordBtn+editInstBtn+'</div>';
-    return '<tr id="'+rowId2+'"><td><strong>'+(i.student_name||'--')+'</strong></td><td>'+(i.student_code||'--')+'</td><td>'+(i.center_name||'--')+'</td><td>'+(i.batch_name||'--')+'</td><td>#'+(i.installment_number||'--')+'</td><td>'+fa2+'</td><td>'+(i.due_date||'--')+'</td><td>'+statusBadge(i.status)+'</td><td>'+action+'</td></tr>';
-  }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No installments</td></tr>';
+  if(allTb) allTb.innerHTML = all.map(i => _feeInstRowHtml(i, 'fee-all-')).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No installments</td></tr>';
+
+  // All Dues table — every UNPAID installment (pending + overdue together, voided
+  // rows excluded). This is what the "Total Due" KPI card is made of.
+  const dues = all.filter(i => Number(i.is_cancelled) !== 1 && (i.status === 'pending' || i.status === 'overdue'));
+  const duTb = document.querySelector('#fees-dues tbody');
+  if(duTb) duTb.innerHTML = dues.map(i => _feeInstRowHtml(i, 'fee-due-')).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No dues — everything is paid</td></tr>';
 
   // Payment history table. Cancelled (VOID) receipts stay listed for the audit
   // trail: struck-through, a red VOID badge, no invoice link, and a green
@@ -18976,6 +19001,10 @@ function updateFeeCount(od, all, hi, inv, rec){
   if(typeof rec === 'undefined') rec = (_feesRaw.receipts||[]).filter(i=>feeMatchSearch(i,term)).length;
   let n = 0, label = '';
   if(document.getElementById('fees-overdue') && document.getElementById('fees-overdue').classList.contains('active')) { n = od; label = 'overdue installment'; }
+  else if(document.getElementById('fees-dues') && document.getElementById('fees-dues').classList.contains('active')) {
+    n = (_feesRaw.all||[]).filter(i => Number(i.is_cancelled) !== 1 && (i.status === 'pending' || i.status === 'overdue') && feeMatchSearch(i,term)).length;
+    label = 'due installment';
+  }
   else if(document.getElementById('fees-all') && document.getElementById('fees-all').classList.contains('active')) { n = all; label = 'installment'; }
   else if(document.getElementById('fees-history') && document.getElementById('fees-history').classList.contains('active')) { n = hi; label = 'payment'; }
   else if(document.getElementById('fees-invoices') && document.getElementById('fees-invoices').classList.contains('active')) { n = inv; label = 'invoice'; }
@@ -18993,6 +19022,10 @@ function exportFeesCSV(){
     name = 'overdue';
     headers = ['Student','Student Code','Centre','Batch','Course','Installment','Amount','Due Date','Days Overdue'];
     rows = (_feesRaw.overdue||[]).filter(i=>feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.installment_number,i.amount,i.due_date,i.days_overdue]);
+  } else if(document.getElementById('fees-dues') && document.getElementById('fees-dues').classList.contains('active')){
+    name = 'all-dues';
+    headers = ['Student','Student Code','Centre','Batch','Course','Installment','Amount','Due Date','Status'];
+    rows = (_feesRaw.all||[]).filter(i => Number(i.is_cancelled) !== 1 && (i.status === 'pending' || i.status === 'overdue') && feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.installment_number,i.amount,i.due_date,i.status]);
   } else if(document.getElementById('fees-all') && document.getElementById('fees-all').classList.contains('active')){
     name = 'installments';
     headers = ['Student','Student Code','Centre','Batch','Course','Installment','Amount','Due Date','Status'];
@@ -19001,7 +19034,7 @@ function exportFeesCSV(){
     name = 'payment-history';
     headers = ['Student','Student Code','Centre','Batch','Course','Amount','Paid Date','Mode','Reference','Receipt No','Type'];
     rows = (_feesRaw.history||[]).filter(i=>feeMatchSearch(i,term)).map(i=>[i.student_name,i.student_code,i.center_name,i.batch_name,i.course_name,i.amount,i.paid_date,i.payment_mode,i.reference_number,i.receipt_number,'Installment #'+i.installment_number]);
-  } else { toast('Open Overdue, All Installments, or Payment History to export','error'); return; }
+  } else { toast('Open Overdue, All Dues, All Installments, or Payment History to export','error'); return; }
   if(!rows.length){ toast('Nothing to export for the current filters','error'); return; }
   const csv = [headers].concat(rows).map(r=>r.map(_feeCsvCell).join(',')).join('\r\n');
   const blob = new Blob(['\ufeff'+csv], { type:'text/csv;charset=utf-8;' });

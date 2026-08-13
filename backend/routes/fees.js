@@ -39,13 +39,18 @@ async function nextReceiptNumber() {
 router.get('/summary', async (req, res) => {
   try {
     const thisMonth = monthIST();
-    const totalDue = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status IN ('pending','overdue')").get()).t || 0;
+    // Voided rows (is_cancelled=1) keep their status for the audit trail, so every
+    // KPI here must exclude them or the cards double-count reopened/revised slots.
+    const notVoid = " AND COALESCE(is_cancelled,0)<>1";
+    const totalDue = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status IN ('pending','overdue')" + notVoid).get()).t || 0;
     // Distinct students behind total_due — drives the "Across N students" sub-label on the Fees page.
-    const dueStudents = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status IN ('pending','overdue')").get()).c;
-    const totalCollected = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='paid' AND to_char(paid_date::date,'YYYY-MM')=to_char(CURRENT_DATE,'YYYY-MM')").get()).t || 0;
-    const overdueCount = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status='overdue'").get()).c;
-    const pendingCount = (await db.prepare("SELECT COUNT(*) as c FROM installments WHERE status='pending'").get()).c;
-    res.json({ total_due: totalDue, due_students: dueStudents, collected_this_month: totalCollected, overdue_count: overdueCount, pending_count: pendingCount });
+    const dueStudents = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status IN ('pending','overdue')" + notVoid).get()).c;
+    const totalCollected = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='paid' AND to_char(paid_date::date,'YYYY-MM')=to_char(CURRENT_DATE,'YYYY-MM')" + notVoid).get()).t || 0;
+    const overdueCount = (await db.prepare("SELECT COUNT(DISTINCT student_id) as c FROM installments WHERE status='overdue'" + notVoid).get()).c;
+    // Rupee total behind the overdue card — shown as the card value, with the student count as its sub-label.
+    const overdueAmount = (await db.prepare("SELECT SUM(amount) as t FROM installments WHERE status='overdue'" + notVoid).get()).t || 0;
+    const pendingCount = (await db.prepare("SELECT COUNT(*) as c FROM installments WHERE status='pending'" + notVoid).get()).c;
+    res.json({ total_due: totalDue, due_students: dueStudents, collected_this_month: totalCollected, overdue_count: overdueCount, overdue_amount: overdueAmount, pending_count: pendingCount });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
