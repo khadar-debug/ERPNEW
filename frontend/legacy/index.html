@@ -94,6 +94,7 @@
     <div class="nav-item" data-page="myfees" onclick="showPage('myfees',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg></span> My Fees</div>
     <div class="nav-item" data-page="revenue" onclick="showPage('revenue',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg></span> Revenue</div>
     <div class="nav-item" data-page="leads" onclick="showPage('leads',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span> Leads &amp; Enquiries</div>
+    <div class="nav-item" data-page="forms" onclick="showPage('forms',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M8 12h8"/><path d="M8 16h5"/></svg></span> Forms</div>
     <div class="nav-item" data-page="admissions" onclick="showPage('admissions',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span> Admissions</div>
     <div class="nav-item" data-page="mis" onclick="showPage('mis',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span> MIS Reports</div>
     <div class="nav-item" data-page="tickets" onclick="showPage('tickets',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></span> Support Tickets</div>
@@ -997,6 +998,7 @@
 <div id="page-leads" class="page">
   <div class="section-hdr" style="display:flex;align-items:center;justify-content:flex-end;gap:12px">
     <div style="display:flex;align-items:center;gap:10px">
+      <button class="btn btn-outline fb-ibtn" onclick="showPage('forms', document.querySelector('.nav-item[data-page=&quot;forms&quot;]'))"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M8 12h8"/><path d="M8 16h5"/></svg> Enquiry Forms</button>
       <button id="btn-email-templates" class="btn btn-outline" style="display:none" onclick="openEmailTemplatesPage()">&#9993; Email Templates</button>
     </div>
   </div>
@@ -1178,6 +1180,169 @@
           <tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading templates...</td></tr>
         </tbody>
       </table>
+    </div>
+  </div>
+</div>
+
+<!-- ========== FORMS — list of built enquiry forms ========== -->
+<div id="page-forms" class="page">
+  <div class="section-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:12px">
+      <h2 style="margin:0">Enquiry Forms</h2>
+      <span id="forms-count" style="background:var(--gray-100);color:var(--gray-600);padding:2px 10px;border-radius:12px;font-size:12px"></span>
+    </div>
+  </div>
+  <div style="font-size:13px;color:var(--gray-500);margin:-6px 0 14px">
+    Build your own form, publish it, then print or display its QR code. A walk-in scans it, fills the form on their
+    own phone, and the answers arrive in Leads &amp; Enquiries automatically.
+  </div>
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Form</th><th style="text-align:center">Status</th><th style="text-align:center">Fields</th><th style="text-align:center">Responses</th><th>Last updated</th><th style="text-align:right">Actions</th></tr></thead>
+        <tbody id="forms-tbody">
+          <tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading forms&#8230;</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ========== FORM BUILDER ========== -->
+<div id="page-form-builder" class="page">
+  <div class="section-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:12px;min-width:0">
+      <button class="btn btn-outline btn-sm" onclick="fbBack()" style="font-size:12px">&#8592; Back</button>
+      <span id="fb-title-crumb" style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px">Untitled form</span>
+      <span id="fb-status-badge" style="background:var(--gray-100);color:var(--gray-600);padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600">Draft</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-outline btn-sm fb-ibtn" onclick="fbOpenSettings()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg> Settings</button>
+      <button class="btn btn-outline btn-sm fb-ibtn" id="fb-qr-btn" style="display:none" onclick="fbOpenShare()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg> QR &amp; Link</button>
+      <button class="btn btn-outline btn-sm fb-ibtn" onclick="fbSave(false)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Save draft</button>
+      <button class="btn btn-primary btn-sm fb-ibtn" id="fb-publish-btn" onclick="fbSave(true)"></button>
+    </div>
+  </div>
+
+  <div class="fb-grid">
+    <!-- LEFT: field palette -->
+    <div class="card fb-palette">
+      <div class="fb-side-title">Add a field</div>
+      <div class="fb-pal-grid" id="fb-palette"></div>
+      <div style="font-size:11.5px;color:var(--gray-500);margin-top:10px;line-height:1.5">
+        Click a field to add it to the form, then click the field on the form to edit its properties.
+      </div>
+    </div>
+
+    <!-- CENTER: canvas -->
+    <div class="card fb-canvas">
+      <input type="text" id="fb-title" class="fb-title-input" placeholder="Untitled form" oninput="fbTitleChanged()">
+      <textarea id="fb-desc" class="fb-desc-input" rows="1" placeholder="Add a short description (optional)&#8230;" oninput="fbDirty()"></textarea>
+      <div id="fb-fields"></div>
+      <div id="fb-empty" class="fb-empty">Click a field on the left to start building.</div>
+    </div>
+
+    <!-- RIGHT: properties -->
+    <div class="card fb-props">
+      <div class="fb-side-title">Properties</div>
+      <div id="fb-props-body">
+        <div style="color:var(--gray-400);font-size:13px;padding:8px 0">Select a field to edit its properties.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: FORM SETTINGS ========== -->
+<div id="modal-form-settings" class="modal-overlay">
+  <div class="modal-box" style="max-width:520px;width:95%">
+    <div class="modal-header">
+      <h3>Form settings</h3>
+      <button class="modal-close" onclick="closeModal('modal-form-settings')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:8px;padding:10px 12px;font-size:12.5px;color:var(--gray-600);margin-bottom:16px">
+        Every response is saved under <strong>Responses</strong>. With the option below ticked it also becomes a lead in
+        Leads &amp; Enquiries at stage <strong>Enquiry</strong>.
+      </div>
+      <div class="form-group">
+        <label>Thank-you message</label>
+        <textarea class="form-control" id="fs-thankyou" rows="2" placeholder="Thank you! Your response has been recorded."></textarea>
+      </div>
+      <div class="form-group">
+        <label>Redirect URL after submit (optional)</label>
+        <input type="text" class="form-control" id="fs-redirect" placeholder="https://&#8230;">
+      </div>
+      <div class="form-group">
+        <label>Notify email on submission (optional)</label>
+        <input type="text" class="form-control" id="fs-notify" placeholder="team@rooman.com">
+      </div>
+      <div class="form-group">
+        <label>Submit button label</label>
+        <input type="text" class="form-control" id="fs-submit-label" placeholder="Submit">
+      </div>
+      <div class="form-group">
+        <label>Lead source recorded for submissions</label>
+        <select class="form-control" id="fs-source">
+          <option value="walk-in">Walk-in</option>
+          <option value="website">Website</option>
+          <option value="reference">Reference</option>
+          <option value="campaign">Campaign</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <label style="display:flex;align-items:center;gap:9px;font-size:13.5px;cursor:pointer;margin-top:4px">
+        <input type="checkbox" id="fs-create-lead" checked style="width:16px;height:16px">
+        <span>Create a lead automatically for every submission</span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-form-settings')">Cancel</button>
+      <button class="btn btn-primary" onclick="fbSaveSettings()">Save &amp; close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: QR + SHARE LINK ========== -->
+<div id="modal-form-qr" class="modal-overlay">
+  <div class="modal-box" style="max-width:460px;width:95%">
+    <div class="modal-header">
+      <h3>Scan to fill this form</h3>
+      <button class="modal-close" onclick="closeModal('modal-form-qr')">&times;</button>
+    </div>
+    <div class="modal-body" style="text-align:center">
+      <div id="fq-title" style="font-weight:700;font-size:15px;margin-bottom:4px"></div>
+      <div style="font-size:12.5px;color:var(--gray-500);margin-bottom:16px">Print this and keep it at the front desk. Walk-ins scan it and fill the form on their own phone.</div>
+      <div style="display:inline-block;padding:14px;background:#fff;border:1px solid var(--gray-200);border-radius:12px">
+        <canvas id="fq-canvas" width="260" height="260" style="display:block;width:260px;height:260px"></canvas>
+      </div>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <input type="text" class="form-control" id="fq-link" readonly style="font-size:12.5px;text-align:center" onclick="this.select()">
+        <button class="btn btn-outline btn-sm" onclick="fbCopyLink()" style="white-space:nowrap">Copy</button>
+      </div>
+      <div id="fq-draft-warn" style="display:none;margin-top:12px;font-size:12.5px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 12px">
+        This form is still a draft — the link will not open until you publish it.
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline fb-ibtn" onclick="fbPrintQR()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3h12v6"/><rect width="12" height="8" x="6" y="14" rx="1"/></svg> Print</button>
+      <button class="btn btn-primary fb-ibtn" onclick="fbDownloadQR()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Download PNG</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: FORM RESPONSES ========== -->
+<div id="modal-form-responses" class="modal-overlay">
+  <div class="modal-box" style="max-width:1000px;width:96%">
+    <div class="modal-header">
+      <h3 id="fr-title">Responses</h3>
+      <button class="modal-close" onclick="closeModal('modal-form-responses')">&times;</button>
+    </div>
+    <div class="modal-body" style="max-height:70vh;overflow:auto">
+      <div id="fr-body"><div style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</div></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline fb-ibtn" onclick="frExportCsv()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Export CSV</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-form-responses')">Close</button>
     </div>
   </div>
 </div>
@@ -4749,7 +4914,7 @@ const pageTitles = {
   leads:'Leads & Enquiries', admissions:'Admissions', mis:'MIS Reports',
   settings:'Settings', qr:'QR Check-in', 'trainer-schedule':'Batch Schedule',
   tickets:'Support Tickets', 'email-templates':'Email Templates',
-  sentmails:'Sent Mails'
+  sentmails:'Sent Mails', forms:'Enquiry Forms', 'form-builder':'Form Builder'
 };
 const topbarBtns = {
   // "+ New Batch" follows the Settings matrix "Add Batches" checkbox
@@ -4805,9 +4970,24 @@ const topbarBtns = {
       '<button class="btn btn-primary" onclick="openTicketForm()">+ New Ticket</button>';
   },
   sentmails:'<button class="btn btn-outline btn-sm" onclick="loadSentMails()">&#x21bb; Refresh</button>',
+  // "+ Create Form" follows the same matrix key as creating a lead — a form is a
+  // lead-capture instrument, and the server enforces create_leads on POST /forms.
+  forms: function(){
+    return canCreateForms()
+      ? '<button class="btn btn-primary" onclick="fbNewForm()">+ Create Form</button>'
+      : '';
+  },
 };
 
 function showPage(page, navEl) {
+  // Leaving the form builder with unsaved work loses it — the builder holds the
+  // whole document in memory and only writes on Save/Publish. fbBack() asks
+  // properly; this catches the sidebar, which bypasses it.
+  if (page !== 'form-builder' && typeof _fbDirty !== 'undefined' && _fbDirty
+      && document.getElementById('page-form-builder').classList.contains('active')) {
+    if (!window.confirm('You have unsaved changes to this form. Leave without saving?')) return;
+    _fbDirty = false;
+  }
   // Settings is CEO/admin-only. Block direct navigation (e.g. programmatic calls
   // or a stale nav item) for any other role and send them back to the dashboard.
   if(page === 'sentmails' && currentUser && currentUser.role !== 'admin') {
@@ -7415,7 +7595,10 @@ const PAGE_PERM = {
   mis:          'view_reports',
   leads:        'view_leads',
   trainers:     'view_trainers',
-  tickets:      'view_tickets'
+  tickets:      'view_tickets',
+  // Forms are how leads arrive, so they follow the Leads module's View permission
+  // — matching requirePerm('view_leads') on GET /forms.
+  forms:        'view_leads'
 };
 
 // Can the current user perform fee/invoice ACTIONS (record payment/receipt, cancel,
@@ -7519,7 +7702,7 @@ function paintRoleAccessAPI() {
   // is authoritative for the trainer role (see the forEach below), so the module
   // view_* matrix defaults can't widen it.
   const trainerPages = ['dashboard','batches','attendance','sessions','assessments','leaves','tickets'];
-  const coordPages = ['dashboard','batches','attendance','sessions','leaves','students','trainers','fees','leads','admissions','mis','certificates','trainer-schedule'];
+  const coordPages = ['dashboard','batches','attendance','sessions','leaves','students','trainers','fees','leads','forms','admissions','mis','certificates','trainer-schedule'];
   // Center/Regional managers are oversight roles: everything the coordinator sees,
   // plus the revenue view. Their data is scoped to their center(s) server-side.
   const managerPages = coordPages.concat(['revenue']);
@@ -8109,8 +8292,682 @@ const pageLoaders = {
   qr: loadQR,
   tickets: loadTickets,
   'email-templates': loadEmailTemplates,
-  sentmails: loadSentMails
+  sentmails: loadSentMails,
+  forms: loadForms
+  // NOTE: 'form-builder' deliberately has NO loader. It is opened with state
+  // already in hand (fbNewForm / fbEditForm), and a loader would refetch and
+  // discard whatever the user has unsaved when showPage runs.
 };
+
+// ===================================================
+// FORM BUILDER — build an enquiry form, publish it, print its QR
+// ===================================================
+// Walk-ins scan the QR at the front desk, fill the form on their own phone, and
+// the answers land in Leads & Enquiries. The builder mirrors the three-pane
+// shape people already know: palette on the left, the form itself in the
+// middle, the selected field's properties on the right.
+//
+// _fbForm holds the WHOLE working document (title, description, fields,
+// settings) and is the single source of truth while editing; the DOM is only
+// ever a rendering of it. Nothing reaches the server until Save/Publish.
+let _fbForm = null;      // the form being edited
+let _fbSel = null;       // id of the selected field
+let _fbDirty = false;    // unsaved changes? (guards navigation away)
+let _fbForms = [];       // the list screen's rows
+let _fbSeq = 0;          // counter for generated field ids
+let _frCurrent = null;   // { form, responses } for the responses modal
+
+// Mirrors requirePerm('create_leads') on POST /forms.
+function canCreateForms() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
+}
+function canEditForms() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_leads)));
+}
+function canDeleteForms() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_leads)));
+}
+
+// Wraps a Lucide-style path set in the same 16px stroked SVG the sidebar uses.
+// Emoji were the obvious shortcut here and the wrong one: they render in the
+// font's own colours (a red calendar, a blue person), which reads as clip-art
+// next to the rest of the ERP. A stroked glyph inherits currentColor instead, so
+// it picks up the hover/selected colour like every other icon in the app.
+function fbSvg(inner, size) {
+  const s = size || 16;
+  return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+       + ' stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
+}
+
+// The palette. `type` matches FIELD_TYPES in backend/routes/forms.js; `map` is
+// the lead column a new field of this type is pre-wired to, so a form built from
+// Name/Phone/Email alone produces a complete lead with no extra configuration.
+// `fg`/`bg` colour each type's icon chip (Typeform/Zoho-style palette) so the
+// panel reads at a glance instead of a wall of identical grey glyphs.
+const FB_PALETTE = [
+  { type:'name',         label:'Name',          map:'name', fg:'#4F46E5', bg:'#EEF2FF',
+    ico:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>' },
+  { type:'text',         label:'Single line',   fg:'#64748B', bg:'#F1F5F9',
+    ico:'<rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 12h5"/>' },
+  { type:'paragraph',    label:'Paragraph',     fg:'#0EA5E9', bg:'#E0F2FE',
+    ico:'<path d="M4 6h16"/><path d="M4 11h16"/><path d="M4 16h10"/>' },
+  { type:'email',        label:'Email',         map:'email', fg:'#E11D48', bg:'#FFE4E6',
+    ico:'<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>' },
+  { type:'phone',        label:'Phone',         map:'phone', fg:'#16A34A', bg:'#DCFCE7',
+    ico:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>' },
+  { type:'parent_phone', label:'Parent number', fg:'#0D9488', bg:'#CCFBF1',
+    ico:'<rect width="14" height="20" x="5" y="2" rx="2.5"/><path d="M12 18h.01"/>' },
+  { type:'number',       label:'Number',        fg:'#D97706', bg:'#FEF3C7',
+    ico:'<path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="m16 3-2 18"/>' },
+  { type:'dropdown',     label:'Dropdown',      opts:true, fg:'#7C3AED', bg:'#EDE9FE',
+    ico:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9 11 3 3 3-3"/>' },
+  { type:'radio',        label:'Single choice', opts:true, fg:'#2563EB', bg:'#DBEAFE',
+    ico:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/>' },
+  { type:'checkbox',     label:'Multi choice',  opts:true, fg:'#059669', bg:'#D1FAE5',
+    ico:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m8.5 12 2.5 2.5 4.5-4.5"/>' },
+  { type:'date',         label:'Date',          fg:'#EA580C', bg:'#FFEDD5',
+    ico:'<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>' },
+  { type:'rating',       label:'Star rating',   fg:'#CA8A04', bg:'#FEF9C3',
+    ico:'<path d="M11.6 3.2a.45.45 0 0 1 .8 0l2.2 4.5a1 1 0 0 0 .76.55l4.97.72a.45.45 0 0 1 .25.77l-3.6 3.5a1 1 0 0 0-.29.89l.85 4.94a.45.45 0 0 1-.66.48l-4.44-2.33a1 1 0 0 0-.94 0L7.06 19.5a.45.45 0 0 1-.66-.48l.85-4.94a1 1 0 0 0-.29-.89l-3.6-3.5a.45.45 0 0 1 .25-.77l4.97-.72a1 1 0 0 0 .76-.55z"/>' },
+  { type:'consent',      label:'Consent box',   fg:'#0891B2', bg:'#CFFAFE',
+    ico:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>' },
+  { type:'heading',      label:'Section title', fg:'#475569', bg:'#F1F5F9',
+    ico:'<path d="M6 12h12"/><path d="M6 20V4"/><path d="M18 20V4"/>' },
+  { type:'hidden',       label:'Hidden field',  fg:'#6B7280', bg:'#F3F4F6',
+    ico:'<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/>' }
+];
+const FB_TYPE = Object.fromEntries(FB_PALETTE.map(p => [p.type, p]));
+
+// Lead columns a field's answer can be written into. Anything left unmapped
+// still reaches the lead as a line in its notes, so this is about tidiness, not
+// about whether the answer survives.
+const FB_LEAD_TARGETS = [
+  { key:'',                      label:'— not mapped (goes to lead notes) —' },
+  { key:'name',                  label:'Lead name' },
+  { key:'phone',                 label:'Phone' },
+  { key:'whatsapp',              label:'WhatsApp' },
+  { key:'email',                 label:'Email' },
+  { key:'course_interest',       label:'Course interested in' },
+  { key:'city_district',         label:'City / District' },
+  { key:'highest_qualification', label:'Highest qualification' },
+  { key:'referred_by',           label:'Referred by' },
+  { key:'training_centre',       label:'Training centre' }
+];
+
+// A brand-new form starts as a working enquiry form rather than a blank page —
+// the fastest correct path for the actual use case (a walk-in at the desk).
+function fbStarterFields() {
+  return [
+    { id:'f1', type:'name',     label:'Full name',            required:true,  map_to:'name',            placeholder:'Your full name' },
+    { id:'f2', type:'phone',    label:'Mobile number',        required:true,  map_to:'phone',           placeholder:'10-digit mobile number' },
+    { id:'f3', type:'email',    label:'Email',                required:false, map_to:'email',           placeholder:'you@example.com' },
+    { id:'f4', type:'dropdown', label:'Course interested in', required:true,  map_to:'course_interest',
+      options:['AI Foundation','AIPE','Python Full Stack','Data Science','Cloud Computing','Other'] },
+    { id:'f5', type:'text',     label:'City',                 required:false, map_to:'city_district' },
+    { id:'f6', type:'paragraph',label:'Anything you would like us to know?', required:false }
+  ];
+}
+
+// ── LIST SCREEN ──────────────────────────────────────────────────────────────
+async function loadForms() {
+  const tbody = document.getElementById('forms-tbody');
+  try {
+    _fbForms = await api('GET', '/forms');
+    const cnt = document.getElementById('forms-count');
+    if (cnt) cnt.textContent = _fbForms.length + (_fbForms.length === 1 ? ' form' : ' forms');
+    if (!_fbForms.length) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:28px">'
+        + 'No forms yet. Click "+ Create Form" to build your first enquiry form.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = _fbForms.map(f => {
+      const inputs = (f.fields || []).filter(x => x.type !== 'heading').length;
+      const live = f.status === 'published';
+      const badge = live
+        ? '<span style="background:#dcfce7;color:#16a34a;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700">Published</span>'
+        : (f.status === 'closed'
+          ? '<span style="background:var(--gray-100);color:var(--gray-500);padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700">Closed</span>'
+          : '<span style="background:#fef3c7;color:#b45309;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700">Draft</span>');
+      const respBtn = f.response_count
+        ? '<button class="btn btn-outline btn-sm" onclick="frOpen(' + f.id + ')">' + f.response_count + '</button>'
+        : '<span style="color:var(--gray-400)">0</span>';
+      return '<tr>'
+        + '<td style="font-weight:600">' + esc(f.title)
+          + (f.description ? '<div style="font-weight:400;font-size:12px;color:var(--gray-500);margin-top:2px">' + esc(f.description.slice(0,90)) + '</div>' : '')
+          + '</td>'
+        + '<td style="text-align:center">' + badge + '</td>'
+        + '<td style="text-align:center">' + inputs + '</td>'
+        + '<td style="text-align:center">' + respBtn + '</td>'
+        + '<td style="font-size:12.5px;color:var(--gray-500)">' + esc(f.updated_at || f.created_at || '—') + '</td>'
+        + '<td style="text-align:right;white-space:nowrap">'
+          + '<button class="btn btn-outline btn-sm fb-ibtn" onclick="fbShowShare(' + f.id + ')">'
+            + fbSvg('<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M16 12h1"/><path d="M12 16v.01"/><path d="M21 21v.01"/>', 13)
+            + ' QR</button> '
+          + '<button class="btn btn-outline btn-sm" onclick="fbEditForm(' + f.id + ')">' + (canEditForms() ? 'Edit' : 'View') + '</button> '
+          + (canDeleteForms() ? '<button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="fbDeleteForm(' + f.id + ')">Delete</button>' : '')
+        + '</td>'
+        + '</tr>';
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px">Failed to load: ' + esc(e.message) + '</td></tr>';
+  }
+}
+
+async function fbDeleteForm(id) {
+  const f = _fbForms.find(x => x.id === id);
+  const warn = (f && f.response_count)
+    ? ' Its ' + f.response_count + ' response(s) will be deleted too — leads already created from them are kept.'
+    : '';
+  if (!(await uiConfirm('Delete "' + (f ? f.title : 'this form') + '"?' + warn, {title:'Delete Form', okText:'Delete', danger:true}))) return;
+  try {
+    await api('DELETE', '/forms/' + id);
+    toast('Form deleted', 'success');
+    loadForms();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+// ── BUILDER ──────────────────────────────────────────────────────────────────
+async function fbNewForm() {
+  if (!canCreateForms()) { toast('Your role cannot create forms', 'error'); return; }
+  try {
+    // Created server-side immediately so the form has a real id and slug — the
+    // QR code and share link exist from the first moment, which is what lets
+    // someone print the QR before finishing the wording.
+    const created = await api('POST', '/forms', {
+      title: 'Walk-in Enquiry Form',
+      description: 'Please fill in your details and our team will get in touch.',
+      fields: fbStarterFields(),
+      settings: { create_lead: true, lead_source: 'walk-in' }
+    });
+    _fbForm = created;
+    _fbSel = null;
+    _fbDirty = false;
+    fbOpenBuilder();
+  } catch (e) { toast('Could not create form: ' + e.message, 'error'); }
+}
+
+async function fbEditForm(id) {
+  try {
+    _fbForm = await api('GET', '/forms/' + id);
+    _fbSel = null;
+    _fbDirty = false;
+    fbOpenBuilder();
+  } catch (e) { toast('Could not open form: ' + e.message, 'error'); }
+}
+
+function fbOpenBuilder() {
+  showPage('form-builder', document.querySelector('.nav-item[data-page="forms"]'));
+  document.getElementById('fb-title').value = _fbForm.title || '';
+  document.getElementById('fb-desc').value = _fbForm.description || '';
+  fbRenderPalette();
+  fbRender();
+}
+
+async function fbBack() {
+  if (_fbDirty && !(await uiConfirm('You have unsaved changes. Leave without saving?', {title:'Unsaved Changes', okText:'Leave', danger:true}))) return;
+  _fbDirty = false;
+  showPage('forms', document.querySelector('.nav-item[data-page="forms"]'));
+}
+
+function fbDirty() { _fbDirty = true; }
+
+function fbTitleChanged() {
+  const v = document.getElementById('fb-title').value;
+  document.getElementById('fb-title-crumb').textContent = v || 'Untitled form';
+  fbDirty();
+}
+
+function fbRenderPalette() {
+  document.getElementById('fb-palette').innerHTML = FB_PALETTE.map(p =>
+    '<button type="button" class="fb-pal-btn" title="Add a ' + p.label.toLowerCase() + ' field"'
+    + ' onclick="fbAddField(\'' + p.type + '\')">'
+    + '<span class="fb-pal-ico" style="background:' + p.bg + ';color:' + p.fg + '">' + fbSvg(p.ico, 17) + '</span><span>' + p.label + '</span></button>'
+  ).join('');
+}
+
+function fbAddField(type) {
+  const def = FB_TYPE[type];
+  const id = 'f' + (Date.now().toString(36)) + (++_fbSeq);
+  const field = {
+    id: id,
+    type: type,
+    label: def.label === 'Single line' ? 'Question' : def.label,
+    placeholder: '',
+    help: '',
+    required: false,
+    options: def.opts ? ['Option 1', 'Option 2'] : [],
+    value: '',
+    map_to: def.map || ''
+  };
+  _fbForm.fields = (_fbForm.fields || []).concat([field]);
+  _fbSel = id;
+  fbDirty();
+  fbRender();
+  // Bring a newly added field into view — with a long form the append happens
+  // off-screen and looks like nothing happened.
+  const el = document.querySelector('.fb-field[data-fid="' + id + '"]');
+  if (el && el.scrollIntoView) el.scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+function fbRender() {
+  const wrap = document.getElementById('fb-fields');
+  const fields = _fbForm.fields || [];
+  document.getElementById('fb-empty').style.display = fields.length ? 'none' : '';
+  document.getElementById('fb-title-crumb').textContent = _fbForm.title || 'Untitled form';
+
+  const published = _fbForm.status === 'published';
+  const badge = document.getElementById('fb-status-badge');
+  badge.textContent = published ? 'Published' : (_fbForm.status === 'closed' ? 'Closed' : 'Draft');
+  badge.style.background = published ? '#dcfce7' : '#fef3c7';
+  badge.style.color = published ? '#16a34a' : '#b45309';
+  document.getElementById('fb-qr-btn').style.display = '';
+  const ICO_EYE = '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.87 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.87 0"/><circle cx="12" cy="12" r="3"/>';
+  document.getElementById('fb-publish-btn').innerHTML =
+    fbSvg(ICO_EYE, 14) + ' ' + (published ? 'Update &amp; keep live' : 'Publish');
+
+  wrap.innerHTML = fields.map((f, i) => fbFieldCard(f, i, fields.length)).join('');
+  fbRenderProps();
+}
+
+function fbFieldCard(f, i, total) {
+  const sel = (_fbSel === f.id) ? ' selected' : '';
+  const ICO_UP   = '<path d="m18 15-6-6-6 6"/>';
+  const ICO_DOWN = '<path d="m6 9 6 6 6-6"/>';
+  const ICO_COPY = '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>';
+  const ICO_DEL  = '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>';
+  const tools = '<div class="fb-field-tools">'
+    + (i > 0 ? '<button class="fb-tool" title="Move up" onclick="event.stopPropagation();fbMove(\'' + f.id + '\',-1)">' + fbSvg(ICO_UP, 13) + '</button>' : '')
+    + (i < total - 1 ? '<button class="fb-tool" title="Move down" onclick="event.stopPropagation();fbMove(\'' + f.id + '\',1)">' + fbSvg(ICO_DOWN, 13) + '</button>' : '')
+    + '<button class="fb-tool" title="Duplicate" onclick="event.stopPropagation();fbDuplicate(\'' + f.id + '\')">' + fbSvg(ICO_COPY, 13) + '</button>'
+    + '<button class="fb-tool danger" title="Delete" onclick="event.stopPropagation();fbRemove(\'' + f.id + '\')">' + fbSvg(ICO_DEL, 13) + '</button>'
+    + '</div>';
+
+  const open = '<div class="fb-field' + sel + '" data-fid="' + f.id + '" onclick="fbSelect(\'' + f.id + '\')">' + tools;
+  const help = f.help ? '<div class="fb-field-help">' + esc(f.help) + '</div>' : '';
+
+  if (f.type === 'heading') {
+    return open + '<div class="fb-heading-block" style="margin-top:0;border-top:none;padding-top:0">' + esc(f.label) + '</div>' + help + '</div>';
+  }
+  if (f.type === 'hidden') {
+    return open + '<div class="fb-field-label">' + esc(f.label)
+      + ' <span style="font-weight:400;color:var(--gray-400);font-size:12px">(hidden — not shown to the person filling the form)</span></div>'
+      + '<div class="fb-mock">' + (f.value ? esc(f.value) : 'no value set') + '</div>' + help + '</div>';
+  }
+
+  const label = '<div class="fb-field-label">' + esc(f.label) + (f.required ? '<span class="fb-req">*</span>' : '') + '</div>';
+  let mock;
+  switch (f.type) {
+    case 'paragraph':
+      mock = '<div class="fb-mock tall">' + esc(f.placeholder || 'Long answer') + '</div>'; break;
+    case 'dropdown':
+      mock = '<div class="fb-mock" style="display:flex;justify-content:space-between;align-items:center">'
+           + '<span>' + esc(f.placeholder || 'Select an option') + '</span>'
+           + fbSvg('<path d="m6 9 6 6 6-6"/>', 14) + '</div>'; break;
+    case 'radio':
+    case 'checkbox':
+      mock = (f.options || []).slice(0, 6).map(o =>
+        '<div class="fb-opt"><span class="fb-box ' + (f.type === 'radio' ? 'round' : 'square') + '"></span>' + esc(o) + '</div>').join('')
+        + ((f.options || []).length > 6 ? '<div class="fb-field-help">+' + (f.options.length - 6) + ' more</div>' : ''); break;
+    case 'rating':
+      mock = '<div style="display:flex;gap:4px;color:var(--gray-300)">'
+           + fbSvg(FB_TYPE.rating.ico, 22).repeat(5) + '</div>'; break;
+    case 'consent':
+      mock = '<div class="fb-opt"><span class="fb-box square"></span>' + esc(f.label) + '</div>'; break;
+    case 'date':
+      mock = '<div class="fb-mock" style="display:flex;justify-content:space-between;align-items:center"><span>dd / mm / yyyy</span>'
+           + fbSvg('<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>', 14) + '</div>'; break;
+    default:
+      mock = '<div class="fb-mock">' + esc(f.placeholder || 'Short answer') + '</div>';
+  }
+  // The consent box renders its own label inside the checkbox row.
+  return open + (f.type === 'consent' ? '' : label) + mock + help + '</div>';
+}
+
+function fbSelect(id) { _fbSel = id; fbRender(); }
+
+function fbMove(id, dir) {
+  const arr = _fbForm.fields;
+  const i = arr.findIndex(f => f.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= arr.length) return;
+  const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+  fbDirty(); fbRender();
+}
+
+function fbDuplicate(id) {
+  const arr = _fbForm.fields;
+  const i = arr.findIndex(f => f.id === id);
+  if (i < 0) return;
+  const copy = JSON.parse(JSON.stringify(arr[i]));
+  copy.id = 'f' + Date.now().toString(36) + (++_fbSeq);
+  // Only one field may own a given lead column, so a copy starts unmapped —
+  // otherwise the duplicate would silently compete for e.g. the phone number.
+  copy.map_to = '';
+  arr.splice(i + 1, 0, copy);
+  _fbSel = copy.id;
+  fbDirty(); fbRender();
+}
+
+function fbRemove(id) {
+  _fbForm.fields = _fbForm.fields.filter(f => f.id !== id);
+  if (_fbSel === id) _fbSel = null;
+  fbDirty(); fbRender();
+}
+
+// ── Properties panel ─────────────────────────────────────────────────────────
+function fbRenderProps() {
+  const box = document.getElementById('fb-props-body');
+  const f = (_fbForm.fields || []).find(x => x.id === _fbSel);
+  if (!f) {
+    box.innerHTML = '<div style="color:var(--gray-400);font-size:13px;padding:8px 0">Select a field to edit its properties.</div>';
+    return;
+  }
+  const def = FB_TYPE[f.type] || {};
+  let html = '<div style="font-size:11.5px;color:var(--gray-500);margin-bottom:10px">'
+    + '<strong style="color:var(--gray-700)">' + esc(def.label || f.type) + '</strong></div>';
+
+  html += '<div class="fb-prop-row"><label>' + (f.type === 'heading' ? 'Section title' : 'Label') + '</label>'
+        + '<input type="text" value="' + esc(f.label) + '" oninput="fbProp(\'label\',this.value)"></div>';
+
+  if (f.type === 'hidden') {
+    html += '<div class="fb-prop-row"><label>Value</label>'
+          + '<input type="text" value="' + esc(f.value || '') + '" oninput="fbProp(\'value\',this.value)" placeholder="e.g. Diwali Campaign"></div>';
+  } else if (!['heading','consent','rating','date','checkbox','radio'].includes(f.type)) {
+    html += '<div class="fb-prop-row"><label>Placeholder</label>'
+          + '<input type="text" value="' + esc(f.placeholder || '') + '" oninput="fbProp(\'placeholder\',this.value)"></div>';
+  } else if (f.type === 'dropdown') {
+    html += '<div class="fb-prop-row"><label>Placeholder</label>'
+          + '<input type="text" value="' + esc(f.placeholder || '') + '" oninput="fbProp(\'placeholder\',this.value)"></div>';
+  }
+
+  html += '<div class="fb-prop-row"><label>Help text</label>'
+        + '<input type="text" value="' + esc(f.help || '') + '" oninput="fbProp(\'help\',this.value)" placeholder="Shown under the field"></div>';
+
+  if (def.opts) {
+    html += '<div class="fb-prop-row"><label>Options</label><div id="fb-opt-list">'
+      + (f.options || []).map((o, i) =>
+          '<div class="fb-opt-row"><input type="text" value="' + esc(o) + '" oninput="fbOptSet(' + i + ',this.value)">'
+          + '<button class="fb-tool danger" onclick="fbOptDel(' + i + ')" title="Remove">&times;</button></div>').join('')
+      + '</div><button class="btn btn-outline btn-sm" style="width:100%;margin-top:4px" onclick="fbOptAdd()">+ Add option</button></div>';
+  }
+
+  if (f.type !== 'heading') {
+    html += '<label class="fb-prop-check" style="margin:14px 0"><input type="checkbox"' + (f.required ? ' checked' : '')
+          + ' onchange="fbProp(\'required\',this.checked)"><span>Required</span></label>';
+    html += '<div class="fb-prop-row"><label>Save answer to lead field</label><select onchange="fbProp(\'map_to\',this.value)">'
+      + FB_LEAD_TARGETS.map(t => '<option value="' + t.key + '"' + ((f.map_to || '') === t.key ? ' selected' : '') + '>' + esc(t.label) + '</option>').join('')
+      + '</select><div style="font-size:11px;color:var(--gray-500);margin-top:5px;line-height:1.45">'
+      + 'Unmapped answers still reach the lead — they are written into its notes.</div></div>';
+  }
+
+  box.innerHTML = html;
+}
+
+// Property edits repaint the CANVAS only. Repainting the panel too would blow
+// away the input the user is typing in and lose their caret position.
+function fbProp(key, value) {
+  const f = (_fbForm.fields || []).find(x => x.id === _fbSel);
+  if (!f) return;
+  f[key] = value;
+  fbDirty();
+  const fields = _fbForm.fields;
+  document.getElementById('fb-fields').innerHTML = fields.map((x, i) => fbFieldCard(x, i, fields.length)).join('');
+}
+
+function fbOptSet(i, v) {
+  const f = (_fbForm.fields || []).find(x => x.id === _fbSel);
+  if (!f) return;
+  f.options[i] = v;
+  fbDirty();
+  const fields = _fbForm.fields;
+  document.getElementById('fb-fields').innerHTML = fields.map((x, k) => fbFieldCard(x, k, fields.length)).join('');
+}
+function fbOptAdd() {
+  const f = (_fbForm.fields || []).find(x => x.id === _fbSel);
+  if (!f) return;
+  f.options = (f.options || []).concat(['Option ' + ((f.options || []).length + 1)]);
+  fbDirty(); fbRender();
+}
+function fbOptDel(i) {
+  const f = (_fbForm.fields || []).find(x => x.id === _fbSel);
+  if (!f) return;
+  f.options.splice(i, 1);
+  fbDirty(); fbRender();
+}
+
+// ── Settings dialog ──────────────────────────────────────────────────────────
+function fbOpenSettings() {
+  const s = _fbForm.settings || {};
+  document.getElementById('fs-thankyou').value = s.thank_you || '';
+  document.getElementById('fs-redirect').value = s.redirect_url || '';
+  document.getElementById('fs-notify').value = s.notify_email || '';
+  document.getElementById('fs-submit-label').value = s.submit_label || 'Submit';
+  document.getElementById('fs-source').value = s.lead_source || 'walk-in';
+  document.getElementById('fs-create-lead').checked = s.create_lead !== false;
+  openModal('modal-form-settings');
+}
+
+function fbSaveSettings() {
+  const redirect = document.getElementById('fs-redirect').value.trim();
+  if (redirect && !/^https?:\/\//i.test(redirect)) {
+    toast('The redirect URL must start with http:// or https://', 'error');
+    return;
+  }
+  _fbForm.settings = {
+    thank_you: document.getElementById('fs-thankyou').value.trim() || 'Thank you! Your response has been recorded.',
+    redirect_url: redirect,
+    notify_email: document.getElementById('fs-notify').value.trim(),
+    submit_label: document.getElementById('fs-submit-label').value.trim() || 'Submit',
+    lead_source: document.getElementById('fs-source').value,
+    create_lead: document.getElementById('fs-create-lead').checked
+  };
+  fbDirty();
+  closeModal('modal-form-settings');
+  toast('Settings applied — save the form to keep them', 'success');
+}
+
+// ── Save / publish ───────────────────────────────────────────────────────────
+async function fbSave(publish) {
+  if (!canEditForms()) { toast('Your role cannot edit forms', 'error'); return; }
+  const title = document.getElementById('fb-title').value.trim();
+  if (!title) { toast('Give the form a title first', 'error'); return; }
+  const inputs = (_fbForm.fields || []).filter(f => f.type !== 'heading');
+  if (publish && !inputs.length) { toast('Add at least one field before publishing', 'error'); return; }
+  // A published form that asks for nothing identifiable produces responses no
+  // one can follow up on — worth stopping at the door, not after the fact.
+  if (publish && !inputs.some(f => ['name','phone','email'].includes(f.map_to))) {
+    if (!(await uiConfirm('No field is mapped to a name, phone or email, so submissions cannot become leads. Publish anyway?',
+        {title:'Publish Form', okText:'Publish anyway'}))) return;
+  }
+
+  const payload = {
+    title: title,
+    description: document.getElementById('fb-desc').value.trim(),
+    fields: _fbForm.fields || [],
+    settings: _fbForm.settings || {},
+    status: publish ? 'published' : (_fbForm.status || 'draft')
+  };
+  try {
+    const saved = await api('PUT', '/forms/' + _fbForm.id, payload);
+    _fbForm = saved;
+    _fbDirty = false;
+    fbRender();
+    toast(publish ? 'Form published — share its QR code' : 'Draft saved', 'success');
+    if (publish) fbOpenShare();
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+
+// ── QR code + share link ─────────────────────────────────────────────────────
+function fbPublicUrl(slug) { return location.origin + '/f/' + slug; }
+
+// From the list screen (no builder state loaded).
+function fbShowShare(id) {
+  const f = _fbForms.find(x => x.id === id);
+  if (!f) return;
+  fbShare(f);
+}
+function fbOpenShare() { if (_fbForm) fbShare(_fbForm); }
+
+function fbShare(form) {
+  const url = fbPublicUrl(form.slug);
+  document.getElementById('fq-title').textContent = form.title;
+  document.getElementById('fq-link').value = url;
+  document.getElementById('fq-draft-warn').style.display = (form.status === 'published') ? 'none' : '';
+  // Reuses the same encoder the attendance QR uses (qrcodegen.js, already loaded).
+  fbDrawQR(url);
+  openModal('modal-form-qr');
+}
+
+// Draws `text` as a real, scannable QR into #fq-canvas. Deliberately separate
+// from drawQRCode() (the attendance one): this canvas is bigger and the image
+// is downloaded and printed, so it renders at device pixel ratio and keeps a
+// full quiet zone — a QR pasted at a desk gets scanned from an angle in bad
+// light, and skimping on either is what makes that fail.
+function fbDrawQR(text) {
+  const canvas = document.getElementById('fq-canvas');
+  if (!canvas) return;
+  const cssSize = 260;
+  const scale = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
+  canvas.width = cssSize * scale;
+  canvas.height = cssSize * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (typeof qrcodegen === 'undefined') {
+    ctx.fillStyle = '#000';
+    ctx.font = (12 * scale) + 'px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('QR unavailable — use the link below', canvas.width / 2, canvas.height / 2);
+    ctx.textAlign = 'start';
+    return;
+  }
+  // MEDIUM ECC: a printed sheet picks up smudges and creases, and the extra
+  // redundancy costs only a slightly denser grid at this size.
+  const qr = qrcodegen.QrCode.encodeText(String(text), qrcodegen.QrCode.Ecc.MEDIUM);
+  const border = 4;
+  const n = qr.size + border * 2;
+  const cell = canvas.width / n;
+  ctx.fillStyle = '#000';
+  for (let y = 0; y < qr.size; y++) {
+    for (let x = 0; x < qr.size; x++) {
+      if (!qr.getModule(x, y)) continue;
+      const px = Math.floor((x + border) * cell);
+      const py = Math.floor((y + border) * cell);
+      ctx.fillRect(px, py, Math.ceil((x + border + 1) * cell) - px, Math.ceil((y + border + 1) * cell) - py);
+    }
+  }
+}
+
+function fbCopyLink() {
+  const el = document.getElementById('fq-link');
+  el.select();
+  const done = () => toast('Link copied', 'success');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(el.value).then(done, () => { document.execCommand('copy'); done(); });
+  } else { document.execCommand('copy'); done(); }
+}
+
+function fbDownloadQR() {
+  const canvas = document.getElementById('fq-canvas');
+  const name = (document.getElementById('fq-title').textContent || 'form')
+    .replace(/[^a-z0-9]+/gi, '-').toLowerCase().replace(/^-|-$/g, '');
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'qr-' + (name || 'form') + '.png';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+function fbPrintQR() {
+  document.body.classList.add('printing-qr');
+  const cleanup = () => { document.body.classList.remove('printing-qr'); window.removeEventListener('afterprint', cleanup); };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  // Safari never fires afterprint reliably; make sure the class cannot stick.
+  setTimeout(cleanup, 2000);
+}
+
+// ── Responses ────────────────────────────────────────────────────────────────
+async function frOpen(formId) {
+  openModal('modal-form-responses');
+  const body = document.getElementById('fr-body');
+  body.innerHTML = '<div style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</div>';
+  try {
+    _frCurrent = await api('GET', '/forms/' + formId + '/responses');
+    document.getElementById('fr-title').textContent = 'Responses — ' + _frCurrent.form.title;
+    frRender();
+  } catch (e) {
+    body.innerHTML = '<div style="text-align:center;color:var(--danger);padding:20px">' + esc(e.message) + '</div>';
+  }
+}
+
+function frRender() {
+  const body = document.getElementById('fr-body');
+  const rows = _frCurrent.responses || [];
+  if (!rows.length) {
+    body.innerHTML = '<div style="text-align:center;color:var(--gray-400);padding:28px">No responses yet.</div>';
+    return;
+  }
+  // Columns come from the CURRENT form so the table stays readable, but each
+  // response is looked up by field id — an answer to a field that has since
+  // been deleted simply has no column, and is still in the CSV export.
+  const cols = (_frCurrent.form.fields || []).filter(f => f.type !== 'heading').slice(0, 8);
+  body.innerHTML = '<div class="table-wrap"><table><thead><tr>'
+    + '<th style="white-space:nowrap">Submitted</th>'
+    + cols.map(c => '<th>' + esc(c.label) + '</th>').join('')
+    + '<th style="text-align:right">Lead</th></tr></thead><tbody>'
+    + rows.map(r => {
+        const byId = {};
+        (r.data || []).forEach(a => { byId[a.id] = a.value; });
+        const lead = r.lead_id
+          ? '<span style="color:var(--success);font-weight:600">#' + r.lead_id + '</span>'
+          : (canCreateForms()
+            ? '<button class="btn btn-outline btn-sm" onclick="frConvert(' + r.id + ')">Create lead</button>'
+            : '<span style="color:var(--gray-400)">—</span>');
+        return '<tr><td style="font-size:12.5px;color:var(--gray-500);white-space:nowrap">' + esc(r.submitted_at || '') + '</td>'
+          + cols.map(c => '<td>' + (byId[c.id] ? esc(byId[c.id]) : '<span style="color:var(--gray-300)">—</span>') + '</td>').join('')
+          + '<td style="text-align:right;white-space:nowrap">' + lead + '</td></tr>';
+      }).join('')
+    + '</tbody></table></div>';
+}
+
+async function frConvert(responseId) {
+  try {
+    const r = await api('POST', '/forms/' + _frCurrent.form.id + '/responses/' + responseId + '/convert');
+    toast('Lead #' + r.lead_id + ' created', 'success');
+    const row = (_frCurrent.responses || []).find(x => x.id === responseId);
+    if (row) row.lead_id = r.lead_id;
+    frRender();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+function frExportCsv() {
+  if (!_frCurrent || !(_frCurrent.responses || []).length) { toast('Nothing to export', 'error'); return; }
+  // Export EVERY field ever answered, not just the current form's columns, so a
+  // field deleted after collection still leaves its answers in the file.
+  const keys = [];
+  const labels = {};
+  (_frCurrent.form.fields || []).filter(f => f.type !== 'heading').forEach(f => { keys.push(f.id); labels[f.id] = f.label; });
+  _frCurrent.responses.forEach(r => (r.data || []).forEach(a => {
+    if (!keys.includes(a.id)) { keys.push(a.id); labels[a.id] = a.label; }
+  }));
+
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Submitted', ...keys.map(k => labels[k]), 'Lead ID'].map(q).join(',')];
+  _frCurrent.responses.forEach(r => {
+    const byId = {};
+    (r.data || []).forEach(a => { byId[a.id] = a.value; });
+    lines.push([r.submitted_at || '', ...keys.map(k => byId[k] || ''), r.lead_id || ''].map(q).join(','));
+  });
+
+  // BOM so Excel opens the file as UTF-8 rather than mangling names.
+  const blob = new Blob(['﻿' + lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'form-responses-' + _frCurrent.form.slug + '.csv';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 // ===================================================
 // SENT MAILS — admin audit view of every dispatched email

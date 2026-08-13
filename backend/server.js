@@ -97,6 +97,7 @@ app.use('/api/assessments',  require('./routes/assessments'));
 app.use('/api/certificates', require('./routes/certificates'));
 app.use('/api/enquiry',      require('./routes/enquiry')); // public website enquiry form (no auth)
 app.use('/api/leads',        require('./routes/leads'));
+app.use('/api/forms',        require('./routes/forms')); // form builder (staff) + public fill/submit under /public
 app.use('/api/track',        require('./routes/track')); // public email open/click tracking (UUID only)
 app.use('/api/reports',      require('./routes/reports'));
 app.use('/api/trainers',     require('./routes/trainers'));
@@ -277,6 +278,15 @@ Object.entries(marketingPages).forEach(([route, file]) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(LEGACY_DIR, file));
   });
+});
+
+// Built forms, opened by scanning their QR code: /f/<slug>. Its own page rather
+// than a route inside the SPA shell, because a walk-in must reach it with no
+// login, no session and no 1.3 MB app download — form.html fetches only
+// /api/forms/public/<slug> and posts back to it.
+app.get('/f/:slug', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(LEGACY_DIR, 'form.html'));
 });
 // ── END marketing pages ───────────────────────────────────────────────────────
 

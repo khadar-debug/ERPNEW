@@ -900,6 +900,40 @@ async function initDb() {
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
       updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
+    // Form Builder (Leads -> Forms). A form is one row: `fields` is the JSON the
+    // builder produced, `settings` the JSON its Settings dialog produced. Keeping
+    // both as JSON rather than child tables is deliberate — a form's shape is
+    // edited as a whole document, never field-by-field, and a response must be
+    // readable years later against the shape it was actually filled against.
+    // `slug` is what the printed QR code encodes (/f/<slug>), so it can never be
+    // reused or reassigned; status stays 'draft' until someone publishes.
+    `CREATE TABLE IF NOT EXISTS forms (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      fields TEXT NOT NULL DEFAULT '[]',
+      settings TEXT,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      published_at TEXT
+    )`,
+    // One row per submission. `data` snapshots each answer WITH its label and
+    // type, so editing or deleting a field later never rewrites history.
+    // lead_id links to the leads row it produced (NULL when the form has
+    // auto-create switched off, or when nothing identifiable was filled in).
+    `CREATE TABLE IF NOT EXISTS form_responses (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      form_id INTEGER NOT NULL REFERENCES forms(id),
+      data TEXT NOT NULL,
+      lead_id INTEGER REFERENCES leads(id),
+      source TEXT,
+      ip TEXT,
+      submitted_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_form_responses_form ON form_responses(form_id)",
     // Invoice revisions coexist under the SAME number (Rev 1 -> Rev 2, old marked VOID),
     // so uniqueness must be per (invoice_number, revision) — NOT invoice_number alone.
     // Runs last so the invoices table + revision column definitely exist first.
