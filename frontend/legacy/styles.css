@@ -475,3 +475,115 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
   #receipt-print-area, #receipt-print-area * { visibility: visible; }
   #receipt-print-area { position: fixed; top: 0; left: 0; width: 100%; }
 }
+
+/* ─── FORM BUILDER ────────────────────────────────────────────────────────────
+   Three columns: field palette | canvas | properties. The canvas is the only
+   one that grows, so a long form scrolls the page while both side panels stay
+   put (position:sticky) — the same shape the Zoho-style builder screens use. */
+.fb-grid {
+  display: grid; grid-template-columns: 232px minmax(0, 1fr) 268px;
+  gap: 16px; align-items: start;
+}
+.fb-palette, .fb-props { position: sticky; top: calc(var(--topbar-h) + 16px); padding: 14px; }
+.fb-canvas { padding: 26px 28px; min-height: 420px; }
+.fb-side-title {
+  font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--gray-500); font-weight: 700; margin-bottom: 12px;
+}
+.fb-pal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fb-pal-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; padding: 11px 4px; border: 1px solid var(--gray-200); border-radius: 8px;
+  background: #fff; cursor: pointer; font-size: 11.5px; font-weight: 600;
+  color: var(--gray-700); text-align: center; line-height: 1.25; transition: .12s;
+}
+.fb-pal-btn:hover { border-color: var(--primary); color: var(--primary); background: #f5f3ff; }
+/* Each field type gets a soft-tinted icon chip (colours set inline from
+   FB_PALETTE) so the panel scans like a professional form builder. */
+.fb-pal-btn .fb-pal-ico {
+  display: flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 9px; transition: transform .12s;
+}
+.fb-pal-btn:hover .fb-pal-ico { transform: scale(1.08); }
+/* Any button whose label is "<icon> Text" — keeps the two optically centred
+   instead of the icon riding on the text baseline. */
+.fb-ibtn { display: inline-flex; align-items: center; gap: 6px; }
+.fb-ibtn svg { flex-shrink: 0 }
+
+.fb-title-input {
+  width: 100%; border: none; outline: none; font-size: 24px; font-weight: 700;
+  color: var(--gray-900); padding: 2px 0; font-family: inherit;
+}
+.fb-desc-input {
+  width: 100%; border: none; outline: none; font-size: 14px; color: var(--gray-500);
+  padding: 4px 0 2px; font-family: inherit; resize: none; min-height: 26px;
+}
+.fb-title-input:focus, .fb-desc-input:focus { border-bottom: 1px solid var(--primary); }
+.fb-empty {
+  border: 2px dashed var(--gray-200); border-radius: 10px; padding: 44px 20px;
+  text-align: center; color: var(--gray-400); font-size: 13.5px; margin-top: 18px;
+}
+
+.fb-field {
+  border: 1px solid transparent; border-radius: 10px; padding: 12px 14px;
+  margin-top: 10px; cursor: pointer; position: relative; transition: .12s;
+}
+.fb-field:hover { border-color: var(--gray-200); background: var(--gray-50); }
+.fb-field.selected { border-color: var(--primary); background: #f5f3ff; }
+.fb-field-label { font-size: 13.5px; font-weight: 600; color: var(--gray-800); margin-bottom: 6px; }
+.fb-field-label .fb-req { color: var(--danger); margin-left: 2px; }
+.fb-field-help { font-size: 12px; color: var(--gray-500); margin-top: 5px; }
+/* The canvas shows a non-interactive likeness of each control — clicking the
+   field must select it for editing, never type into a preview. */
+.fb-field .fb-mock {
+  border: 1px solid var(--gray-200); border-radius: 7px; padding: 8px 11px;
+  background: #fff; font-size: 13px; color: var(--gray-400); pointer-events: none;
+}
+.fb-field .fb-mock.tall { min-height: 58px; }
+.fb-field .fb-opt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--gray-600); padding: 3px 0; }
+.fb-field .fb-opt .fb-box { width: 14px; height: 14px; border: 1.5px solid var(--gray-300); flex-shrink: 0; }
+.fb-field .fb-opt .fb-box.round { border-radius: 50%; }
+.fb-field .fb-opt .fb-box.square { border-radius: 3px; }
+.fb-field-tools { position: absolute; top: 8px; right: 8px; display: none; gap: 3px; }
+.fb-field:hover .fb-field-tools, .fb-field.selected .fb-field-tools { display: flex; }
+.fb-tool {
+  width: 24px; height: 24px; border: 1px solid var(--gray-200); background: #fff;
+  border-radius: 5px; cursor: pointer; font-size: 12px; line-height: 1;
+  color: var(--gray-500); display: flex; align-items: center; justify-content: center;
+}
+.fb-tool:hover { border-color: var(--primary); color: var(--primary); }
+.fb-tool.danger:hover { border-color: var(--danger); color: var(--danger); }
+.fb-tool svg { display: block }
+/* The dropdown/date previews put a chevron or calendar at the right-hand edge;
+   it must read as part of the mock control, not as an active affordance. */
+.fb-field .fb-mock svg { color: var(--gray-400) }
+.fb-heading-block {
+  font-size: 16px; font-weight: 700; color: var(--gray-800);
+  border-top: 1px solid var(--gray-200); padding-top: 14px; margin-top: 16px;
+}
+
+.fb-prop-row { margin-bottom: 12px; }
+.fb-prop-row label { display: block; font-size: 11.5px; font-weight: 600; color: var(--gray-600); margin-bottom: 4px; }
+.fb-prop-row input[type=text], .fb-prop-row select, .fb-prop-row textarea {
+  width: 100%; padding: 7px 9px; border: 1px solid var(--gray-200); border-radius: 6px;
+  font-size: 12.5px; font-family: inherit; color: var(--gray-800); outline: none;
+}
+.fb-prop-row input:focus, .fb-prop-row select:focus, .fb-prop-row textarea:focus { border-color: var(--primary); }
+.fb-prop-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
+.fb-opt-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.fb-opt-row input { flex: 1; }
+
+@media (max-width: 1100px) {
+  .fb-grid { grid-template-columns: 1fr; }
+  .fb-palette, .fb-props { position: static; }
+  .fb-pal-grid { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* Print only the QR card, so "Print" produces a sheet for the front desk
+   rather than the whole ERP behind the modal. */
+@media print {
+  body.printing-qr * { visibility: hidden; }
+  body.printing-qr #modal-form-qr, body.printing-qr #modal-form-qr * { visibility: visible; }
+  body.printing-qr #modal-form-qr .modal-footer, body.printing-qr #modal-form-qr .modal-close { display: none; }
+  body.printing-qr #modal-form-qr { position: fixed; inset: 0; background: #fff; }
+}

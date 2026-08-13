@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Enquiry Form — Rooman</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.png" type="image/png">
+<style>
+  /* Self-contained on purpose. This page is opened by a walk-in scanning a QR
+     code at the front desk — usually on mobile data, often on an old phone — so
+     it loads no framework, no font file and no shared stylesheet. */
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --violet:#6d5bd0; --violet-dark:#5847bd; --ink:#111827; --muted:#6b7280;
+    --line:#e5e7eb; --bg:#f6f5fb; --danger:#dc2626; --ok:#16a34a;
+  }
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);line-height:1.5;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:640px;margin:0 auto;padding:20px 16px 56px}
+  .brand{display:flex;justify-content:center;padding:20px 0 16px}
+  .brand img{height:34px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:26px 22px;
+        box-shadow:0 1px 3px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.04)}
+  h1{font-size:24px;line-height:1.25;letter-spacing:-.01em}
+  .desc{color:var(--muted);margin-top:8px;font-size:15px;white-space:pre-wrap}
+  .fields{margin-top:24px;display:flex;flex-direction:column;gap:20px}
+  .field label.lbl{display:block;font-size:14px;font-weight:600;margin-bottom:7px}
+  .req{color:var(--danger);margin-left:2px}
+  .help{font-size:12.5px;color:var(--muted);margin-top:6px}
+  input[type=text],input[type=email],input[type=tel],input[type=number],input[type=date],select,textarea{
+    width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;font-size:16px;
+    font-family:inherit;color:var(--ink);background:#fff;outline:none;transition:border-color .15s,box-shadow .15s}
+  input:focus,select:focus,textarea:focus{border-color:var(--violet);box-shadow:0 0 0 3px rgba(109,91,208,.14)}
+  textarea{min-height:104px;resize:vertical}
+  select{appearance:none;background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b7280' stroke-width='2'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+          background-repeat:no-repeat;background-position:right 12px center;padding-right:34px}
+  .choice{display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:1px solid var(--line);
+          border-radius:10px;cursor:pointer;font-size:15px;margin-bottom:8px;transition:border-color .15s,background .15s}
+  .choice:last-child{margin-bottom:0}
+  .choice:hover{border-color:#c7bff0;background:#faf9ff}
+  .choice input{width:18px;height:18px;margin-top:1px;accent-color:var(--violet);flex-shrink:0}
+  .heading{font-size:17px;font-weight:700;padding-top:8px;border-top:1px solid var(--line);padding-top:20px}
+  .heading .help{margin-top:4px}
+  .stars{display:flex;gap:6px}
+  .star{font-size:30px;line-height:1;color:#d5d3e0;cursor:pointer;background:none;border:none;padding:0;transition:color .1s}
+  .star.on{color:#f59e0b}
+  button.submit{width:100%;margin-top:26px;padding:13px 18px;font-size:16px;font-weight:600;color:#fff;
+    background:var(--violet);border:none;border-radius:10px;cursor:pointer;transition:background .15s}
+  button.submit:hover{background:var(--violet-dark)}
+  button.submit:disabled{opacity:.6;cursor:not-allowed}
+  .err{margin-top:16px;padding:11px 14px;background:#fef2f2;border:1px solid #fecaca;color:var(--danger);
+       border-radius:10px;font-size:14px;display:none}
+  .state{text-align:center;padding:44px 20px;color:var(--muted)}
+  .tick{width:60px;height:60px;border-radius:50%;background:#dcfce7;color:var(--ok);display:flex;
+        align-items:center;justify-content:center;font-size:32px;margin:0 auto 18px}
+  .state h2{font-size:21px;color:var(--ink);margin-bottom:8px}
+  .foot{text-align:center;font-size:12.5px;color:var(--muted);margin-top:20px}
+  @media(max-width:480px){.card{padding:22px 18px;border-radius:14px}h1{font-size:21px}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="brand"><img src="/logo.png" alt="Rooman" onerror="this.style.display='none'"></div>
+  <div class="card" id="card">
+    <div class="state">Loading&hellip;</div>
+  </div>
+  <div class="foot">Powered by Rooman Technologies</div>
+</div>
+
+<script>
+// The slug is the last path segment of /f/<slug>. Everything else on this page
+// is driven by GET /api/forms/public/<slug>.
+var SLUG = decodeURIComponent((location.pathname.split('/').filter(Boolean).pop() || ''));
+var SRC  = new URLSearchParams(location.search).get('src') || 'link';
+var FORM = null;
+var card = document.getElementById('card');
+
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+function state(html){ card.innerHTML = '<div class="state">' + html + '</div>'; }
+
+function fieldHtml(f){
+  var id = 'fld_' + f.id;
+  var req = f.required ? '<span class="req">*</span>' : '';
+  var lbl = '<label class="lbl" for="' + id + '">' + esc(f.label) + req + '</label>';
+  var help = f.help ? '<div class="help">' + esc(f.help) + '</div>' : '';
+  var ph = f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '';
+  var body = '';
+
+  switch(f.type){
+    case 'heading':
+      return '<div class="field heading" data-id="' + esc(f.id) + '">' + esc(f.label) + help + '</div>';
+    case 'hidden':
+      // Value is supplied by the server on submit; nothing is rendered.
+      return '';
+    case 'paragraph':
+      body = '<textarea id="' + id + '"' + ph + '></textarea>'; break;
+    case 'email':
+      body = '<input type="email" id="' + id + '"' + ph + ' autocomplete="email">'; break;
+    case 'phone': case 'parent_phone':
+      body = '<input type="tel" id="' + id + '"' + ph + ' inputmode="numeric" autocomplete="tel">'; break;
+    case 'number':
+      body = '<input type="number" id="' + id + '"' + ph + '>'; break;
+    case 'date':
+      body = '<input type="date" id="' + id + '">'; break;
+    case 'name':
+      body = '<input type="text" id="' + id + '"' + ph + ' autocomplete="name">'; break;
+    case 'dropdown':
+      body = '<select id="' + id + '"><option value="">' + esc(f.placeholder || 'Select an option') + '</option>'
+           + (f.options||[]).map(function(o){return '<option value="' + esc(o) + '">' + esc(o) + '</option>';}).join('')
+           + '</select>'; break;
+    case 'radio':
+      body = (f.options||[]).map(function(o,i){
+        return '<label class="choice"><input type="radio" name="' + id + '" value="' + esc(o) + '">'
+             + '<span>' + esc(o) + '</span></label>';
+      }).join(''); break;
+    case 'checkbox':
+      body = (f.options||[]).map(function(o){
+        return '<label class="choice"><input type="checkbox" name="' + id + '" value="' + esc(o) + '">'
+             + '<span>' + esc(o) + '</span></label>';
+      }).join(''); break;
+    case 'consent':
+      return '<div class="field" data-id="' + esc(f.id) + '">'
+           + '<label class="choice"><input type="checkbox" id="' + id + '">'
+           + '<span>' + esc(f.label) + req + '</span></label>' + help + '</div>';
+    case 'rating':
+      body = '<div class="stars" id="' + id + '" data-value="0">'
+           + [1,2,3,4,5].map(function(n){
+               return '<button type="button" class="star" data-n="' + n + '" aria-label="' + n + ' star">&#9733;</button>';
+             }).join('') + '</div>'; break;
+    default:
+      body = '<input type="text" id="' + id + '"' + ph + '>';
+  }
+  return '<div class="field" data-id="' + esc(f.id) + '">' + lbl + body + help + '</div>';
+}
+
+function render(){
+  card.innerHTML =
+      '<h1>' + esc(FORM.title) + '</h1>'
+    + (FORM.description ? '<div class="desc">' + esc(FORM.description) + '</div>' : '')
+    + '<div class="fields">' + FORM.fields.map(fieldHtml).join('') + '</div>'
+    + '<div class="err" id="err"></div>'
+    + '<button class="submit" id="btn" type="button">' + esc(FORM.submit_label || 'Submit') + '</button>';
+
+  // Star ratings are the one control with no native element behind it.
+  Array.prototype.forEach.call(card.querySelectorAll('.stars'), function(box){
+    box.addEventListener('click', function(e){
+      var b = e.target.closest('.star'); if(!b) return;
+      var n = Number(b.dataset.n);
+      box.dataset.value = String(n);
+      Array.prototype.forEach.call(box.querySelectorAll('.star'), function(s){
+        s.classList.toggle('on', Number(s.dataset.n) <= n);
+      });
+    });
+  });
+
+  document.getElementById('btn').addEventListener('click', submit);
+}
+
+function readAnswers(){
+  var out = {};
+  FORM.fields.forEach(function(f){
+    if(f.type === 'heading' || f.type === 'hidden') return;
+    var id = 'fld_' + f.id;
+    if(f.type === 'radio'){
+      var r = card.querySelector('input[name="' + id + '"]:checked');
+      out[f.id] = r ? r.value : '';
+    } else if(f.type === 'checkbox'){
+      out[f.id] = Array.prototype.map.call(
+        card.querySelectorAll('input[name="' + id + '"]:checked'), function(c){ return c.value; });
+    } else if(f.type === 'consent'){
+      var c = document.getElementById(id);
+      out[f.id] = (c && c.checked) ? 'Yes' : '';
+    } else if(f.type === 'rating'){
+      var box = document.getElementById(id);
+      var v = box ? Number(box.dataset.value) : 0;
+      out[f.id] = v ? String(v) : '';
+    } else {
+      var el = document.getElementById(id);
+      out[f.id] = el ? el.value : '';
+    }
+  });
+  return out;
+}
+
+// Validate here as well as on the server: at the front desk, a round-trip on a
+// weak signal to be told "name is required" is a person walking away.
+function firstMissing(answers){
+  for(var i=0;i<FORM.fields.length;i++){
+    var f = FORM.fields[i];
+    if(!f.required || f.type === 'heading' || f.type === 'hidden') continue;
+    var v = answers[f.id];
+    var empty = Array.isArray(v) ? v.length === 0 : !String(v||'').trim();
+    if(empty) return f;
+  }
+  return null;
+}
+
+async function submit(){
+  var btn = document.getElementById('btn');
+  var errBox = document.getElementById('err');
+  errBox.style.display = 'none';
+
+  var answers = readAnswers();
+  var miss = firstMissing(answers);
+  if(miss){
+    errBox.textContent = 'Please fill in "' + miss.label + '".';
+    errBox.style.display = 'block';
+    var el = document.getElementById('fld_' + miss.id) || card.querySelector('[data-id="' + miss.id + '"]');
+    if(el && el.scrollIntoView) el.scrollIntoView({behavior:'smooth', block:'center'});
+    if(el && el.focus) el.focus();
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Submitting…';
+  try{
+    var r = await fetch('/api/forms/public/' + encodeURIComponent(SLUG), {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ answers: answers, src: SRC })
+    });
+    var data = await r.json().catch(function(){ return {}; });
+    if(!r.ok) throw new Error(data.error || 'Could not submit. Please try again.');
+
+    state('<div class="tick">&#10003;</div><h2>Thank you!</h2><div>' + esc(data.message || '') + '</div>');
+    if(data.redirect_url) setTimeout(function(){ location.href = data.redirect_url; }, 1800);
+  }catch(e){
+    errBox.textContent = e.message;
+    errBox.style.display = 'block';
+    btn.disabled = false;
+    btn.textContent = FORM.submit_label || 'Submit';
+  }
+}
+
+(async function(){
+  if(!SLUG){ state('<h2>Form not found</h2><div>This link is incomplete.</div>'); return; }
+  try{
+    var r = await fetch('/api/forms/public/' + encodeURIComponent(SLUG));
+    if(!r.ok){
+      state('<h2>Form unavailable</h2><div>This form is not published, or the link has expired. Please ask the front desk for the current one.</div>');
+      return;
+    }
+    FORM = await r.json();
+    document.title = FORM.title + ' — Rooman';
+    render();
+  }catch(e){
+    state('<h2>Could not load the form</h2><div>Please check your connection and try again.</div>');
+  }
+})();
+</script>
+</body>
+</html>
