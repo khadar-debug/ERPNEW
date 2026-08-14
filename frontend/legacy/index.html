@@ -7164,6 +7164,28 @@ let currentUser = JSON.parse(localStorage.getItem('erp_user') || 'null');
   }
 })();
 
+// ── Auto-refresh after writes ────────────────────────────────────────────────
+// Every successful POST/PUT/DELETE/PATCH re-runs the ACTIVE page's loader, so
+// whatever the user just did shows up immediately without a manual refresh.
+// Debounced (400ms) so bulk operations trigger one reload, not one per call.
+// Excluded: the form builder (holds unsaved work in memory — a refetch would
+// discard it) and the QR page (its loader restarts the camera).
+let _pageRefreshTimer = null;
+function _scheduleActivePageRefresh(path) {
+  if (/^\/auth\//.test(path)) return;                       // login/refresh aren't data changes
+  if (_pageRefreshTimer) clearTimeout(_pageRefreshTimer);
+  _pageRefreshTimer = setTimeout(function() {
+    _pageRefreshTimer = null;
+    try {
+      const active = document.querySelector('.page.active');
+      if (!active) return;
+      const page = active.id.replace(/^page-/, '');
+      if (page === 'form-builder' || page === 'qr') return;
+      if (typeof pageLoaders !== 'undefined' && typeof pageLoaders[page] === 'function') pageLoaders[page]();
+    } catch (e) { /* a refresh hiccup must never break the action that triggered it */ }
+  }, 400);
+}
+
 async function api(method, path, body) {
   const opts = { method, headers: { 'Content-Type': 'application/json' } };
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
@@ -7202,6 +7224,8 @@ async function api(method, path, body) {
     err.status = r.status;   // so callers can tell "denied" (403) from "broken" (5xx)
     throw err;
   }
+  // A write went through — refresh the page the user is looking at so the change shows.
+  if (method && method.toUpperCase() !== 'GET') _scheduleActivePageRefresh(path);
   return r.json();
 }
 
