@@ -10395,7 +10395,10 @@ async function persistBatchFromForm() {
   try {
     if (editId) {
       await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, mode, module_ids: batchCoverModuleIdsForSave() });
-      await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode }).catch(e => toast('Module assignments not saved: ' + e.message, 'error'));
+      const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
+      if (mtRes && mtRes.sessions_moved > 0) {
+        toast(mtRes.sessions_moved + ' remaining session(s) moved to the new trainer', 'success');
+      }
       return { id: parseInt(editId), created: false, name, total_sessions };
     } else {
       const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, module_ids: batchCoverModuleIdsForSave() });
