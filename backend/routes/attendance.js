@@ -81,10 +81,6 @@ router.post('/qr-verify', async (req, res) => {
     // marked_by references users(id) — resolve the student's user account
     const stuRow = await db.prepare('SELECT s.user_id, u.name, u.email FROM students s JOIN users u ON s.user_id=u.id WHERE s.id=?').get(student_id);
     await db.prepare('INSERT INTO attendance (session_id,student_id,batch_id,status,mode,marked_by) VALUES (?,?,?,?,?,?)').run(payload.session_id, student_id, session.batch_id, 'present', 'qr', (stuRow && stuRow.user_id) || (req.user && req.user.id) || null);
-    // QR check-in proves the class is running — mark the session completed, same as
-    // the manual /bulk path does. Without this, QR-attended sessions stayed
-    // 'scheduled' forever (still deletable, wrong completion counts).
-    await db.prepare("UPDATE sessions SET status='completed' WHERE id=? AND status='scheduled'").run(payload.session_id);
     if (stuRow) {
       const batch = await db.prepare('SELECT name as batch_name FROM batches WHERE id=?').get(session.batch_id);
       notify.notifySessionPresent({ studentName: stuRow.name, studentEmail: stuRow.email || '', batchName: batch ? batch.batch_name : '', sessionNumber: session.session_number, date: session.date }).catch(() => {});
@@ -166,9 +162,6 @@ router.post('/code-checkin', async (req, res) => {
     if (existing) return res.json({ message: 'Already marked present', already: true, session_number: session.session_number, batch: session.batch_name, date: session.date });
     // marked_by references users(id) — use the logged-in user's id, not the students-table id
     await db.prepare('INSERT INTO attendance (session_id, student_id, batch_id, status, mode, marked_by) VALUES (?,?,?,?,?,?)').run(session.id, student.id, session.batch_id, 'present', 'qr', req.user.id);
-    // Same as the QR-verify path: a check-in means the class is running, so the
-    // session counts as completed (manual /bulk marking already does this).
-    await db.prepare("UPDATE sessions SET status='completed' WHERE id=? AND status='scheduled'").run(session.id);
     notify.notifySessionPresent({ studentName: req.user.name, studentEmail: req.user.email, batchName: session.batch_name, sessionNumber: session.session_number, date: session.date }).catch(() => {});
     res.json({ message: 'Attendance marked successfully', session_number: session.session_number, batch: session.batch_name, date: session.date });
   } catch (e) { res.status(500).json({ error: e.message }); }
