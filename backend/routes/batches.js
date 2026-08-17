@@ -302,6 +302,35 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── POST /batches/:id/transfer-sessions ──────────────────────────────────────
+// Mid-batch faculty change (e.g. Prashanthi → Masood on AF-2026-006): moves the
+// batch's REMAINING (status='scheduled') sessions to another trainer, so the new
+// trainer sees them on their schedule and can mark attendance from here on.
+// Completed sessions keep their original trainer — history stays intact — and
+// the batch ID never changes. Optional from_trainer_id limits the move to one
+// trainer's sessions (multi-trainer batches transfer one trainer at a time);
+// from_trainer_id='none' targets sessions with no trainer assigned.
+// Gated on "Edit Batches" (manage_batches) — the same permission that allows
+// changing the batch's trainers in the first place.
+router.post('/:id/transfer-sessions', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const { to_trainer_id, from_trainer_id } = req.body || {};
+    if (!to_trainer_id) return res.status(400).json({ error: 'to_trainer_id is required' });
+    const batch = await db.prepare('SELECT id, name FROM batches WHERE id=?').get(req.params.id);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    const t = await db.prepare('SELECT t.id, u.name FROM trainers t LEFT JOIN users u ON t.user_id=u.id WHERE t.id=?').get(to_trainer_id);
+    if (!t) return res.status(404).json({ error: 'Trainer not found' });
+    let q = "UPDATE sessions SET trainer_id=? WHERE batch_id=? AND status='scheduled' AND trainer_id IS DISTINCT FROM ?";
+    const params = [to_trainer_id, req.params.id, to_trainer_id];
+    if (from_trainer_id === 'none') { q += ' AND trainer_id IS NULL'; }
+    else if (from_trainer_id) { q += ' AND trainer_id=?'; params.push(from_trainer_id); }
+    const r = await db.prepare(q).run(...params);
+    const n = (r && r.changes) || 0;
+    res.json({ transferred: n, trainer_name: t.name || ('trainer #' + to_trainer_id),
+      message: n + ' remaining session' + (n === 1 ? '' : 's') + ' transferred to ' + (t.name || 'the selected trainer') });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.post('/',
   // Creating a batch is governed by the matrix's "Add Batches" checkbox
   // (create_batches), not "Edit Batches" — so unticking Add actually blocks
