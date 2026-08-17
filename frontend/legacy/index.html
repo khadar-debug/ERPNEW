@@ -3409,8 +3409,29 @@
       <input type="hidden" id="nb-time-slot"><input type="hidden" id="nb-time-start"><input type="hidden" id="nb-time-end">
     </div>
     <div class="modal-footer">
+      <button class="btn btn-outline" id="nb-transfer-btn" style="display:none;color:#4f46e5;border-color:#4f46e5;margin-right:auto" onclick="openBatchTransferModal()">&#8646; Transfer Sessions</button>
       <button class="btn btn-outline" onclick="closeModal('modal-new-batch')">Cancel</button>
       <button class="btn btn-primary" onclick="saveBatchAPI()">Create Batch</button>
+    </div>
+  </div>
+</div>
+
+<!-- Transfer Remaining Sessions — mid-batch faculty change. Opened from the Edit
+     Batch footer (visible with the "Edit Batches" permission only). Moves the
+     batch's scheduled sessions from one trainer to another; conducted sessions
+     stay with whoever taught them, and the batch ID never changes. -->
+<div class="modal-overlay" id="modal-batch-transfer">
+  <div class="modal-box" style="max-width:460px">
+    <div class="modal-header"><h3>Transfer Remaining Sessions</h3><button class="modal-close" onclick="closeModal('modal-batch-transfer')">&#215;</button></div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--gray-500);margin:0 0 12px">Moves this batch's <strong>scheduled</strong> (not yet conducted) sessions to the new trainer, so they appear on their schedule and they can mark attendance from here on. Completed sessions stay with the original trainer.</p>
+      <div class="form-group"><label class="form-label">From trainer *</label><select class="form-control" id="bt-from"></select></div>
+      <div class="form-group"><label class="form-label">To trainer *</label><select class="form-control" id="bt-to"><option value="">-- Select trainer --</option></select></div>
+      <div id="bt-info" style="font-size:12px;color:var(--gray-500)"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-batch-transfer')">Cancel</button>
+      <button class="btn btn-primary" onclick="doBatchSessionTransfer()">Transfer</button>
     </div>
   </div>
 </div>
@@ -10123,6 +10144,10 @@ async function openBatchFormAPI(editId) {
     if (title) title.textContent = 'Edit Batch';
     if (saveBtn) saveBtn.textContent = 'Save Changes';
     setVal('nb-batch-id', editId);
+    // Mid-batch faculty change tool — edit mode only, and only for users who can
+    // edit batches ("Edit Batches" / manage_batches; the backend enforces it too).
+    const trBtn = document.getElementById('nb-transfer-btn');
+    if (trBtn) trBtn.style.display = (currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.manage_batches))) ? '' : 'none';
     try {
       const b = await api('GET', '/batches/' + editId);
       setVal('nb-name', b.name);
@@ -10194,6 +10219,8 @@ async function openBatchFormAPI(editId) {
     if (title) title.textContent = 'Create New Batch';
     if (saveBtn) saveBtn.textContent = 'Create Batch';
     setVal('nb-batch-id', '');
+    const trBtnC = document.getElementById('nb-transfer-btn');
+    if (trBtnC) trBtnC.style.display = 'none';   // no sessions exist yet on create
     window._editBatchSnapshot = null; // creating a new batch — no prior schedule to compare
 
     // Auto-generate default code
@@ -10382,6 +10409,47 @@ async function persistBatchFromForm() {
 }
 
 // The Create/Save button: persists the batch, then closes the modal and refreshes.
+// ── Mid-batch faculty change: transfer remaining sessions to a new trainer ────
+// Opened from the Edit Batch footer. "From" lists only trainers who currently
+// hold SCHEDULED sessions in this batch (with counts); "To" lists all trainers.
+// Conducted sessions are never touched, so history stays with whoever taught.
+async function openBatchTransferModal() {
+  const batchId = document.getElementById('nb-batch-id').value;
+  if (!batchId) { toast('Save the batch first', 'error'); return; }
+  try {
+    const sessions = await api('GET', '/sessions?batch_id=' + encodeURIComponent(batchId));
+    const remaining = (sessions || []).filter(s => s.status === 'scheduled');
+    if (!remaining.length) { toast('This batch has no remaining scheduled sessions to transfer', 'error'); return; }
+    const byTrainer = {};   // trainer_id ('' = unassigned) -> { name, count }
+    for (const s of remaining) {
+      const k = s.trainer_id == null ? 'none' : String(s.trainer_id);
+      if (!byTrainer[k]) byTrainer[k] = { name: s.trainer_name || 'Unassigned', count: 0 };
+      byTrainer[k].count++;
+    }
+    document.getElementById('bt-from').innerHTML = Object.entries(byTrainer).map(([id, v]) =>
+      '<option value="' + id + '">' + esc(v.name) + ' \u2014 ' + v.count + ' scheduled session' + (v.count === 1 ? '' : 's') + '</option>').join('');
+    const all = await api('GET', '/trainers');
+    document.getElementById('bt-to').innerHTML = '<option value="">-- Select trainer --</option>' +
+      (all || []).map(t => '<option value="' + t.id + '">' + esc(t.name || ('Trainer #' + t.id)) + '</option>').join('');
+    document.getElementById('bt-info').textContent = '';
+    openModal('modal-batch-transfer');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function doBatchSessionTransfer() {
+  const batchId = document.getElementById('nb-batch-id').value;
+  const from = document.getElementById('bt-from').value;
+  const to = document.getElementById('bt-to').value;
+  if (!to) { toast('Select the trainer to transfer the sessions to', 'error'); return; }
+  if (from === to) { toast('From and To are the same trainer', 'error'); return; }
+  try {
+    const r = await api('POST', '/batches/' + batchId + '/transfer-sessions',
+      { to_trainer_id: Number(to), from_trainer_id: from === 'none' ? 'none' : Number(from) });
+    toast(r.message || 'Sessions transferred', 'success');
+    closeModal('modal-batch-transfer');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 async function saveBatchAPI() {
   // Capture the schedule-defining values as they are in the form right now, before
   // the modal closes, so we can compare them against the pre-edit snapshot.
