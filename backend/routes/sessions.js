@@ -25,7 +25,8 @@ router.get('/', async (req, res) => {
     const params = [];
     if (batch_id) { q += ' AND s.batch_id=?'; params.push(batch_id); }
     if (date) { q += ' AND s.date=?'; params.push(date); }
-    if (trainer_id) { q += ' AND s.trainer_id=?'; params.push(trainer_id); }
+    if (trainer_id === 'none') { q += ' AND s.trainer_id IS NULL'; }
+    else if (trainer_id) { q += ' AND s.trainer_id=?'; params.push(trainer_id); }
     if (req.user.role === 'trainer') {
       const trainer = await db.prepare('SELECT id FROM trainers WHERE user_id=?').get(req.user.id);
       if (trainer) { q += ' AND s.trainer_id=?'; params.push(trainer.id); }

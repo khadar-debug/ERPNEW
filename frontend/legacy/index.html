@@ -11273,6 +11273,7 @@ async function loadSessions() {
     const tSel = document.getElementById('sess-trainer-filter');
     if(tSel && tSel.options.length <= 1) {
       tSel.innerHTML = '<option value="">All Trainers</option>' +
+        '<option value="none">No Trainer (Unassigned)</option>' +
         trainers.map(t => '<option value="' + t.id + '">' + (t.name||t.trainer_name||'Trainer '+t.id) + '</option>').join('');
     }
   } catch(e) {}

@@ -988,6 +988,17 @@ async function initDb() {
     await db.exec("DELETE FROM holidays WHERE id NOT IN (SELECT MIN(id) FROM holidays GROUP BY name, year)");
   } catch(e) {}
 
+  // Self-heal: a session with attendance already marked was clearly conducted, so it
+  // must be 'completed'. The QR check-in routes now set this at check-in time, but
+  // sessions QR-attended BEFORE that fix (or via any future gap) stay 'scheduled'
+  // forever — leaving them deletable and skewing completion counts. Attendance is
+  // the proof of completion; Log Content is optional and must not be required.
+  try {
+    const healed = await db.prepare(`UPDATE sessions SET status='completed'
+      WHERE status='scheduled' AND EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = sessions.id)`).run();
+    if (healed && healed.changes > 0) console.log(`Session self-heal: marked ${healed.changes} attended session(s) as completed`);
+  } catch(e) { console.error('Session self-heal failed:', e.message); }
+
   // Nagpur center seed DISABLED — real centers are entered via the UI.
   // (Previously re-inserted the Nagpur/C05 center on every startup, which made
   //  it reappear even after being deleted.)
