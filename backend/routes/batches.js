@@ -284,6 +284,13 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       }
     }
 
+    // Snapshot the previous module→trainer mapping so that after saving we can
+    // hand over remaining sessions when a module's trainer was replaced.
+    const oldRows = await db.prepare('SELECT module_id, trainer_id FROM batch_module_trainers WHERE batch_id=?').all(req.params.id);
+    const oldTrainerByModule = {};
+    for (const r of oldRows) oldTrainerByModule[r.module_id] = r.trainer_id;
+
+    let sessionsMoved = 0;
     await db.exec('BEGIN');
     try {
       await db.prepare('DELETE FROM batch_module_trainers WHERE batch_id=?').run(req.params.id);
@@ -292,13 +299,25 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       if (req.body.schedule_mode === 'sequential' || req.body.schedule_mode === 'parallel') {
         await db.prepare('UPDATE batches SET schedule_mode=? WHERE id=?').run(req.body.schedule_mode, req.params.id);
       }
+      // Mid-batch faculty change: when a module's trainer was replaced, move only
+      // that module's NOT-YET-CONDUCTED (status='scheduled') sessions from the old
+      // trainer to the new one. Completed sessions keep the trainer who taught
+      // them, and sessions manually given to a substitute are left alone.
+      for (const row of flatRows) {
+        const oldT = oldTrainerByModule[row.module_id];
+        if (oldT && Number(oldT) !== Number(row.trainer_id)) {
+          const r = await db.prepare("UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id=?")
+            .run(row.trainer_id, req.params.id, row.module_id, oldT);
+          sessionsMoved += (r && r.changes) || 0;
+        }
+      }
       await db.exec('COMMIT');
     } catch (e) {
       await db.exec('ROLLBACK');
       throw e;
     }
 
-    res.json({ message: 'Module-trainer assignments saved', count: flatRows.length });
+    res.json({ message: 'Module-trainer assignments saved', count: flatRows.length, sessions_moved: sessionsMoved });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
