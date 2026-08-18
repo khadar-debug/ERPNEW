@@ -310,6 +310,12 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
             .run(row.trainer_id, req.params.id, row.module_id, oldT);
           sessionsMoved += (r && r.changes) || 0;
         }
+        // A module that previously had NO trainer leaves its sessions unassigned
+        // (trainer_id NULL). Now that it has one, that trainer claims those
+        // orphaned upcoming sessions so they stop showing without a trainer.
+        const r2 = await db.prepare("UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id IS NULL")
+          .run(row.trainer_id, req.params.id, row.module_id);
+        sessionsMoved += (r2 && r2.changes) || 0;
       }
       await db.exec('COMMIT');
     } catch (e) {
@@ -550,6 +556,21 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
     let created = 0;
     let genWarning = null;
 
+    // Day i of `days` gets an even share of the module's topics. When a module has
+    // more teaching days than topics (hours say 11 days, syllabus has 7 topics),
+    // the current topic simply continues — "<topic> (contd.)" — instead of the old
+    // behaviour where topics ran out and the trailing sessions were left blank.
+    const topicsForDay = (topics, i, days) => {
+      const T = topics.length;
+      if (!T || days < 1) return null;
+      const startIdx = Math.min(T - 1, Math.floor(i * T / days));
+      const endIdx = Math.max(startIdx + 1, Math.floor((i + 1) * T / days));
+      const slice = topics.slice(startIdx, endIdx);
+      const prevStart = i > 0 ? Math.min(T - 1, Math.floor((i - 1) * T / days)) : -1;
+      if (slice.length === 1 && startIdx === prevStart) return slice[0] + ' (contd.)';
+      return slice.join(' | ');
+    };
+
     if (scheduleMode === 'parallel' && modules.length > 0) {
       // Parallel: every assigned module runs each working day in its own time slot, so a
       // day can have several sessions (one per module). Each module's day count comes from
@@ -573,7 +594,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
         const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
         const days = Math.max(1, Math.ceil(content / daily));
         const cappedDays = Math.min(days, workingDays.length || 1);
-        return { module: m, neededDays: days, days: cappedDays, tps: Math.max(1, Math.ceil((m.topics.length || 1) / cappedDays)), topicIdx: 0, done: 0 };
+        return { module: m, neededDays: days, days: cappedDays, done: 0 };
       });
       const neededDays = tracks.reduce((mx, t) => Math.max(mx, t.neededDays), 0);
       if (neededDays > workingDays.length) {
@@ -586,11 +607,10 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
         for (const tr of tracks) {
           if (tr.done >= tr.days) continue;
           anyActive = true;
-          const slice = tr.module.topics.slice(tr.topicIdx, tr.topicIdx + tr.tps);
-          tr.topicIdx += slice.length;
+          const topicText = topicsForDay(tr.module.topics, tr.done, tr.days);
           tr.done++;
           const [st, et] = moduleSlot(tr.module.id);
-          await insert.run(req.params.id, sn++, ds, 'scheduled', moduleTrainer(tr.module.id), tr.module.id, slice.length ? slice.join(' | ') : null, st, et, moduleRoom(tr.module.id));
+          await insert.run(req.params.id, sn++, ds, 'scheduled', moduleTrainer(tr.module.id), tr.module.id, topicText, st, et, moduleRoom(tr.module.id));
           created++;
           if (created >= 600) break outer;
         }
@@ -602,12 +622,18 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       const count = Math.min(totalSessions || workingDays.length, workingDays.length, 600);
       const topicRows = []; // { title, module_id }
       for (const m of modules) for (const t of m.topics) topicRows.push({ title: t, module_id: m.id });
-      const tps = topicRows.length && count ? Math.max(1, Math.round(topicRows.length / count)) : 0;
+      const T = topicRows.length;
       for (let i = 0; i < count; i++) {
-        const slice = tps ? topicRows.slice(i * tps, i * tps + tps) : [];
+        let slice = [], contd = false;
+        if (T) {
+          const startIdx = Math.min(T - 1, Math.floor(i * T / count));
+          const endIdx = Math.max(startIdx + 1, Math.floor((i + 1) * T / count));
+          slice = topicRows.slice(startIdx, endIdx);
+          contd = slice.length === 1 && i > 0 && startIdx === Math.min(T - 1, Math.floor((i - 1) * T / count));
+        }
         const moduleId = slice.length ? slice[0].module_id : null;
         const [st, et] = moduleSlot(moduleId);
-        await insert.run(req.params.id, i + 1, workingDays[i], 'scheduled', moduleTrainer(moduleId), moduleId, slice.length ? slice.map(s => s.title).join(' | ') : null, st, et, moduleRoom(moduleId));
+        await insert.run(req.params.id, i + 1, workingDays[i], 'scheduled', moduleTrainer(moduleId), moduleId, slice.length ? slice.map(s => s.title).join(' | ') + (contd ? ' (contd.)' : '') : null, st, et, moduleRoom(moduleId));
         created++;
       }
     }
