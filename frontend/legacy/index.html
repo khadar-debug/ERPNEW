@@ -5013,8 +5013,8 @@ const topbarBtns = {
       '<button class="btn btn-primary" onclick="openTicketForm()">+ New Ticket</button>';
   },
   sentmails:'<button class="btn btn-outline btn-sm" onclick="loadSentMails()">&#x21bb; Refresh</button>',
-  // "+ Create Form" follows the same matrix key as creating a lead — a form is a
-  // lead-capture instrument, and the server enforces create_leads on POST /forms.
+  // "+ Create Form" follows the Enquiry Forms row in Settings → User Roles —
+  // the server enforces create_forms on POST /forms.
   forms: function(){
     return canCreateForms()
       ? '<button class="btn btn-primary" onclick="fbNewForm()">+ Create Form</button>'
@@ -7663,9 +7663,9 @@ const PAGE_PERM = {
   leads:        'view_leads',
   trainers:     'view_trainers',
   tickets:      'view_tickets',
-  // Forms are how leads arrive, so they follow the Leads module's View permission
-  // — matching requirePerm('view_leads') on GET /forms.
-  forms:        'view_leads'
+  // Forms now have their own row in Settings → User Roles ("Enquiry Forms")
+  // — matching requirePerm('view_forms') on GET /forms.
+  forms:        'view_forms'
 };
 
 // Can the current user perform fee/invoice ACTIONS (record payment/receipt, cancel,
@@ -7787,11 +7787,16 @@ function paintRoleAccessAPI() {
     // Note `parent` has no portal list — its nav is fully perm-driven, which
     // still leaves Support Tickets visible (view_tickets defaults to every role).
     const portalPages = role === 'student' ? studentPages : [];
-    // Trainer has a fixed, role-scoped menu that takes precedence over the matrix:
-    // its data is scoped server-side per trainer and the menu is deliberately
-    // narrow, so we don't want the module view_* defaults (which include trainer)
-    // to widen it. Checked BEFORE the perms branch for exactly that reason.
-    if(role === 'trainer') allowed = trainerPages.includes(page);
+    // Trainer starts from a fixed, role-scoped baseline menu (data scoped
+    // server-side per trainer), and the Settings matrix can ADD pages on top:
+    // ticking View Students for the trainer role shows the Students page,
+    // unticking hides it again. NOTE: this consults the same matrix the server
+    // enforces (saved rows override code defaults), so keep the trainer row
+    // unticked in Settings for any module trainers must not see — the live
+    // matrix already does this for Fees, Leads, Forms, MIS, Certificates and
+    // Trainers.
+    if(role === 'trainer') allowed = trainerPages.includes(page)
+      || !!(perms && PAGE_PERM[page] && perms[PAGE_PERM[page]]);
     else if(portalPages.includes(page)) allowed = true;
     // Otherwise: a page with its own permission key is governed by the Settings
     // matrix, so granting/revoking a module there is immediately reflected in the
@@ -8384,15 +8389,21 @@ let _fbForms = [];       // the list screen's rows
 let _fbSeq = 0;          // counter for generated field ids
 let _frCurrent = null;   // { form, responses } for the responses modal
 
-// Mirrors requirePerm('create_leads') on POST /forms.
+// Mirror the "Enquiry Forms" row in Settings → User Roles — same keys the
+// server enforces on the /forms routes (view_forms / create_forms / …).
 function canCreateForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_forms)));
 }
 function canEditForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_forms)));
+}
+// Converting a response into a lead is LEAD creation, so it deliberately stays
+// on the Leads module's Add permission — matching the server's guard.
+function canConvertToLead() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
 }
 function canDeleteForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_forms)));
 }
 
 // Wraps a Lucide-style path set in the same 16px stroked SVG the sidebar uses.
@@ -8987,7 +8998,7 @@ function frRender() {
         (r.data || []).forEach(a => { byId[a.id] = a.value; });
         const lead = r.lead_id
           ? '<span style="color:var(--success);font-weight:600">#' + r.lead_id + '</span>'
-          : (canCreateForms()
+          : (canConvertToLead()
             ? '<button class="btn btn-outline btn-sm" onclick="frConvert(' + r.id + ')">Create lead</button>'
             : '<span style="color:var(--gray-400)">—</span>');
         return '<tr><td style="font-size:12.5px;color:var(--gray-500);white-space:nowrap">' + esc(r.submitted_at || '') + '</td>'

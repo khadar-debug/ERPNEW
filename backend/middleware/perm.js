@@ -31,6 +31,7 @@ const MODULES = [
   { key: 'certificates', label: 'Certificates' },
   { key: 'reports',      label: 'MIS Reports' },
   { key: 'leads',        label: 'Leads & Enquiry' },
+  { key: 'forms',        label: 'Enquiry Forms' },
   { key: 'trainers',     label: 'Trainers' },
   { key: 'tickets',      label: 'Support Tickets' }
 ];
@@ -56,13 +57,16 @@ const OPS = [
 //  • certificates — View only here; issuing is the "Issue Certificates" core perm.
 //  • reports      — View only; Export is added separately below (MIS-Reports-only).
 //  • tickets      — no "Edit"; view_tickets/create_tickets are enforced.
+//  • forms        — View / Add / Edit / Delete (no "Update": the builder saves the
+//                   whole form, there is no fill-a-blank-field operation).
 const MODULE_OPS = {
   attendance:   ['view', 'edit', 'update'],
   batches:      ['view', 'create', 'update', 'delete'],
   students:     ['view', 'create', 'update', 'delete'],
   certificates: ['view'],
   reports:      ['view'],
-  tickets:      ['view', 'create', 'update', 'delete']
+  tickets:      ['view', 'create', 'update', 'delete'],
+  forms:        ['view', 'create', 'edit', 'delete']
 };
 
 // Base (built-in) roles. Custom roles are appended at runtime via loadRoles().
@@ -136,6 +140,16 @@ DEFAULTS['edit_fees'] = ['admin', 'coordinator'];
 // Export stays staff-only. Admins can still tighten this in the matrix.
 DEFAULTS['view_tickets'] = [...ROLES];
 DEFAULTS['create_tickets'] = [...ROLES];
+
+// Enquiry Forms split off from the Leads module (they used to ride on the
+// view/create/edit/delete_leads keys). Defaults mirror the access the Leads
+// keys grant in the live matrix at the time of the split, so nobody gains or
+// loses form access just because the permission got its own row. Admins can
+// tighten/widen it independently of Leads from now on.
+DEFAULTS['view_forms']   = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['create_forms'] = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['edit_forms']   = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['delete_forms'] = ['admin'];
 
 // Small cache so we don't hit the DB on every request
 let _cache = null;
