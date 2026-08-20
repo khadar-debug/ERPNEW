@@ -31,6 +31,7 @@ const MODULES = [
   { key: 'certificates', label: 'Certificates' },
   { key: 'reports',      label: 'MIS Reports' },
   { key: 'leads',        label: 'Leads & Enquiry' },
+  { key: 'forms',        label: 'Enquiry Forms' },
   { key: 'trainers',     label: 'Trainers' },
   { key: 'tickets',      label: 'Support Tickets' }
 ];
@@ -56,13 +57,16 @@ const OPS = [
 //  • certificates — View only here; issuing is the "Issue Certificates" core perm.
 //  • reports      — View only; Export is added separately below (MIS-Reports-only).
 //  • tickets      — no "Edit"; view_tickets/create_tickets are enforced.
+//  • forms        — View / Add / Edit / Delete (no "Update": the builder saves the
+//                   whole form, there is no fill-a-blank-field operation).
 const MODULE_OPS = {
   attendance:   ['view', 'edit', 'update'],
   batches:      ['view', 'create', 'update', 'delete'],
   students:     ['view', 'create', 'update', 'delete'],
   certificates: ['view'],
   reports:      ['view'],
-  tickets:      ['view', 'create', 'update', 'delete']
+  tickets:      ['view', 'create', 'update', 'delete'],
+  forms:        ['view', 'create', 'edit', 'delete']
 };
 
 // Base (built-in) roles. Custom roles are appended at runtime via loadRoles().
@@ -136,6 +140,34 @@ DEFAULTS['edit_fees'] = ['admin', 'coordinator'];
 // Export stays staff-only. Admins can still tighten this in the matrix.
 DEFAULTS['view_tickets'] = [...ROLES];
 DEFAULTS['create_tickets'] = [...ROLES];
+
+// Enquiry Forms split off from the Leads module (they used to ride on the
+// view/create/edit/delete_leads keys). These defaults copy the trainer/accounts-
+// free access the Leads keys have as SAVED ROWS in the production matrix — not
+// the STAFF_ROLES code default above. That is deliberate tightening for fresh
+// databases: trainer and accounts never used the forms screens, and delete
+// starts admin-only (matching delete_leads in production). On production itself
+// nothing changes because the saved Leads rows already granted exactly this set.
+// Admins can tighten/widen Forms independently of Leads from now on.
+DEFAULTS['view_forms']   = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['create_forms'] = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['edit_forms']   = ['admin', 'coordinator', 'center_manager', 'regional_manager', 'counselor'];
+DEFAULTS['delete_forms'] = ['admin'];
+
+// The trainer sidebar starts from a fixed baseline that the matrix can only
+// WIDEN (paintRoleAccessAPI in the frontend ORs matrix grants on top). The
+// module defaults above tick every staff role — including trainer — so on any
+// database WITHOUT saved role_permissions rows (fresh install, staging, a
+// restored backup) trainers would silently gain the org-wide Fees, MIS
+// Reports, Certificates, Leads and Trainers screens. GET /fees/installments
+// and GET /reports/* are not center-scoped for trainers, so that would expose
+// org-wide financials. Drop trainer from those view defaults: widening the
+// trainer menu must be an explicit admin tick in Settings (as it was for
+// View Students), never an accident of missing DB rows. Saved rows still
+// override these defaults either way.
+for (const k of ['view_fees', 'view_reports', 'view_certificates', 'view_leads', 'view_trainers']) {
+  DEFAULTS[k] = DEFAULTS[k].filter(r => r !== 'trainer');
+}
 
 // Small cache so we don't hit the DB on every request
 let _cache = null;

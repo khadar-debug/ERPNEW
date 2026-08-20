@@ -1009,7 +1009,7 @@
 <div id="page-leads" class="page">
   <div class="section-hdr" style="display:flex;align-items:center;justify-content:flex-end;gap:12px">
     <div style="display:flex;align-items:center;gap:10px">
-      <button class="btn btn-outline fb-ibtn" onclick="showPage('forms', document.querySelector('.nav-item[data-page=&quot;forms&quot;]'))"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M8 12h8"/><path d="M8 16h5"/></svg> Enquiry Forms</button>
+      <button id="btn-enquiry-forms" class="btn btn-outline fb-ibtn" style="display:none" onclick="showPage('forms', document.querySelector('.nav-item[data-page=&quot;forms&quot;]'))"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M8 12h8"/><path d="M8 16h5"/></svg> Enquiry Forms</button>
       <button id="btn-email-templates" class="btn btn-outline" style="display:none" onclick="openEmailTemplatesPage()">&#9993; Email Templates</button>
     </div>
   </div>
@@ -5013,8 +5013,8 @@ const topbarBtns = {
       '<button class="btn btn-primary" onclick="openTicketForm()">+ New Ticket</button>';
   },
   sentmails:'<button class="btn btn-outline btn-sm" onclick="loadSentMails()">&#x21bb; Refresh</button>',
-  // "+ Create Form" follows the same matrix key as creating a lead — a form is a
-  // lead-capture instrument, and the server enforces create_leads on POST /forms.
+  // "+ Create Form" follows the Enquiry Forms row in Settings → User Roles —
+  // the server enforces create_forms on POST /forms.
   forms: function(){
     return canCreateForms()
       ? '<button class="btn btn-primary" onclick="fbNewForm()">+ Create Form</button>'
@@ -7663,9 +7663,9 @@ const PAGE_PERM = {
   leads:        'view_leads',
   trainers:     'view_trainers',
   tickets:      'view_tickets',
-  // Forms are how leads arrive, so they follow the Leads module's View permission
-  // — matching requirePerm('view_leads') on GET /forms.
-  forms:        'view_leads'
+  // Forms now have their own row in Settings → User Roles ("Enquiry Forms")
+  // — matching requirePerm('view_forms') on GET /forms.
+  forms:        'view_forms'
 };
 
 // Can the current user perform fee/invoice ACTIONS (record payment/receipt, cancel,
@@ -7761,13 +7761,13 @@ function paintRoleAccessAPI() {
   if(roleEl) roleEl.textContent = roleLabel + ' · ' + name;
 
   const studentPages = ['dashboard','attendance','assessments','certificates','leaves','qr','myfees'];
-  // Trainers get a deliberately narrow, fixed menu: their own dashboard, the
+  // Trainers get a deliberately narrow BASELINE menu: their own dashboard, the
   // batches they teach (view only), attendance + sessions for those batches,
   // assessments for their batch, their own leave, and the universal Support
-  // Tickets channel. Everything else (Students, Syllabus, Batch Schedule,
-  // Certificates, Fees, MIS, Leads, Trainers) is intentionally hidden. This list
-  // is authoritative for the trainer role (see the forEach below), so the module
-  // view_* matrix defaults can't widen it.
+  // Tickets channel. The Settings matrix can ADD pages on top of this baseline
+  // (see the trainer branch in the forEach below) — but only via an explicit
+  // admin tick, because middleware/perm.js strips trainer from the code
+  // defaults for view_fees/reports/certificates/leads/trainers.
   const trainerPages = ['dashboard','batches','attendance','sessions','assessments','leaves','tickets'];
   const coordPages = ['dashboard','batches','attendance','sessions','leaves','students','trainers','fees','leads','forms','admissions','mis','certificates','trainer-schedule'];
   // Center/Regional managers are oversight roles: everything the coordinator sees,
@@ -7787,11 +7787,15 @@ function paintRoleAccessAPI() {
     // Note `parent` has no portal list — its nav is fully perm-driven, which
     // still leaves Support Tickets visible (view_tickets defaults to every role).
     const portalPages = role === 'student' ? studentPages : [];
-    // Trainer has a fixed, role-scoped menu that takes precedence over the matrix:
-    // its data is scoped server-side per trainer and the menu is deliberately
-    // narrow, so we don't want the module view_* defaults (which include trainer)
-    // to widen it. Checked BEFORE the perms branch for exactly that reason.
-    if(role === 'trainer') allowed = trainerPages.includes(page);
+    // Trainer starts from a fixed, role-scoped baseline menu (data scoped
+    // server-side per trainer), and the Settings matrix can ADD pages on top:
+    // ticking View Students for the trainer role shows the Students page,
+    // unticking hides it again. This is safe-by-default even on a database
+    // with no saved role_permissions rows, because middleware/perm.js removes
+    // trainer from the code defaults for view_fees/reports/certificates/
+    // leads/trainers — so widening always requires an explicit admin tick.
+    if(role === 'trainer') allowed = trainerPages.includes(page)
+      || !!(perms && PAGE_PERM[page] && perms[PAGE_PERM[page]]);
     else if(portalPages.includes(page)) allowed = true;
     // Otherwise: a page with its own permission key is governed by the Settings
     // matrix, so granting/revoking a module there is immediately reflected in the
@@ -8384,15 +8388,21 @@ let _fbForms = [];       // the list screen's rows
 let _fbSeq = 0;          // counter for generated field ids
 let _frCurrent = null;   // { form, responses } for the responses modal
 
-// Mirrors requirePerm('create_leads') on POST /forms.
+// Mirror the "Enquiry Forms" row in Settings → User Roles — same keys the
+// server enforces on the /forms routes (view_forms / create_forms / …).
 function canCreateForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_forms)));
 }
 function canEditForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_forms)));
+}
+// Converting a response into a lead is LEAD creation, so it deliberately stays
+// on the Leads module's Add permission — matching the server's guard.
+function canConvertToLead() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
 }
 function canDeleteForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_leads)));
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_forms)));
 }
 
 // Wraps a Lucide-style path set in the same 16px stroked SVG the sidebar uses.
@@ -8987,7 +8997,7 @@ function frRender() {
         (r.data || []).forEach(a => { byId[a.id] = a.value; });
         const lead = r.lead_id
           ? '<span style="color:var(--success);font-weight:600">#' + r.lead_id + '</span>'
-          : (canCreateForms()
+          : (canConvertToLead()
             ? '<button class="btn btn-outline btn-sm" onclick="frConvert(' + r.id + ')">Create lead</button>'
             : '<span style="color:var(--gray-400)">—</span>');
         return '<tr><td style="font-size:12.5px;color:var(--gray-500);white-space:nowrap">' + esc(r.submitted_at || '') + '</td>'
@@ -20607,6 +20617,10 @@ async function loadLeads() {
   try {
     const _etBtn = document.getElementById('btn-email-templates');
     if(_etBtn) _etBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
+    // Forms now sit on their own view_forms key, so a role can hold view_leads
+    // without view_forms — hide the shortcut instead of landing them on a 403.
+    const _efBtn = document.getElementById('btn-enquiry-forms');
+    if(_efBtn) _efBtn.style.display = (currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.view_forms))) ? '' : 'none';
     const _leadDelBtn = document.getElementById('lead-bulk-delete-btn');
     if(_leadDelBtn) _leadDelBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     const [leads, pipeline, overdue] = await Promise.all([

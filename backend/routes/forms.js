@@ -269,7 +269,7 @@ async function notifySubmission(form, stored) {
 router.use(authenticate);
 
 // List forms with their response counts (what the Forms screen shows).
-router.get('/', requirePerm('view_leads'), async (req, res) => {
+router.get('/', requirePerm('view_forms'), async (req, res) => {
   try {
     const rows = await db.prepare(
       `SELECT f.*, (SELECT COUNT(*) FROM form_responses r WHERE r.form_id = f.id) AS response_count
@@ -279,7 +279,7 @@ router.get('/', requirePerm('view_leads'), async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.get('/:id', requirePerm('view_leads'), async (req, res) => {
+router.get('/:id', requirePerm('view_forms'), async (req, res) => {
   try {
     const row = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Form not found' });
@@ -287,7 +287,7 @@ router.get('/:id', requirePerm('view_leads'), async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/', requirePerm('create_leads'), async (req, res) => {
+router.post('/', requirePerm('create_forms'), async (req, res) => {
   try {
     const title = clean(req.body && req.body.title, 200) || 'Untitled form';
     const slug = await makeSlug(title);
@@ -305,7 +305,7 @@ router.post('/', requirePerm('create_leads'), async (req, res) => {
 
 // Save the builder's state. `status` is accepted here so Publish/Unpublish is a
 // plain save rather than a separate round-trip that could disagree with it.
-router.put('/:id', requirePerm('edit_leads'), async (req, res) => {
+router.put('/:id', requirePerm('edit_forms'), async (req, res) => {
   try {
     const row = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Form not found' });
@@ -334,7 +334,7 @@ router.put('/:id', requirePerm('edit_leads'), async (req, res) => {
 });
 
 // Responses for one form, newest first.
-router.get('/:id/responses', requirePerm('view_leads'), async (req, res) => {
+router.get('/:id/responses', requirePerm('view_forms'), async (req, res) => {
   try {
     const form = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!form) return res.status(404).json({ error: 'Form not found' });
@@ -374,7 +374,7 @@ router.post('/:id/responses/:rid/convert', requirePerm('create_leads'), async (r
 
 // Deleting a form takes its responses with it. The leads it already created are
 // untouched — they are the point of the exercise and live on their own.
-router.delete('/:id', requirePerm('delete_leads'), async (req, res) => {
+router.delete('/:id', requirePerm('delete_forms'), async (req, res) => {
   try {
     await db.prepare('DELETE FROM form_responses WHERE form_id=?').run(req.params.id);
     const r = await db.prepare('DELETE FROM forms WHERE id=?').run(req.params.id);
