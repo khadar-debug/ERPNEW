@@ -2,6 +2,7 @@ const express = require('express');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { checkFieldEdits } = require('../middleware/perm');
+const { centerScopeIds } = require('../middleware/center-scope');
 const notify = require('../notifications');
 const router = express.Router();
 router.use(authenticate);
@@ -10,10 +11,60 @@ router.use(authenticate);
 async function logActivity(lead_id, type, note, user_id) {
   try { await db.prepare('INSERT INTO lead_activities (lead_id,type,note,created_by) VALUES (?,?,?,?)').run(lead_id, type, note, user_id); } catch(e) {}
 }
-// Lead visibility: admins see every lead; any other user sees only leads
-// assigned to them (their user id in leads.assigned_to).
+// Lead visibility (management rules, 2026-08-20):
+//   CEO (admin) and HO Manager ('coordinator')      → every lead
+//   Center Manager ('center_manager')                → all leads of their center(s), plus their own assigned
+//   Coordinator ('regional_manager')                  → FORM leads of their center(s), plus their own assigned
+//   everyone else (Telecaller 'counselor', etc.)      → only leads assigned to them (unchanged)
+//
+// A lead "belongs to a center" when its OWNER (assigned_to) is a user of that
+// center (users.center_id or a user_centers row), OR its training_centre text
+// names that center. Owner-derivation carries almost all of it: at the time of
+// writing 226 of 253 live leads (incl. ALL form leads) have NULL training_centre.
+// A "form lead" is one with a form_responses row pointing at it.
+// Center membership comes from centerScopeIds(), which also honours the
+// Settings → User Roles data-scope override ('all' relaxes the center filter).
+// This scope covers READS only — edits stay on edit/update_leads field perms,
+// and Change Owner / delete stay admin-only.
 function isAdmin(req) { return !!(req.user && req.user.role === 'admin'); }
+function seesAllLeads(req) { return !!(req.user && (req.user.role === 'admin' || req.user.role === 'coordinator')); }
 function ownsLead(req, lead) { return isAdmin(req) || (lead && String(lead.assigned_to) === String(req.user.id)); }
+
+// Build the WHERE fragment implementing the table above for the current user.
+// Returns null for unrestricted, else { sql, params }. `alias` prefixes lead
+// columns (e.g. 'l'); center id lists are validated integers so inlining is safe.
+async function leadScopeSQL(req, alias) {
+  const a = alias ? alias + '.' : '';
+  const role = req.user && req.user.role;
+  if (seesAllLeads(req)) return null;
+  if (role === 'center_manager' || role === 'regional_manager') {
+    const isFormLead = `EXISTS (SELECT 1 FROM form_responses fr WHERE fr.lead_id=${a}id)`;
+    const ids = ((await centerScopeIds(req.user)) || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) {
+      // No center assigned, or scope override 'all': no center restriction
+      // (matches the convention in middleware/center-scope.js). The Coordinator
+      // role is still limited to form leads + own.
+      return role === 'center_manager'
+        ? null
+        : { sql: `(${isFormLead} OR ${a}assigned_to=?)`, params: [req.user.id] };
+    }
+    const inIds = ids.join(',');
+    const centerLead = `(${a}assigned_to IN (SELECT id FROM users WHERE center_id IN (${inIds}) UNION SELECT user_id FROM user_centers WHERE center_id IN (${inIds}))`
+      + ` OR ${a}training_centre IN (SELECT name FROM centers WHERE id IN (${inIds})))`;
+    return role === 'center_manager'
+      ? { sql: `(${centerLead} OR ${a}assigned_to=?)`, params: [req.user.id] }
+      : { sql: `((${isFormLead} AND ${centerLead}) OR ${a}assigned_to=?)`, params: [req.user.id] };
+  }
+  return { sql: `${a}assigned_to=?`, params: [req.user.id] };
+}
+
+// Single-lead variant for the GET /:id detail routes: may THIS user see THIS lead?
+async function canSeeLead(req, leadId) {
+  const scope = await leadScopeSQL(req, 'l');
+  if (!scope) return true;
+  const row = await db.prepare(`SELECT 1 AS ok FROM leads l WHERE l.id=? AND ${scope.sql}`).get(leadId, ...scope.params);
+  return !!row;
+}
 
 // ── multer + xlsx (optional — graceful degradation if not installed) ──────────
 let multer, XLSX;
@@ -125,7 +176,8 @@ router.get('/', async (req, res) => {
     const { stage } = req.query;
     let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id WHERE 1=1`;
     const params = [];
-    if (!isAdmin(req)) { q += ' AND l.assigned_to=?'; params.push(req.user.id); }
+    const scope = await leadScopeSQL(req, 'l');
+    if (scope) { q += ' AND ' + scope.sql; params.push(...scope.params); }
     if (stage) { q += ' AND l.stage=?'; params.push(stage); }
     q += ' ORDER BY l.created_at DESC';
     res.json(await db.prepare(q).all(...params));
@@ -137,10 +189,11 @@ router.get('/pipeline', async (req, res) => {
   try {
     const stages = ['enquiry','lead','hot-lead','converted'];
     const result = {};
-    const scope = isAdmin(req) ? '' : ' AND assigned_to=?';
+    // Same visibility as the list, so the KPI counts match what the user sees.
+    const scope = await leadScopeSQL(req, 'leads');
     for (const s of stages) {
-      const p = isAdmin(req) ? [s] : [s, req.user.id];
-      result[s] = Number((await db.prepare('SELECT COUNT(*) as c FROM leads WHERE stage=?' + scope).get(...p)).c) || 0;
+      const p = scope ? [s, ...scope.params] : [s];
+      result[s] = Number((await db.prepare('SELECT COUNT(*) as c FROM leads WHERE stage=?' + (scope ? ' AND ' + scope.sql : '')).get(...p)).c) || 0;
     }
     result.total = stages.reduce((a, s) => a + (result[s] || 0), 0);
     result.conversion_rate = result.total > 0 ? Math.round((result['converted']/result.total)*100) : 0;
@@ -285,7 +338,8 @@ router.get('/overdue-followup', async (req, res) => {
     const params = [cutoff];
     let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id
       WHERE l.stage NOT IN ('converted') AND (l.last_contact IS NULL OR l.last_contact < ?)`;
-    if (!isAdmin(req)) { q += ' AND l.assigned_to=?'; params.push(req.user.id); }
+    const scope = await leadScopeSQL(req, 'l');
+    if (scope) { q += ' AND ' + scope.sql; params.push(...scope.params); }
     q += ' ORDER BY l.last_contact';
     const rows = await db.prepare(q).all(...params);
     res.json(rows);
@@ -305,7 +359,7 @@ router.get('/:id', async (req, res) => {
   try {
     const l = await db.prepare(`SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id WHERE l.id=?`).get(req.params.id);
     if (!l) return res.status(404).json({ error: 'Lead not found' });
-    if (!ownsLead(req, l)) return res.status(403).json({ error: 'You can only view leads assigned to you' });
+    if (!ownsLead(req, l) && !(await canSeeLead(req, l.id))) return res.status(403).json({ error: 'This lead is outside your scope' });
     res.json(l);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -315,7 +369,7 @@ router.get('/:id/activities', async (req, res) => {
   try {
     const lead = await db.prepare('SELECT assigned_to FROM leads WHERE id=?').get(req.params.id);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
-    if (!ownsLead(req, lead)) return res.status(403).json({ error: 'You can only view leads assigned to you' });
+    if (!ownsLead(req, lead) && !(await canSeeLead(req, req.params.id))) return res.status(403).json({ error: 'This lead is outside your scope' });
     const rows = await db.prepare(`SELECT a.*, u.name as created_by_name FROM lead_activities a
       LEFT JOIN users u ON a.created_by=u.id WHERE a.lead_id=? ORDER BY a.created_at DESC LIMIT 50`).all(req.params.id);
     res.json(rows);
