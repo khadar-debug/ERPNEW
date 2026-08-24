@@ -575,6 +575,13 @@ router.post('/:id/call', async (req, res) => {
     const l = await db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
     if (!l) return res.status(404).json({ error: 'Lead not found' });
     if (!l.phone) return res.status(400).json({ error: 'No phone number' });
+    // Call-storm guard (2026-08-24): one lead received ~90 real Exotel calls in
+    // ~6 seconds from rapid re-triggers of the Call button. Each connect costs
+    // money, so refuse a repeat call to the same lead by the same user within 15s.
+    const recentCall = await db.prepare(
+      "SELECT 1 FROM lead_activities WHERE lead_id=? AND created_by=? AND type='call' AND note LIKE 'Call initiated%' AND created_at::timestamp > now() - interval '15 seconds' LIMIT 1"
+    ).get(l.id, req.user.id);
+    if (recentCall) return res.status(429).json({ error: 'A call to this lead was just started. Please wait a few seconds before calling again.' });
     const sid=process.env.EXOTEL_SID, key=process.env.EXOTEL_API_KEY, token=process.env.EXOTEL_API_TOKEN;
     const subdomain=process.env.EXOTEL_SUBDOMAIN||'api.exotel.com';
     if (!sid||!key||!token) {
@@ -616,7 +623,11 @@ router.post('/:id/call', async (req, res) => {
     const r = await fetch(url, { method:'POST', body, headers:{'Content-Type':'application/x-www-form-urlencoded','Authorization':`Basic ${auth}`} });
     if (!r.ok) return res.status(400).json({ error: 'Exotel error: '+r.status });
     await logActivity(l.id,'call','Call initiated to '+l.phone,req.user.id);
-    await db.prepare("UPDATE leads SET last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD') WHERE id=?").run(l.id);
+    // NOTE (2026-08-24): last_contact is intentionally NOT set here. Dialing is
+    // not contact — unanswered/switched-off calls were marking the lead as
+    // contacted, which silently dropped it from the Follow-up Queue for 3 days
+    // ("lead disappears after calling"). It is set in /call-notes instead,
+    // when the telecaller confirms the outcome of the call.
     res.json({ message: 'Call initiated to '+l.phone });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -629,6 +640,9 @@ router.post('/:id/call-notes', async (req, res) => {
     const l = await db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
     if (!l) return res.status(404).json({ error: 'Lead not found' });
     await logActivity(l.id,'call','Call notes: '+notes,req.user.id);
+    // Saving call notes is the point where the call outcome is known, so this —
+    // not the dial in /call — is what counts as contact for the Follow-up Queue.
+    await db.prepare("UPDATE leads SET last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD') WHERE id=?").run(l.id);
     res.json({ message: 'Call notes saved' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
