@@ -20767,7 +20767,14 @@ async function openLeadDetail(id) {
     _leadActivities = acts || [];
     filterLeadActivities('all', document.querySelector('#ld-act-tabs .modal-tab[data-actfilter="all"]'));
     refreshLeadPaymentStatus(id);
-  } catch(e) { toast('Error loading lead: '+e.message,'error'); }
+  } catch(e) {
+    // Don't leave a silently blank panel ("—" fields + stuck Loading…) — that
+    // looked like the lead had disappeared. Show the failure where the user is looking.
+    document.getElementById('ld-activities').innerHTML =
+      '<div style="text-align:center;padding:20px;color:var(--danger,#dc2626)">Could not load this lead: '
+      + esc(e.message) + '<br>Try again — if it persists, log out and log back in.</div>';
+    toast('Error loading lead: '+e.message,'error');
+  }
 }
 
 // ── Inline "add a note" on the lead detail (the + button next to Notes) ───────
@@ -21756,9 +21763,15 @@ async function saveLeadFollowUp() {
   } catch(e) { toast(e.message,'error'); }
 }
 
+let _leadCallInFlight = false;
 async function leadActionCall() {
   const id = document.getElementById('ld-id').value;
   if(!id) return;
+  // In-flight guard: rapid clicks / a held Enter key on the Call button fired
+  // ~90 real Exotel calls to one lead in 6 seconds. Never allow a second POST
+  // while one is pending (the backend also rejects repeats within 15s).
+  if(_leadCallInFlight) return;
+  _leadCallInFlight = true;
   try {
     await api('POST','/leads/'+id+'/call');
     document.getElementById('lcp-call-lead-id').value = id;
@@ -21766,6 +21779,7 @@ async function leadActionCall() {
     toast('Call initiated','success');
     openModal('modal-lead-call-progress');
   } catch(e) { toast(e.message,'error'); }
+  finally { _leadCallInFlight = false; }
 }
 
 function endLeadCall() {
