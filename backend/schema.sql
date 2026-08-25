@@ -98,7 +98,8 @@ CREATE TABLE IF NOT EXISTS batches (
   time_slot TEXT,
   hours_per_day REAL DEFAULT 3,
   days_per_week INTEGER DEFAULT 5,
-  schedule_mode TEXT DEFAULT 'sequential' -- 'sequential' = modules one after another; 'parallel' = all module trainers teach daily in their own slots
+  schedule_mode TEXT DEFAULT 'sequential', -- 'sequential' = modules one after another; 'parallel' = several modules run side by side, each trainer in their own slot
+  parallel_group_size INTEGER -- parallel mode only: how many modules run at once (>=2). NULL = every covered module at once
 );
 
 CREATE TABLE IF NOT EXISTS students (
@@ -320,6 +321,31 @@ CREATE TABLE IF NOT EXISTS batch_module_trainers (
   mode TEXT,      -- offline/online/hybrid for this trainer's modules (falls back to the batch mode)
   UNIQUE(batch_id, module_id)
 );
+
+-- Audit trail of module changes on a batch. A batch's modules are fixed once it exists:
+-- the only permitted changes are adding a module, or removing one not yet taught. Module
+-- titles and trainer names are snapshots so the history still reads correctly after a
+-- rename or after a trainer leaves.
+CREATE TABLE IF NOT EXISTS batch_module_history (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+  module_id INTEGER,
+  module_title TEXT,
+  action TEXT NOT NULL CHECK(action IN ('added','removed')),
+  trainer_id INTEGER,
+  trainer_name TEXT,
+  time_slot TEXT,
+  starts_on TEXT,          -- for 'added': the first class date of the new module
+  sessions_created INTEGER DEFAULT 0,
+  sessions_removed INTEGER DEFAULT 0,
+  old_end_date TEXT,       -- set when adding a module forced the batch end date out
+  new_end_date TEXT,
+  note TEXT,
+  changed_by INTEGER,
+  changed_by_name TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_batch_module_history_batch ON batch_module_history(batch_id);
 
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,

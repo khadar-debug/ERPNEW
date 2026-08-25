@@ -124,9 +124,12 @@ router.get('/batch-completion', async (req, res) => {
     const result = [];
     for (const b of batches) {
       const done = (await db.prepare("SELECT COUNT(*) as c FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).c;
-      const pct = b.total_sessions > 0 ? Math.round((done / b.total_sessions) * 100) : 0;
+      // Same rule as GET /batches: measure against the live session rows, not the stored
+      // batches.total_sessions, which drifts and pushed the bar past 100%.
+      const live = (await db.prepare("SELECT COUNT(*) as c FROM sessions WHERE batch_id=? AND status<>'suspended'").get(b.id)).c;
+      const pct = live > 0 ? Math.round((done / live) * 100) : 0;
       const studentCount = (await db.prepare("SELECT COUNT(*) as c FROM students WHERE batch_id=? AND status='active'").get(b.id)).c;
-      result.push({ ...b, sessions_done: done, completion_pct: pct, student_count: studentCount });
+      result.push({ ...b, sessions_done: done, sessions_count: live, completion_pct: pct, student_count: studentCount });
     }
     res.json(result);
   } catch (e) { res.status(500).json({ error: e.message }); }

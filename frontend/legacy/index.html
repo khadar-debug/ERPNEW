@@ -3317,14 +3317,71 @@
         <div class="info-item"><div class="lbl">Students</div><div class="val" id="bv-students"></div></div>
         <div class="info-item"><div class="lbl">Google Meet</div><div class="val" id="bv-meet-link" style="word-break:break-all"></div></div>
       </div>
+      <div id="bv-progress-section" style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <div style="font-size:13px;font-weight:600">Module Progress</div>
+          <button class="btn btn-outline btn-sm" id="bv-add-module-btn" style="display:none" onclick="openAddBatchModuleModal(_bvCurrentBatchId)">+ Add Module</button>
+        </div>
+        <div id="bv-progress-list"></div>
+      </div>
       <div id="bv-mt-section" style="margin-bottom:14px">
         <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Assignments</div>
         <div id="bv-mt-list"></div>
+      </div>
+      <div id="bv-history-section" style="margin-bottom:14px;display:none">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Change History</div>
+        <div id="bv-history-list"></div>
       </div>
       <div style="font-size:13px;font-weight:600;margin-bottom:8px">Student List (sample)</div>
       <div id="bv-student-list" style="font-size:13px;color:var(--gray-600);line-height:2"></div>
     </div>
     <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modal-batch-view')">Close</button></div>
+  </div>
+</div>
+
+<!-- Add Module to Batch Modal -->
+<!-- A batch's modules are fixed once it is created, so this dialog is the only way to
+     widen its scope. It appends classes for the new module and leaves every existing
+     class (and its attendance) exactly as it is. -->
+<div class="modal-overlay" id="modal-add-batch-module">
+  <div class="modal-box" style="max-width:600px">
+    <div class="modal-header"><h3>Add Module to Batch</h3><button class="modal-close" onclick="closeModal('modal-add-batch-module')">×</button></div>
+    <div class="modal-body">
+      <div id="abm-batch-line" style="font-size:12px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">Module to add *</label>
+        <select class="form-control" id="abm-module" onchange="onAddBatchModuleChange()"></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Trainer</label>
+        <select class="form-control" id="abm-trainer" onchange="onAddBatchModuleChange()"></select>
+        <div id="abm-trainer-hint" style="font-size:11px;color:var(--gray-400);margin-top:4px"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Hours per Day</label>
+          <input type="number" class="form-control" id="abm-hours" min="0.5" max="12" step="0.5" oninput="onAddBatchModuleChange()">
+        </div>
+        <div class="form-group">
+          <label class="form-label" id="abm-slot-label">Daily Slot</label>
+          <div style="display:flex;gap:4px;align-items:center">
+            <input type="time" class="form-control" id="abm-slot-start" onchange="onAddBatchModuleChange()">
+            <span style="color:var(--gray-400)">–</span>
+            <input type="time" class="form-control" id="abm-slot-end" readonly title="Auto-calculated from start time + hours per day" style="background:var(--gray-100);color:var(--gray-500)">
+          </div>
+        </div>
+      </div>
+      <div id="abm-slot-hint" style="font-size:11px;color:var(--gray-400);margin-top:-6px;margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">First class on *</label>
+        <input type="date" class="form-control" id="abm-start" onchange="onAddBatchModuleChange()">
+      </div>
+      <div id="abm-summary" style="font-size:12px;color:var(--gray-600);background:var(--gray-50);border:1px solid var(--gray-200);border-radius:6px;padding:10px 12px;line-height:1.7"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-add-batch-module')">Cancel</button>
+      <button class="btn btn-primary" id="abm-save" onclick="submitAddBatchModule()">Add Module</button>
+    </div>
   </div>
 </div>
 
@@ -3373,14 +3430,20 @@
       </div>
       <div class="form-group">
         <label class="form-label">Module Scheduling</label>
-        <select class="form-control" id="nb-schedule-mode" onchange="renderModuleTrainerRows();recalcBatchSessions()">
+        <select class="form-control" id="nb-schedule-mode" onchange="onScheduleModeChange()">
           <option value="sequential">Sequential — one module at a time (module 2 starts after module 1 ends)</option>
-          <option value="parallel">Parallel — all modules run every day, each trainer in their own time slot</option>
+          <option value="parallel">Parallel — several modules run side by side, each trainer in their own time slot</option>
         </select>
+        <div id="nb-parallel-group-row" style="display:none;margin-top:8px">
+          <label class="form-label" style="font-size:12px">Modules at a time
+            <span style="font-size:11px;color:var(--gray-400)">(how many run side by side — the rest start as each one finishes)</span>
+          </label>
+          <input type="number" class="form-control" id="nb-parallel-group-size" value="2" min="2" step="1" style="width:120px" oninput="recalcBatchSessions();updateScheduleModeHint()">
+        </div>
         <div id="nb-schedule-mode-hint" style="font-size:11px;color:var(--gray-400);margin-top:4px"></div>
       </div>
       <div class="form-group" id="nb-cover-modules-group" style="display:none">
-        <label class="form-label">Modules this batch covers <span style="font-size:11px;color:var(--gray-400)">(tick one or more — leave all ticked to teach the full course)</span></label>
+        <label class="form-label">Modules this batch covers <span id="nb-cover-modules-label-note" style="font-size:11px;color:var(--gray-400)">(tick one or more — leave all ticked to teach the full course)</span></label>
         <div id="nb-cover-modules" style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--gray-200);border-radius:6px;background:var(--gray-50);max-height:180px;overflow:auto"></div>
         <div id="nb-cover-modules-hint" style="font-size:11px;color:var(--gray-400);margin-top:4px"></div>
       </div>
@@ -3524,15 +3587,16 @@
     <div class="modal-body">
       <div class="form-row">
         <div class="form-group"><label class="form-label">Trainer on leave *</label><select class="form-control" id="tl-trainer"><option value="">-- Select Trainer --</option></select></div>
-        <div class="form-group"><label class="form-label">From *</label><input type="date" class="form-control" id="tl-start"></div>
-        <div class="form-group"><label class="form-label">To *</label><input type="date" class="form-control" id="tl-end"></div>
+        <div class="form-group"><label class="form-label">From *</label><input type="date" class="form-control" id="tl-start" onchange="tlAutoLoad()"></div>
+        <div class="form-group"><label class="form-label">To *</label><input type="date" class="form-control" id="tl-end" onchange="tlAutoLoad()"></div>
       </div>
       <div class="form-group">
         <label class="form-label">Batches</label>
-        <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="tl-all-batches" onchange="tlToggleAllBatches()"> <b>All batches</b> (every batch this trainer teaches)</label>
-        <div id="tl-batches" style="display:none;max-height:140px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:8px;padding:8px 10px"></div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:6px;cursor:pointer"><input type="checkbox" id="tl-all-batches" onchange="tlToggleAllBatches();tlAutoLoad()"> <b>All batches</b> (every batch this trainer teaches)</label>
+        <!-- change bubbles up from the batch checkboxes, which are rendered by a helper shared with the Suspend Day modal -->
+        <div id="tl-batches" onchange="tlAutoLoad()" style="display:none;max-height:140px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:8px;padding:8px 10px"></div>
       </div>
-      <button class="btn btn-outline btn-sm" onclick="tlLoadSessions()">Load affected sessions</button>
+      <button class="btn btn-outline btn-sm" onclick="tlLoadSessions()" title="The list refreshes on its own — use this to re-check for changes">Refresh affected sessions</button>
       <div id="tl-results" style="margin-top:12px"></div>
       <div id="tl-actions" style="display:none;margin-top:14px;border-top:1px solid var(--gray-200);padding-top:12px">
         <div style="font-size:12px;color:var(--gray-500);margin-bottom:8px">For the <b>ticked</b> sessions, assign a substitute so the class happens as planned. Only when no substitute exists can the <b>admin</b> postpone them (only this trainer's track shifts forward; other trainers' classes are not moved).</div>
@@ -6260,7 +6324,7 @@ async function loadMisPanel(id) {
       const tb=document.getElementById('mis-batch-status-tbody');
       if(tb) tb.innerHTML=batches.map(b=>{
         const c=b.completion_pct>=75?'var(--success)':b.completion_pct>=40?'var(--warning)':'var(--danger)';
-        return '<tr><td><strong>'+(b.name||'--')+'</strong></td><td>'+(b.course_name||'--')+'</td><td>'+(b.start_date||'--')+'</td><td>'+(b.student_count||0)+'</td><td>'+(b.sessions_done||0)+'/'+(b.total_sessions||0)+'</td><td style="color:'+c+';font-weight:600">'+b.completion_pct+'%</td><td>'+badge(b.status||'active','bb')+'</td></tr>';
+        return '<tr><td><strong>'+(b.name||'--')+'</strong></td><td>'+(b.course_name||'--')+'</td><td>'+(b.start_date||'--')+'</td><td>'+(b.student_count||0)+'</td><td>'+(b.sessions_done||0)+'/'+(b.sessions_count!=null?b.sessions_count:(b.total_sessions||0))+'</td><td style="color:'+c+';font-weight:600">'+b.completion_pct+'%</td><td>'+badge(b.status||'active','bb')+'</td></tr>';
       }).join('')||'<tr><td colspan="7" style="padding:16px;text-align:center;color:var(--gray-400)">No data</td></tr>';
     }
     else if(id==='mis-sessions') {
@@ -9354,7 +9418,8 @@ async function loadDashboard() {
         syllCont.innerHTML = batchComp.slice(0,6).map(b => {
           const pct = b.completion_pct || 0;
           const cls = pct >= 80 ? 'green' : pct >= 50 ? 'orange' : '';
-          return '<div class="progress-wrap"><div class="progress-label"><span>' + (b.batch_name||b.name) + '</span><span>' + b.sessions_done + '/' + b.total_sessions + ' (' + pct + '%)</span></div><div class="progress-bar"><div class="progress-fill ' + cls + '" style="width:' + pct + '%"></div></div></div>';
+          const tot = b.sessions_count != null ? b.sessions_count : b.total_sessions;
+          return '<div class="progress-wrap"><div class="progress-label"><span>' + (b.batch_name||b.name) + '</span><span>' + b.sessions_done + '/' + tot + ' (' + pct + '%)</span></div><div class="progress-bar"><div class="progress-fill ' + cls + '" style="width:' + pct + '%"></div></div></div>';
         }).join('');
       } else if(syllCont) {
         syllCont.innerHTML = '<p style="color:var(--gray-400);font-size:13px;padding:8px 0">No active batches</p>';
@@ -9762,6 +9827,9 @@ function renderBatchRows(batches) {
       const mC = b.mode==='online' ? 'badge-green' : b.mode==='hybrid' ? 'badge-purple' : 'badge-blue';
       const pct = b.completion_pct || 0;
       const noSess = (b.sessions_count === 0 || b.sessions_count == null);
+      // Denominator must match the one completion_pct is calculated from (live session
+      // rows), otherwise the "done/total" cell contradicts the % beside it.
+      const sessTotal = noSess ? (b.total_sessions || 0) : b.sessions_count;
       // Action buttons follow the User Roles permission matrix (same as "+ New Batch"):
       // Edit / Gen Sessions / status changes need "Edit Batches" (manage_batches),
       // Delete needs "Delete Batches" (delete_batches). Admin always has both.
@@ -9784,7 +9852,7 @@ function renderBatchRows(batches) {
           sb += ' <button class="btn btn-outline btn-sm" style="font-size:11px" onclick="changeBatchStatus('+b.id+',\'active\')">&#8635; Reactivate</button>';
         }
       }
-      return '<tr><td style="width:36px"><input type="checkbox" class="batch-row-cb" value="'+b.id+'" onchange="onBatchCheck()" style="cursor:pointer;width:15px;height:15px"></td><td><strong>' + b.name + '</strong></td><td>' + (b.course_name||'--') + '</td><td>' + (b.center_name||'--') + '</td><td><span class="badge ' + mC + '">' + mL + '</span></td><td>' + (b.start_date||'--') + '</td><td>' + (b.end_date||'--') + '</td><td>' + (b.time_slot ? b.time_slot.replace('-',' – ') : '<span style="color:var(--gray-300)">—</span>') + '</td><td>' + (b.trainer_name||'--') + '</td><td>' + (b.student_count||0) + '</td><td>' + (b.sessions_done||0) + '/' + (b.total_sessions||120) + '</td><td><div style="display:flex;align-items:center;gap:6px"><div class="progress-bar" style="width:60px"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div>' + pct + '%</div></td><td>' + statusBadge(b.status) + '</td><td style="white-space:nowrap">' + sb + '</td></tr>';
+      return '<tr><td style="width:36px"><input type="checkbox" class="batch-row-cb" value="'+b.id+'" onchange="onBatchCheck()" style="cursor:pointer;width:15px;height:15px"></td><td><strong>' + b.name + '</strong></td><td>' + (b.course_name||'--') + '</td><td>' + (b.center_name||'--') + '</td><td><span class="badge ' + mC + '">' + mL + '</span></td><td>' + (b.start_date||'--') + '</td><td>' + (b.end_date||'--') + '</td><td>' + (b.time_slot ? b.time_slot.replace('-',' – ') : '<span style="color:var(--gray-300)">—</span>') + '</td><td>' + (b.trainer_name||'--') + '</td><td>' + (b.student_count||0) + '</td><td>' + (b.sessions_done||0) + '/' + sessTotal + '</td><td><div style="display:flex;align-items:center;gap:6px"><div class="progress-bar" style="width:60px"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div>' + pct + '%</div></td><td>' + statusBadge(b.status) + '</td><td style="white-space:nowrap">' + sb + '</td></tr>';
     }).join('') || '<tr><td colspan="14" style="text-align:center;color:var(--gray-400);padding:20px">No batches found</td></tr>';
 }
 
@@ -9806,23 +9874,43 @@ async function loadModuleTrainerModules(courseId) {
   _mtCourseModules = courseId ? await api('GET', '/syllabus/modules?course_id=' + courseId).catch(() => []) : [];
 }
 
+// True while the batch form is editing a batch that already exists. Its module list is
+// then frozen (see renderBatchCoverModules) — sessions and attendance already hang off
+// those modules, so the scope may only change through Add / Remove Module in the batch
+// window, which knows how to do it without destroying anything.
+let _nbModulesLocked = false;
+
 // Renders the "Modules this batch covers" checklist from the selected course's
 // syllabus modules. selectedIds (optional) pre-ticks specific modules on edit;
 // if omitted, every module is ticked (i.e. the whole course).
-function renderBatchCoverModules(selectedIds) {
+//
+// On an existing batch the ticks are shown disabled. Disabled checkboxes still report
+// as :checked, so batchCoverModuleIdsForSave() keeps returning the same set and saving
+// the form leaves the batch's scope untouched — only trainer and timing come through.
+function renderBatchCoverModules(selectedIds, locked) {
   const group = document.getElementById('nb-cover-modules-group');
   const box = document.getElementById('nb-cover-modules');
   if (!group || !box) return;
+  _nbModulesLocked = !!locked;
   const mods = _mtCourseModules || [];
   if (!mods.length) { group.style.display = 'none'; box.innerHTML = ''; return; }
   group.style.display = '';
   const selSet = Array.isArray(selectedIds) && selectedIds.length ? new Set(selectedIds.map(Number)) : null;
+  // Every module is always rendered, locked or not: batchCoverModuleIdsForSave() decides
+  // "whole course" by comparing the ticked count against the number of boxes on screen,
+  // so hiding the untaught ones would make a scoped batch look like a full-course one and
+  // silently widen it on save.
   box.innerHTML = mods.map(m => {
-    const checked = selSet ? (selSet.has(Number(m.id)) ? 'checked' : '') : 'checked';
+    const isOn = selSet ? selSet.has(Number(m.id)) : true;
     const sess = m.no_of_sessions ? ' <span style="color:var(--gray-400);font-size:11px">(' + m.no_of_sessions + ' sessions)</span>' : '';
-    return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">' +
-      '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + checked + ' onchange="updateCoverModulesHint();recalcBatchSessions();onBatchCoverModulesChange()">' +
-      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + '</span></label>';
+    const notInBatch = (_nbModulesLocked && !isOn)
+      ? ' <span style="color:var(--gray-400);font-size:11px">— not in this batch</span>' : '';
+    return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;'
+      + (_nbModulesLocked ? 'cursor:default;color:' + (isOn ? 'var(--gray-600)' : 'var(--gray-400)') : 'cursor:pointer') + '">' +
+      '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + (isOn ? 'checked' : '')
+      + (_nbModulesLocked ? ' disabled' : '')
+      + ' onchange="updateCoverModulesHint();recalcBatchSessions();onBatchCoverModulesChange()">' +
+      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + notInBatch + '</span></label>';
   }).join('');
   updateCoverModulesHint();
 }
@@ -9862,10 +9950,23 @@ function batchCoverModuleIdsForSave() {
 
 function updateCoverModulesHint() {
   const hint = document.getElementById('nb-cover-modules-hint');
+  const label = document.getElementById('nb-cover-modules-label-note');
+  if (label) {
+    label.textContent = _nbModulesLocked
+      ? '(fixed once the batch exists — use Add Module in the batch window)'
+      : '(tick one or more — leave all ticked to teach the full course)';
+  }
   if (!hint) return;
   const all = document.querySelectorAll('#nb-cover-modules .nb-cover-mod').length;
   const sel = getBatchCoverModuleIds().length;
   if (!all) { hint.textContent = ''; return; }
+  if (_nbModulesLocked) {
+    // Classes and attendance already hang off these modules, so silently reshaping the
+    // list here would orphan them. Point at the one route that handles it safely.
+    hint.textContent = 'Modules are locked because this batch already exists — trainer, timing, room and mode can still be changed above. '
+      + 'To add or drop a module, open the batch and use Add Module.';
+    return;
+  }
   hint.textContent = (sel === 0 || sel === all)
     ? 'This batch covers the full course.'
     : 'This batch covers ' + sel + ' of ' + all + ' modules — sessions & end date will size to just those.';
@@ -10013,14 +10114,45 @@ function trainerQualifiedMasterIds(trainerId) {
   return new Set((mods || []).map(m => m.id));
 }
 
+// How many modules a parallel batch runs side by side. Never more than the batch
+// actually covers — asking for 4 when only 2 are ticked would just be ignored.
+function batchParallelGroupSize() {
+  const n = parseInt(document.getElementById('nb-parallel-group-size')?.value || '2');
+  const covered = batchCoveredModules().length || 1;
+  return Math.min(Math.max(2, Number.isFinite(n) ? n : 2), Math.max(2, covered));
+}
+
+function updateScheduleModeHint() {
+  const scheduleMode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
+  const groupRow = document.getElementById('nb-parallel-group-row');
+  if (groupRow) groupRow.style.display = scheduleMode === 'parallel' ? '' : 'none';
+  const sizeInput = document.getElementById('nb-parallel-group-size');
+  const covered = batchCoveredModules().length;
+  if (sizeInput && covered > 1) sizeInput.max = covered;
+  const modeHint = document.getElementById('nb-schedule-mode-hint');
+  if (!modeHint) return;
+  if (scheduleMode !== 'parallel') {
+    modeHint.textContent = 'Modules run one after another — each trainer\'s slot is used while their module is running (leave blank to use the batch slot).';
+    return;
+  }
+  const n = batchParallelGroupSize();
+  const queued = Math.max(0, covered - n);
+  modeHint.textContent = n + ' modules run every day, each in its own time slot'
+    + (queued ? ' — the remaining ' + queued + ' start as each running module finishes.' : '.')
+    + ' Modules that share a slot take turns; slots that only partly overlap are not allowed.';
+}
+
+function onScheduleModeChange() {
+  updateScheduleModeHint();
+  renderModuleTrainerRows();
+  recalcBatchSessions();
+}
+
 function renderModuleTrainerRows() {
   const container = document.getElementById('nb-module-rows');
   if (!container) return;
   const scheduleMode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
-  const modeHint = document.getElementById('nb-schedule-mode-hint');
-  if (modeHint) modeHint.textContent = scheduleMode === 'parallel'
-    ? 'Every trainer teaches every day — give each one their own time slot (they must not overlap).'
-    : 'Modules run one after another — each trainer\'s slot is used while their module is running (leave blank to use the batch slot).';
+  updateScheduleModeHint();
   if (!_mtCourseModules.length) {
     container.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">'
       + (_mtSelectedCourseId ? 'This course has no syllabus modules defined yet — add modules under Syllabus first.' : 'Select a course to assign trainers to its modules.')
@@ -10226,9 +10358,18 @@ async function openBatchFormAPI(editId) {
         }
       }
       await loadModuleTrainerModules(b.course_id || '');
-      renderBatchCoverModules(b.covered_module_ids || null);
+      // Editing an existing batch: its module list is frozen. Classes and attendance are
+      // already tied to these modules, so ticking one off here would orphan them. Adding
+      // or dropping a module goes through the batch window instead, which appends or
+      // removes classes deliberately and records why.
+      renderBatchCoverModules(b.covered_module_ids || null, true);
       const smSel = document.getElementById('nb-schedule-mode');
       if (smSel) smSel.value = b.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
+      // Batches saved before "Modules at a time" existed have no value stored; they ran
+      // every covered module at once, so seed the box with that rather than the default 2.
+      const gsInput = document.getElementById('nb-parallel-group-size');
+      if (gsInput) gsInput.value = String(b.parallel_group_size || Math.max(2, batchCoveredModules().length || 2));
+      updateScheduleModeHint();
       _mtRowSeq = 0;
       if (b.module_trainers && b.module_trainers.length) {
         const grouped = {}; // one row per trainer+slot+room+mode combination
@@ -10285,6 +10426,9 @@ async function openBatchFormAPI(editId) {
     if (meetBtn) meetBtn.disabled = false;
     const smSel = document.getElementById('nb-schedule-mode');
     if (smSel) smSel.value = 'sequential';
+    const gsInput = document.getElementById('nb-parallel-group-size');
+    if (gsInput) gsInput.value = '2';
+    updateScheduleModeHint();
     _mtCourseModules = [];
     resetModuleTrainerRows();
     renderBatchCoverModules();
@@ -10412,7 +10556,12 @@ async function persistBatchFromForm() {
     time_slot = starts[0] + '-' + ends[ends.length - 1];
   }
 
-  // Parallel mode: every trainer row needs its own slot and they must not clash
+  // Parallel mode: every trainer row needs its own slot. Only a few modules run at
+  // once now and the rest queue behind them, so two rows sharing the *identical*
+  // slot is normal — they simply never run on the same day. Slots that only partly
+  // overlap (10:00-12:00 and 11:00-13:00) can neither run together nor queue
+  // cleanly, so those are still rejected. Mirrors the backend check.
+  const groupSize = schedule_mode === 'parallel' ? batchParallelGroupSize() : null;
   if (schedule_mode === 'parallel' && moduleAssignments.length > 1) {
     const overlap = (a, b) => { const [s1,e1] = a.split('-'), [s2,e2] = b.split('-'); return !(e1 <= s2 || e2 <= s1); };
     for (const a of moduleAssignments) {
@@ -10422,26 +10571,33 @@ async function persistBatchFromForm() {
     }
     for (let i = 0; i < moduleAssignments.length; i++) {
       for (let j = i + 1; j < moduleAssignments.length; j++) {
-        if (overlap(moduleAssignments[i].time_slot, moduleAssignments[j].time_slot)) {
-          toast('Trainer slots ' + moduleAssignments[i].time_slot + ' and ' + moduleAssignments[j].time_slot + ' overlap — parallel modules must run at different times', 'error');
+        const a = moduleAssignments[i].time_slot, b = moduleAssignments[j].time_slot;
+        if (a !== b && overlap(a, b)) {
+          toast('Trainer slots ' + a + ' and ' + b + ' partly overlap — give them the same slot to run one after the other, or slots that do not clash to run side by side', 'error');
           return null;
         }
       }
+    }
+    const distinctSlots = new Set(moduleAssignments.map(a => a.time_slot)).size;
+    const needed = Math.min(groupSize, moduleAssignments.length);
+    if (distinctSlots < needed) {
+      toast('This batch runs ' + groupSize + ' modules at a time but the trainers share only ' + distinctSlots + ' distinct time slot' + (distinctSlots !== 1 ? 's' : '') + ' — give ' + needed + ' of them different slots, or lower "Modules at a time"', 'error');
+      return null;
     }
   }
 
   try {
     if (editId) {
-      await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, mode, module_ids: batchCoverModuleIdsForSave() });
-      const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
+      await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: batchCoverModuleIdsForSave() });
+      const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
       if (mtRes && mtRes.sessions_moved > 0) {
         toast(mtRes.sessions_moved + ' remaining session(s) moved to the new trainer', 'success');
       }
       return { id: parseInt(editId), created: false, name, total_sessions };
     } else {
-      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, module_ids: batchCoverModuleIdsForSave() });
+      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, module_ids: batchCoverModuleIdsForSave() });
       if (moduleAssignments.length) {
-        await api('POST', '/batches/' + res.id + '/module-trainers', { assignments: moduleAssignments, schedule_mode }).catch(e => toast('Module assignments not saved: ' + e.message, 'error'));
+        await api('POST', '/batches/' + res.id + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => toast('Module assignments not saved: ' + e.message, 'error'));
       }
       setVal('nb-batch-id', String(res.id));
       return { id: res.id, created: true, name, total_sessions };
@@ -10651,16 +10807,22 @@ function recalcBatchSessions() {
       if (h > 0) for (const id of (row.module_ids || [])) hoursByModule[Number(id)] = h;
     }
     if (mods.length && (hoursPerDay > 0 || Object.keys(hoursByModule).length)) {
-      let maxDays = 0;
+      // Only `concurrency` modules run on any given day and the rest queue behind them,
+      // so the batch lasts as long as the busiest lane — not just the longest module.
+      // Same greedy lane fill the generator uses, so the estimate matches what it builds.
+      const concurrency = Math.min(batchParallelGroupSize(), mods.length);
+      const lanes = new Array(concurrency).fill(0);
       for (const m of mods) {
-        const daily = hoursByModule[Number(m.id)] || (hoursPerDay > 0 ? hoursPerDay / mods.length : 0) || 1;
+        const daily = hoursByModule[Number(m.id)] || (hoursPerDay > 0 ? hoursPerDay / concurrency : 0) || 1;
         const content = (Number(m.no_of_sessions) || 1) * (Number(m.hours_per_session) || 1);
-        maxDays = Math.max(maxDays, Math.ceil(content / daily));
+        const days = Math.max(1, Math.ceil(content / daily));
+        lanes[lanes.indexOf(Math.min(...lanes))] += days;
       }
+      const maxDays = lanes.length ? Math.max(...lanes) : 0;
       if (maxDays > 0) {
         sessions = maxDays;
         parallelUsed = true;
-        sourceNote += ' · parallel: longest module sets the length';
+        sourceNote += ' · parallel: ' + concurrency + ' at a time, busiest lane sets the length';
       }
     }
   }
@@ -10979,9 +11141,17 @@ async function deleteHoliday(id, name) {
 async function saveHolidays() {}
 
 
+// The batch currently open in the View window — Add / Remove Module act on it.
+let _bvCurrentBatchId = null;
+
+function canManageBatches() {
+  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.manage_batches)));
+}
+
 async function openBatchModalAPI(id) {
   try {
     const b = await api('GET', '/batches/' + id);
+    _bvCurrentBatchId = id;
     const setEl = (elId, val) => { const el = document.getElementById(elId); if(el) el.textContent = val; };
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     const modeLabel = (m) => m==='online' ? 'Online' : m==='hybrid' ? 'Hybrid' : m==='offline' ? 'Offline' : '--';
@@ -10991,13 +11161,92 @@ async function openBatchModalAPI(id) {
     setEl('bv-start', b.start_date||'--');
     setEl('bv-end', b.end_date||'--');
     setEl('bv-time-slot', b.time_slot ? b.time_slot.replace('-', ' – ') : '--');
-    setEl('bv-schedule-mode', b.schedule_mode === 'parallel' ? 'Parallel (modules run side by side)' : 'Sequential (one module at a time)');
+    // Older parallel batches have no group size stored — they ran every covered module
+    // at once, so say that rather than showing a number the batch was never saved with.
+    setEl('bv-schedule-mode', b.schedule_mode === 'parallel'
+      ? (b.parallel_group_size ? 'Parallel — ' + b.parallel_group_size + ' modules at a time' : 'Parallel — all modules at a time')
+      : 'Sequential (one module at a time)');
     setEl('bv-hours-per-day', b.hours_per_day ? b.hours_per_day + ' h' : '--');
     setEl('bv-days-per-week', b.days_per_week || '--');
     setEl('bv-total-sessions', b.total_sessions || '--');
     setEl('bv-students', (b.students||[]).length);
     const ml = document.getElementById('bv-meet-link');
     if (ml) ml.innerHTML = b.meet_link ? '<a href="' + esc(b.meet_link) + '" target="_blank" style="color:var(--primary)">' + esc(b.meet_link) + '</a>' : '--';
+
+    // Module Progress — how far each module of this batch has been taught. Counted from
+    // the sessions that exist for that module, suspended ones excluded, which is the same
+    // basis as the Completion column on the Batches list.
+    const progSection = document.getElementById('bv-progress-section');
+    const progList = document.getElementById('bv-progress-list');
+    const mp = b.module_progress || [];
+    if (progList) {
+      if (!mp.length) {
+        if (progSection) progSection.style.display = 'none';
+      } else {
+        if (progSection) progSection.style.display = '';
+        const anySessions = mp.some(m => m.sessions_count > 0);
+        const mayManage = canManageBatches();
+        progList.innerHTML = mp.map(m => {
+          const pct = m.completion_pct || 0;
+          // A module with no sessions is not 0% taught — it has no schedule yet. Saying
+          // "not scheduled yet" avoids reading like the trainer has fallen behind.
+          const right = m.sessions_count > 0
+            ? m.sessions_done + '/' + m.sessions_count + ' (' + pct + '%)'
+            : '<span style="color:var(--gray-400)">not scheduled yet</span>';
+          const who = m.trainer_name ? ' <span style="color:var(--gray-400);font-size:11px">· ' + esc(m.trainer_name) + '</span>' : '';
+          // Only modules with nothing taught can be dropped — the backend enforces it too.
+          // Showing the link only where it would work saves a click that ends in a refusal.
+          const rm = (mayManage && m.removable)
+            ? ' <a href="#" onclick="removeBatchModule(event,' + m.module_id + ')" title="Remove this module from the batch"'
+              + ' style="color:var(--danger);font-size:11px;text-decoration:none;margin-left:6px">remove</a>'
+            : '';
+          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + who + rm + '</span><span>' + right + '</span></div>'
+            + '<div class="progress-bar"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div></div>';
+        }).join('')
+        + (anySessions ? '' : '<div style="font-size:11px;color:var(--gray-400);margin-top:4px">No sessions generated for this batch yet.</div>');
+      }
+    }
+
+    // Add Module is offered only on a scoped batch: an empty covered list means the batch
+    // already teaches the whole course, so there is nothing left to add.
+    const addBtn = document.getElementById('bv-add-module-btn');
+    if (addBtn) addBtn.style.display = (canManageBatches() && (b.covered_module_ids || []).length) ? '' : 'none';
+
+    // Module Change History — the record of how this batch's syllabus scope grew. Titles
+    // and names are snapshots taken at the time, so a renamed module still reads correctly.
+    const histSection = document.getElementById('bv-history-section');
+    const histList = document.getElementById('bv-history-list');
+    const hist = b.module_history || [];
+    if (histList) {
+      if (!hist.length) {
+        if (histSection) histSection.style.display = 'none';
+      } else {
+        if (histSection) histSection.style.display = '';
+        histList.innerHTML = hist.map(h => {
+          const added = h.action === 'added';
+          const when = String(h.created_at || '').replace('T', ' ').slice(0, 16);
+          const bits = [];
+          if (h.trainer_name) bits.push('Trainer: ' + esc(h.trainer_name));
+          if (h.time_slot) bits.push('Slot: ' + esc(h.time_slot).replace('-', ' – '));
+          if (added && h.starts_on) bits.push('From: ' + esc(h.starts_on));
+          if (added && h.sessions_created) bits.push(h.sessions_created + ' classes added');
+          if (!added && h.sessions_removed) bits.push(h.sessions_removed + ' scheduled classes deleted');
+          if (h.old_end_date && h.new_end_date && h.old_end_date !== h.new_end_date) {
+            bits.push('End date ' + esc(h.old_end_date) + ' → ' + esc(h.new_end_date));
+          }
+          return '<div style="border-left:3px solid ' + (added ? 'var(--success)' : 'var(--danger)')
+            + ';background:var(--gray-50);border-radius:0 6px 6px 0;padding:8px 12px;margin-bottom:6px;font-size:12px">'
+            + '<div style="font-weight:600;color:var(--gray-700)">'
+            +   (added ? 'Added' : 'Removed') + ' &nbsp;' + esc(h.module_title || 'Module')
+            + '</div>'
+            + (bits.length ? '<div style="color:var(--gray-500);margin-top:2px">' + bits.join(' &nbsp;•&nbsp; ') + '</div>' : '')
+            + '<div style="color:var(--gray-400);margin-top:2px">'
+            +   (h.changed_by_name ? 'by ' + esc(h.changed_by_name) : 'by system') + (when ? ' · ' + esc(when) : '')
+            + '</div>'
+            + '</div>';
+        }).join('');
+      }
+    }
 
     // Module Assignments — one card per trainer (grouped like the edit form)
     const mtSection = document.getElementById('bv-mt-section');
@@ -11041,6 +11290,212 @@ async function openBatchModalAPI(id) {
     if(sl) sl.innerHTML = (b.students||[]).map(s => '<div>' + esc(s.name) + '</div>').join('') || '<div style="color:var(--gray-400)">No students enrolled</div>';
     openModal('modal-batch-view');
   } catch(e) { toast('Error loading batch: ' + e.message, 'error'); }
+}
+
+// ===================================================
+// ADD / REMOVE A MODULE ON AN EXISTING BATCH
+// ===================================================
+// A batch's modules are fixed once it exists, so this pair of actions is the only way
+// its scope may change. Adding appends classes for the new module on free working days
+// and never touches a class that already exists — a trainer who has finished a module
+// keeps every conducted class and its attendance, and simply picks up the new one
+// alongside. Removing is allowed only while a module has taught nothing at all.
+let _abmState = { batchId: null, batch: null, addable: [], trainers: [] };
+
+// Master-module IDs this trainer is qualified for, from the list this dialog loaded.
+// Deliberately not sharing _mtTrainers: the batch form owns that cache and may not be open.
+function abmQualifiedMasterIds(trainerId) {
+  if (!trainerId) return null;
+  const t = (_abmState.trainers || []).find(x => String(x.id) === String(trainerId));
+  if (!t) return null;
+  let mods = t.modules;
+  if (typeof mods === 'string') { try { mods = JSON.parse(mods); } catch (e) { mods = []; } }
+  return new Set((mods || []).map(m => m.id));
+}
+
+function abmSelectedModule() {
+  const id = document.getElementById('abm-module')?.value;
+  return (_abmState.addable || []).find(m => String(m.id) === String(id)) || null;
+}
+
+async function openAddBatchModuleModal(batchId) {
+  if (!batchId) return;
+  try {
+    const batch = await api('GET', '/batches/' + batchId);
+    const [allModules, trainers] = await Promise.all([
+      api('GET', '/syllabus/modules?course_id=' + batch.course_id).catch(() => []),
+      api('GET', '/trainers').catch(() => [])
+    ]);
+    // An empty covered list is how "teaches the whole course" is stored, so such a batch
+    // has nothing left to add. The backend refuses it; say so before opening an empty form.
+    const covered = new Set((batch.covered_module_ids || []).map(Number));
+    if (!covered.size) { toast('This batch already covers every module of the course.', 'error'); return; }
+    const addable = allModules.filter(m => !covered.has(Number(m.id)));
+    if (!addable.length) { toast('Every module of this course is already in this batch.', 'error'); return; }
+
+    _abmState = { batchId: batchId, batch: batch, addable: addable, trainers: trainers };
+
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const parallel = batch.schedule_mode === 'parallel';
+    const line = document.getElementById('abm-batch-line');
+    if (line) {
+      line.innerHTML = '<strong>' + esc(batch.name) + '</strong> · ' + esc(batch.course_name || '')
+        + ' · ' + (parallel ? 'runs modules in parallel' : 'runs modules one at a time')
+        + ' · ends ' + esc(batch.end_date || '--')
+        + '<div style="margin-top:4px">Classes already taught stay exactly as they are — the new module\'s classes are added after them.</div>';
+    }
+
+    const mSel = document.getElementById('abm-module');
+    if (mSel) {
+      mSel.innerHTML = '<option value="">-- Select Module --</option>' + addable.map(m =>
+        '<option value="' + m.id + '">' + esc(m.title || 'Module')
+        + (m.no_of_sessions ? ' (' + m.no_of_sessions + ' sessions)' : '') + '</option>').join('');
+    }
+
+    // Hours per day defaults to the batch's own, which is also what the backend falls back
+    // to when the slot does not imply a length.
+    const hrs = document.getElementById('abm-hours');
+    if (hrs) hrs.value = batch.hours_per_day || 3;
+
+    const slotLabel = document.getElementById('abm-slot-label');
+    if (slotLabel) slotLabel.textContent = parallel ? 'Daily Slot *' : 'Daily Slot (optional)';
+    const ss = document.getElementById('abm-slot-start'); if (ss) ss.value = '';
+    const se = document.getElementById('abm-slot-end'); if (se) se.value = '';
+
+    // Never before today and never before the batch starts — the same floor the backend uses.
+    const today = new Date().toISOString().slice(0, 10);
+    const floor = (batch.start_date && batch.start_date > today) ? batch.start_date : today;
+    const sd = document.getElementById('abm-start');
+    if (sd) { sd.min = floor; sd.value = floor; }
+
+    onAddBatchModuleChange();
+    openModal('modal-add-batch-module');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+}
+
+function onAddBatchModuleChange() {
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const batch = _abmState.batch || {};
+  const parallel = batch.schedule_mode === 'parallel';
+  const mod = abmSelectedModule();
+
+  // End time follows start + hours, exactly like the trainer rows on the batch form, so
+  // the slot length and the hours-per-day figure can never disagree.
+  const hours = parseFloat(document.getElementById('abm-hours')?.value || '0') || 0;
+  const startT = document.getElementById('abm-slot-start')?.value || '';
+  const endEl = document.getElementById('abm-slot-end');
+  if (endEl) {
+    if (startT && hours > 0) {
+      const [h, m] = startT.split(':').map(Number);
+      const total = h * 60 + m + Math.round(hours * 60);
+      endEl.value = String(Math.floor(total / 60) % 24).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+    } else {
+      endEl.value = '';
+    }
+  }
+
+  // Trainers: qualification is enforced by the backend, so unqualified ones are shown but
+  // not selectable rather than hidden — a coordinator looking for a name needs to see why
+  // it is not available.
+  const tSel = document.getElementById('abm-trainer');
+  const prevTrainer = tSel ? tSel.value : '';
+  if (tSel) {
+    const needed = mod ? mod.master_module_id : null;
+    tSel.innerHTML = '<option value="">-- No trainer yet --</option>' + (_abmState.trainers || []).map(t => {
+      const q = abmQualifiedMasterIds(t.id);
+      const ok = !needed || (q && q.has(needed));
+      return '<option value="' + t.id + '"' + (String(t.id) === String(prevTrainer) ? ' selected' : '') + (ok ? '' : ' disabled')
+        + '>' + esc(t.name) + (ok ? '' : ' — not qualified') + '</option>';
+    }).join('');
+    if (tSel.selectedIndex < 0 || tSel.options[tSel.selectedIndex]?.disabled) tSel.value = '';
+  }
+  const tHint = document.getElementById('abm-trainer-hint');
+  if (tHint) {
+    tHint.textContent = mod && mod.master_module_id
+      ? 'Only trainers qualified for this module can be picked — add the module to a trainer under Trainers to widen the list.'
+      : 'Optional — the module can be scheduled first and a trainer assigned later.';
+  }
+
+  // Slots already in use, so the coordinator can pick one that shares a slot (the modules
+  // take turns) or a clean one (they run side by side). A partial overlap is refused.
+  const usedSlots = Array.from(new Set((batch.module_trainers || []).map(mt => mt.time_slot).filter(Boolean)));
+  const sHint = document.getElementById('abm-slot-hint');
+  if (sHint) {
+    sHint.innerHTML = (parallel ? 'This batch runs modules in parallel, so the new module needs its own daily slot. ' : '')
+      + (usedSlots.length ? 'Already in use: ' + usedSlots.map(s => esc(s).replace('-', ' – ')).join(', ')
+          + '. Use the same slot to take turns, or one that does not clash to run side by side.'
+        : 'Leave blank to use the batch\'s own timing.');
+  }
+
+  // A rough size for the addition. The exact dates are worked out server-side against
+  // holidays, working days and days this batch is already busy, so this is only a guide.
+  const sum = document.getElementById('abm-summary');
+  if (sum) {
+    if (!mod) { sum.innerHTML = 'Pick a module to see how many classes will be added.'; return; }
+    const perDay = (startT && endEl && endEl.value)
+      ? (((Number(endEl.value.slice(0, 2)) * 60 + Number(endEl.value.slice(3))) - (Number(startT.slice(0, 2)) * 60 + Number(startT.slice(3)))) / 60)
+      : (hours || Number(batch.hours_per_day) || 1);
+    const contentHours = (Number(mod.no_of_sessions) || 1) * (Number(mod.hours_per_session) || 1);
+    const days = Math.max(1, Math.ceil(contentHours / (perDay > 0 ? perDay : 1)));
+    const from = document.getElementById('abm-start')?.value || '';
+    sum.innerHTML = '<strong>' + esc(mod.title) + '</strong> is ' + contentHours + ' hours of content.<br>'
+      + 'At ' + perDay + ' h/day that is about <strong>' + days + ' classes</strong>'
+      + (from ? ', starting ' + esc(from) : '') + '.<br>'
+      + '<span style="color:var(--gray-500)">The exact dates skip holidays, non-teaching days and days this batch is already full. '
+      + 'If they run past ' + esc(batch.end_date || 'the end date') + ', the batch end date moves out so the module still gets its full hours.</span>';
+  }
+}
+
+async function submitAddBatchModule() {
+  const btn = document.getElementById('abm-save');
+  const moduleId = document.getElementById('abm-module')?.value;
+  if (!moduleId) { toast('Pick a module to add', 'error'); return; }
+  const startDate = document.getElementById('abm-start')?.value;
+  if (!startDate) { toast('Pick the date of the first class', 'error'); return; }
+
+  const s = document.getElementById('abm-slot-start')?.value || '';
+  const e = document.getElementById('abm-slot-end')?.value || '';
+  const timeSlot = (s && e) ? (s + '-' + e) : '';
+  const parallel = (_abmState.batch || {}).schedule_mode === 'parallel';
+  if (parallel && !timeSlot) { toast('This batch runs modules in parallel — give the new module its own daily slot', 'error'); return; }
+
+  const payload = {
+    module_id: parseInt(moduleId),
+    trainer_id: document.getElementById('abm-trainer')?.value || null,
+    time_slot: timeSlot,
+    start_date: startDate,
+    hours_per_day: parseFloat(document.getElementById('abm-hours')?.value || '0') || null
+  };
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  try {
+    const r = await api('POST', '/batches/' + _abmState.batchId + '/modules', payload);
+    toast(r.message || 'Module added', 'success');
+    // A short module can run out of free days before it gets its full hours; the backend
+    // still adds what it could and says so, which must not be lost behind a success toast.
+    if (r.warning) toast(r.warning, 'error');
+    closeModal('modal-add-batch-module');
+    await openBatchModalAPI(_abmState.batchId);
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+  } catch (err) {
+    toast('Error: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Add Module'; }
+  }
+}
+
+async function removeBatchModule(ev, moduleId) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const batchId = _bvCurrentBatchId;
+  if (!batchId || !moduleId) return;
+  if (!(await uiConfirm('This deletes the module\'s scheduled classes and drops it from the batch. Classes that have already been conducted are never touched — a module with any of those cannot be removed at all.',
+    { title: 'Remove module from batch', okText: 'Remove', danger: true }))) return;
+  try {
+    const r = await api('DELETE', '/batches/' + batchId + '/modules/' + moduleId);
+    toast(r.message || 'Module removed', 'success');
+    await openBatchModalAPI(batchId);
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
 
 // ===================================================
@@ -11586,6 +12041,9 @@ function tlTrainerChanged() {
         + subs.map(x => '<option value="' + x.id + '">' + (x.name || 'Trainer ' + x.id) + '</option>').join('')
       : '<option value="">-- No other trainer in ' + (t.center_name || 'this center') + ' --</option>';
   }
+  // Cancels any request still in flight for the previous trainer. Nothing loads
+  // until batches are ticked, which is deliberate — see the note above.
+  tlAutoLoad();
 }
 
 async function openTrainerLeaveModal() {
@@ -11622,23 +12080,53 @@ async function openTrainerLeaveModal() {
   openModal('modal-trainer-leave');
 }
 
-async function tlLoadSessions() {
+let _tlReqGen = 0;      // guards against a slow request overwriting a newer one
+let _tlAutoTimer = null;
+
+// The session list must always match the inputs above it. Any change to trainer,
+// dates or batches drops the stale table (and the Assign/Postpone actions with it)
+// and reloads once the selection is complete again — so a coordinator can never
+// act on a list that no longer reflects what they picked.
+function tlAutoLoad() {
+  _tlReqGen++;   // immediately invalidates anything already in flight
+  const results = document.getElementById('tl-results');
+  const actions = document.getElementById('tl-actions');
+  if(results) results.innerHTML = '';
+  if(actions) actions.style.display = 'none';
+  clearTimeout(_tlAutoTimer);
+  _tlAutoTimer = setTimeout(() => tlLoadSessions(true), 200);
+}
+
+// silent = triggered by an input change rather than the button, so an incomplete
+// selection is reported inline rather than as a toast on every edit.
+async function tlLoadSessions(silent) {
+  const myGen = ++_tlReqGen;
   const trainerId = (document.getElementById('tl-trainer') || {}).value || '';
   const start = (document.getElementById('tl-start') || {}).value || '';
   const end = (document.getElementById('tl-end') || {}).value || '';
   const results = document.getElementById('tl-results');
   const actions = document.getElementById('tl-actions');
-  if(!trainerId) { toast('Select the trainer on leave', 'error'); return; }
-  if(!start || !end) { toast('Pick the leave dates (from / to)', 'error'); return; }
+  // Incomplete selection: the button path complains, the automatic path shows the
+  // same wording inline so the coordinator can see what is still missing.
+  const stop = (msg) => {
+    if(actions) actions.style.display = 'none';
+    if(silent) { if(results) results.innerHTML = '<div style="font-size:12px;color:var(--gray-400);padding:8px 0">' + msg + '</div>'; }
+    else toast(msg, 'error');
+  };
+  if(!trainerId) { stop('Select the trainer on leave'); return; }
+  if(!start || !end) { stop('Pick the leave dates (from / to)'); return; }
+  if(end < start) { stop('The "To" date cannot be before the "From" date'); return; }
   let batchQ = '';
   const tlAll = (document.getElementById('tl-all-batches') || {}).checked;
   if(!tlAll) {
     const ids = Array.from(document.querySelectorAll('.tl-batch-check:checked')).map(c => c.value);
-    if(!ids.length) { toast('Tick at least one batch, or select "All batches"', 'error'); return; }
+    if(!ids.length) { stop('Tick at least one batch, or select "All batches"'); return; }
     batchQ = '&batch_ids=' + ids.join(',');
   }
+  if(results) results.innerHTML = '<div style="font-size:12px;color:var(--gray-400);padding:8px 0">Loading affected sessions…</div>';
   try {
     const rows = await api('GET', '/sessions/trainer-leave?trainer_id=' + encodeURIComponent(trainerId) + '&start=' + start + '&end=' + end + batchQ);
+    if(myGen !== _tlReqGen) return; // inputs changed again while this was in flight
     if(!rows.length) {
       if(results) results.innerHTML = '<div style="font-size:12px;color:var(--gray-500);padding:8px 0">No scheduled sessions for this trainer in that range — nothing to do.</div>';
       if(actions) actions.style.display = 'none';
@@ -11660,7 +12148,12 @@ async function tlLoadSessions() {
     html += '</tbody></table>';
     if(results) results.innerHTML = html;
     if(actions) actions.style.display = '';
-  } catch(e) { toast('Error: ' + e.message, 'error'); }
+  } catch(e) {
+    if(myGen !== _tlReqGen) return;
+    if(results) results.innerHTML = '';
+    if(actions) actions.style.display = 'none';
+    toast('Error: ' + e.message, 'error');
+  }
 }
 
 function tlSelectedIds() {

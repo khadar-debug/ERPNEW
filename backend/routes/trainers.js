@@ -73,6 +73,24 @@ router.get('/availability', async (req, res) => {
       LEFT JOIN centers c ON c.id = t.center_id
       LEFT JOIN batches b ON b.status = 'active'
         AND (b.trainer_id = t.id OR EXISTS (SELECT 1 FROM batch_module_trainers bmt WHERE bmt.batch_id = b.id AND bmt.trainer_id = t.id))
+        -- A trainer stops being committed to a batch once the batch is past its end date,
+        -- or once every session that is theirs has been taught. On a parallel batch each
+        -- module finishes at a different time, so waiting for the whole batch to be marked
+        -- completed left a trainer looking booked for weeks after their module ended.
+        -- Both tests also require that nothing of theirs is still scheduled: sessions can
+        -- run past a stale end_date, and freeing a trainer who still has classes would
+        -- invite a double-booking.
+        -- The EXISTS guard matters: a batch whose sessions have not been generated yet has
+        -- no rows to inspect, and must still count as a commitment.
+        AND NOT (b.end_date IS NOT NULL AND b.end_date < to_char(CURRENT_DATE,'YYYY-MM-DD')
+                 AND NOT EXISTS (SELECT 1 FROM sessions sz WHERE sz.batch_id = b.id AND sz.trainer_id = t.id
+                                   AND sz.status NOT IN ('completed','cancelled','suspended')
+                                   AND sz.date >= to_char(CURRENT_DATE,'YYYY-MM-DD')))
+        AND NOT (
+          EXISTS (SELECT 1 FROM sessions sx WHERE sx.batch_id = b.id AND sx.trainer_id = t.id)
+          AND NOT EXISTS (SELECT 1 FROM sessions sy WHERE sy.batch_id = b.id AND sy.trainer_id = t.id
+                            AND sy.status NOT IN ('completed','cancelled','suspended'))
+        )
       LEFT JOIN students s2 ON s2.batch_id = b.id AND s2.status = 'active'
       LEFT JOIN sessions sess ON sess.trainer_id = t.id
         AND sess.date BETWEEN to_char(CURRENT_DATE,'YYYY-MM-DD') AND to_char(CURRENT_DATE + INTERVAL '7 days','YYYY-MM-DD')
@@ -96,8 +114,21 @@ router.get('/availability', async (req, res) => {
         LEFT JOIN students s ON s.batch_id = b.id
         LEFT JOIN (SELECT batch_id, MIN(time_slot) AS slot FROM batch_module_trainers WHERE trainer_id = ? GROUP BY batch_id) bt ON bt.batch_id = b.id
         WHERE (b.trainer_id = ? OR bt.batch_id IS NOT NULL) AND b.status = 'active'
+          -- Same "still committed" test as the load query above, so the listed batches
+          -- always agree with the batch count and the hours bar. Keep question marks out
+          -- of these comments: the db adapter treats every one of them as a bind
+          -- placeholder, which silently renumbers the real parameters.
+          AND NOT (b.end_date IS NOT NULL AND b.end_date < to_char(CURRENT_DATE,'YYYY-MM-DD')
+                 AND NOT EXISTS (SELECT 1 FROM sessions sz WHERE sz.batch_id = b.id AND sz.trainer_id = ?
+                                   AND sz.status NOT IN ('completed','cancelled','suspended')
+                                   AND sz.date >= to_char(CURRENT_DATE,'YYYY-MM-DD')))
+          AND NOT (
+            EXISTS (SELECT 1 FROM sessions sx WHERE sx.batch_id = b.id AND sx.trainer_id = ?)
+            AND NOT EXISTS (SELECT 1 FROM sessions sy WHERE sy.batch_id = b.id AND sy.trainer_id = ?
+                              AND sy.status NOT IN ('completed','cancelled','suspended'))
+          )
         GROUP BY b.id, c.name, ct.name, bt.slot, bt.batch_id
-      `).all(t.trainer_id, t.trainer_id);
+      `).all(t.trainer_id, t.trainer_id, t.trainer_id, t.trainer_id, t.trainer_id);
 
       // Committed hours = the trainer's own slot duration per batch when module-assigned,
       // otherwise the batch's hours_per_day.
