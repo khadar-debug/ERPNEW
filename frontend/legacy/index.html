@@ -9814,7 +9814,7 @@ function renderBatchCoverModules(selectedIds) {
     const checked = selSet ? (selSet.has(Number(m.id)) ? 'checked' : '') : 'checked';
     const sess = m.no_of_sessions ? ' <span style="color:var(--gray-400);font-size:11px">(' + m.no_of_sessions + ' sessions)</span>' : '';
     return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">' +
-      '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + checked + ' onchange="updateCoverModulesHint();recalcBatchSessions()">' +
+      '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + checked + ' onchange="updateCoverModulesHint();recalcBatchSessions();onBatchCoverModulesChange()">' +
       '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + '</span></label>';
   }).join('');
   updateCoverModulesHint();
@@ -9822,6 +9822,25 @@ function renderBatchCoverModules(selectedIds) {
 
 function getBatchCoverModuleIds() {
   return Array.from(document.querySelectorAll('#nb-cover-modules .nb-cover-mod:checked')).map(cb => parseInt(cb.value));
+}
+
+// The modules a trainer can actually be assigned to: only the ones this batch covers.
+// Nothing ticked (or no picker on screen) means the full course, same as saving does.
+function batchCoveredModules() {
+  const mods = _mtCourseModules || [];
+  const ids = getBatchCoverModuleIds();
+  if (!ids.length) return mods;
+  const set = new Set(ids.map(Number));
+  return mods.filter(m => set.has(Number(m.id)));
+}
+
+// Unticking a module up top must also drop it from any trainer row that had it,
+// otherwise the batch would save an assignment for a module it does not teach.
+function onBatchCoverModulesChange() {
+  syncModuleTrainerStateFromDom();
+  const allowed = new Set(batchCoveredModules().map(m => Number(m.id)));
+  _mtState.forEach(r => { r.module_ids = (r.module_ids || []).filter(id => allowed.has(Number(id))); });
+  renderModuleTrainerRows();
 }
 
 // For saving: an empty array tells the backend "no scoping = whole course". We send
@@ -10001,9 +10020,10 @@ function renderModuleTrainerRows() {
       + '</div>';
     return;
   }
+  const coveredModules = batchCoveredModules();
   const rowsHtml = _mtState.map(row => {
     const takenByOthers = new Set(_mtState.filter(r => r.rowId !== row.rowId).flatMap(r => r.module_ids));
-    const available = _mtCourseModules.filter(m => !takenByOthers.has(m.id));
+    const available = coveredModules.filter(m => !takenByOthers.has(m.id));
     const trainerOpts = '<option value="">-- Select Trainer --</option>'
       + _mtTrainers.map(t => '<option value="' + t.id + '"' + (String(t.id) === String(row.trainer_id) ? ' selected' : '') + '>' + t.name + '</option>').join('');
     // Strict qualification: once a trainer is chosen, only modules they are qualified for
@@ -10121,8 +10141,9 @@ async function openBatchFormAPI(editId) {
       rebuildCenters(opt.value);
       recalcBatchSessions();
       await loadModuleTrainerModules(opt.value);
-      resetModuleTrainerRows();
+      // Cover picker first — the trainer rows read their module list from it.
       renderBatchCoverModules();
+      resetModuleTrainerRows();
     };
   }
 
