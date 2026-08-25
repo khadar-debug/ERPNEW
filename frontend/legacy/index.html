@@ -477,7 +477,8 @@
     </div>
   </div>
   <div class="filters-row">
-    <select class="form-control" id="sess-batch-filter" style="width:200px" onchange="applySessionFilters()"><option value="">All Batches</option></select>
+    <select class="form-control" id="sess-batch-filter" style="width:200px" onchange="onSessionBatchChange()"><option value="">All Batches</option></select>
+    <select class="form-control" id="sess-module-filter" style="width:220px;display:none" onchange="applySessionFilters()"><option value="">All Modules</option></select>
     <input type="date" class="form-control" id="sess-date-filter" style="width:160px" onchange="applySessionFilters()">
     <select class="form-control" id="sess-trainer-filter" style="width:180px" onchange="applySessionFilters()"><option value="">All Trainers</option></select>
     <button class="btn btn-outline" onclick="applySessionFilters()">Filter</button>
@@ -487,9 +488,9 @@
   <div class="card">
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>Date</th><th>Batch</th><th>Trainer</th><th>Topic <span style="font-weight:400;font-size:10px;color:var(--gray-400)">(planned / covered)</span></th><th>Attendance</th><th>Recording</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>#</th><th>Date</th><th>Batch</th><th>Module</th><th>Trainer</th><th>Topic <span style="font-weight:400;font-size:10px;color:var(--gray-400)">(planned / covered)</span></th><th>Attendance</th><th>Recording</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="sessions-tbody">
-          <tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">Loading...</td></tr>
+          <tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">Loading...</td></tr>
         </tbody>
       </table>
     </div>
@@ -1909,8 +1910,8 @@
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th style="width:36px"><input type="checkbox" id="module-select-all" onchange="toggleAllModules(this)" style="cursor:pointer;width:15px;height:15px"></th><th>Module Name</th><th>Hours</th><th>Courses Using It</th><th>Status</th><th>Action</th></tr></thead>
-            <tbody id="modules-tbody"><tr><td colspan="6" style="text-align:center;color:var(--gray-400)">Loading...</td></tr></tbody>
+            <thead><tr><th style="width:36px"><input type="checkbox" id="module-select-all" onchange="toggleAllModules(this)" style="cursor:pointer;width:15px;height:15px"></th><th>Module ID</th><th>Module Name</th><th>Hours</th><th>Courses Using It</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="modules-tbody"><tr><td colspan="7" style="text-align:center;color:var(--gray-400)">Loading...</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -2537,6 +2538,12 @@
     <div class="modal-header"><h3 id="module-modal-title">Add Module</h3><button class="modal-close" onclick="closeModal('modal-manage-module')">×</button></div>
     <div class="modal-body">
       <input type="hidden" id="module-edit-id">
+      <!-- Shown on Edit only: the server owns this code, so it is never editable here. -->
+      <div id="module-code-row" style="display:none;margin-bottom:12px">
+        <label class="form-label">Module ID</label>
+        <div id="module-code-display" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:var(--gray-600);background:var(--gray-100);border:1px solid var(--gray-200);border-radius:6px;padding:8px 10px"></div>
+        <div style="font-size:11px;color:var(--gray-400);margin-top:4px">Generated automatically and cannot be changed.</div>
+      </div>
       <label class="form-label">Module Name *</label>
       <input class="form-input" id="module-name-input" placeholder="e.g. HTML &amp; CSS" required onkeydown="if(event.key==='Enter'){event.preventDefault();submitModule();}">
       <div style="margin-top:12px">
@@ -11204,6 +11211,11 @@ function renderSessionRows(sessions) {
       const qrBtn = isToday
         ? '<button class="btn btn-outline btn-sm" onclick="openSessionQRAPI(' + s.id + ')">QR</button>'
         : '<button class="btn btn-outline btn-sm" style="opacity:.55" onclick="qrNotAvailable(\'' + (s.date||'') + '\')">QR</button>';
+      // Sessions created before per-module scheduling carry no module_id.
+      const modName = (s.module_title || '').replace(/</g,'&lt;');
+      const modDisplay = modName
+        ? '<span style="font-size:12px" title="' + modName.replace(/"/g,'&quot;') + '">' + (modName.length > 28 ? modName.slice(0,28)+'…' : modName) + '</span>'
+        : '<span style="color:var(--gray-300)">--</span>';
       const attTotal = Number(s.attendance_total || 0);
       const attPresent = Number(s.attendance_present || 0);
       const attDisplay = attTotal > 0
@@ -11214,10 +11226,10 @@ function renderSessionRows(sessions) {
       // actions — its replacement session exists further down the schedule.
       if (String(s.status||'').toLowerCase() === 'suspended') {
         const why = (s.suspended_reason || '').replace(/"/g,'&quot;');
-        return '<tr style="opacity:.55"><td>' + (s.session_number||'--') + '</td><td style="text-decoration:line-through">' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td><span style="font-size:11px;color:#dc2626" title="' + why + '">' + (why || 'Suspended') + '</span></td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td>--</td></tr>';
+        return '<tr style="opacity:.55"><td>' + (s.session_number||'--') + '</td><td style="text-decoration:line-through">' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td><span style="font-size:11px;color:#dc2626" title="' + why + '">' + (why || 'Suspended') + '</span></td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td>--</td></tr>';
       }
-      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
-    }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
+      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
+    }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
 }
 
 // Clicking the present/total figure in the Sessions table opens a card listing
@@ -11299,6 +11311,8 @@ async function loadSessions() {
       // Keep the prior selection only if it still exists in the scoped list.
       if(prev && batches.some(b => String(b.id) === String(prev))) bSel.value = prev;
       else bSel.value = '';
+      // The module list belongs to the batch, so it has to follow that decision.
+      await loadSessionModuleFilter(bSel.value);
     }
     // Populate trainer dropdown (once)
     const tSel = document.getElementById('sess-trainer-filter');
@@ -11311,11 +11325,39 @@ async function loadSessions() {
   await applySessionFilters();
 }
 
+// The module filter only makes sense inside one batch — module titles repeat across
+// courses, so it stays hidden until a batch is picked and is rebuilt from that
+// batch's own covered modules each time.
+async function loadSessionModuleFilter(batchId) {
+  const mSel = document.getElementById('sess-module-filter');
+  if (!mSel) return;
+  if (!batchId) { mSel.style.display = 'none'; mSel.innerHTML = '<option value="">All Modules</option>'; mSel.value = ''; return; }
+  let mods = [];
+  try { mods = await api('GET', '/batches/' + batchId + '/modules'); } catch (e) { mods = []; }
+  // One module means there is nothing to filter between — don't add a dead control.
+  if (!Array.isArray(mods) || mods.length < 2) { mSel.style.display = 'none'; mSel.innerHTML = '<option value="">All Modules</option>'; mSel.value = ''; return; }
+  const prev = mSel.value;
+  mSel.innerHTML = '<option value="">All Modules</option>'
+    + mods.map(m => '<option value="' + m.id + '">' + String(m.title || 'Module').replace(/</g, '&lt;') + '</option>').join('');
+  // loadSessions() re-runs after logging content or scheduling a class; keep the
+  // coordinator's chosen module rather than silently resetting them to All Modules.
+  mSel.value = (prev && mods.some(m => String(m.id) === String(prev))) ? prev : '';
+  mSel.style.display = '';
+}
+
+// Changing the batch invalidates the module list, so rebuild it before filtering.
+async function onSessionBatchChange() {
+  const batchId = (document.getElementById('sess-batch-filter') || {}).value || '';
+  await loadSessionModuleFilter(batchId);
+  applySessionFilters();
+}
+
 async function applySessionFilters() {
   const myGen = ++_sessReqGen;
   const batchId   = (document.getElementById('sess-batch-filter')   || {}).value || '';
   const date      = (document.getElementById('sess-date-filter')    || {}).value || '';
   const trainerId = (document.getElementById('sess-trainer-filter') || {}).value || '';
+  const moduleId  = (document.getElementById('sess-module-filter')  || {}).value || '';
   // Regenerate button: only when a specific batch is selected AND none of its
   // sessions have been logged yet. Hidden until that check completes so a
   // batch with logs never briefly exposes the destructive action.
@@ -11326,8 +11368,9 @@ async function applySessionFilters() {
   if(batchId)   params.push('batch_id='   + batchId);
   if(date)      params.push('date='       + date);
   if(trainerId) params.push('trainer_id=' + trainerId);
+  if(moduleId)  params.push('module_id='  + moduleId);
   const tbody = document.getElementById('sessions-tbody');
-  if(tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">Loading...</td></tr>';
+  if(tbody) tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">Loading...</td></tr>';
   try {
     const sessions = await api('GET', '/sessions' + (params.length ? '?' + params.join('&') : ''));
     if(myGen !== _sessReqGen) return; // a newer request superseded this one
@@ -11396,6 +11439,7 @@ function clearSessionFilters() {
   if(bSel) bSel.value = '';
   if(dSel) dSel.value = '';
   if(tSel) tSel.value = '';
+  loadSessionModuleFilter('');   // no batch = no module filter
   applySessionFilters();
 }
 
@@ -22440,6 +22484,9 @@ function openAddModuleModal(e, context) {
   document.getElementById('module-name-input').value='';
   document.getElementById('module-hours-input').value='';
   document.getElementById('module-status-input').value='active';
+  // Adding: no code yet, and the row may be left over from a previous Edit.
+  const codeRow=document.getElementById('module-code-row');
+  if(codeRow) codeRow.style.display='none';
   openModal('modal-manage-module');
   setTimeout(()=>document.getElementById('module-name-input').focus(),50);
 }
@@ -22452,6 +22499,14 @@ function openManageModule(id) {
   document.getElementById('module-name-input').value=m?m.name:'';
   document.getElementById('module-hours-input').value=m&&m.hours!=null?m.hours:'';
   document.getElementById('module-status-input').value=m?(m.status||'active'):'active';
+  // On Add there is no code yet — the server generates it on save.
+  const codeRow=document.getElementById('module-code-row');
+  const codeEl=document.getElementById('module-code-display');
+  if(codeRow&&codeEl){
+    const code=m&&m.code?String(m.code).trim():'';
+    if(code){ codeEl.textContent=code; codeRow.style.display=''; }
+    else { codeEl.textContent=''; codeRow.style.display='none'; }
+  }
   openModal('modal-manage-module');
 }
 
@@ -22499,12 +22554,22 @@ async function submitModule() {
   } catch(e){ toast(e.message,'error'); }
 }
 
+// Module ID = the code the server generates on create (e.g. PH2607004). It is
+// read-only here; nothing in the UI may edit it. Rows predating the code
+// generator have none, so fall back to the numeric id rather than showing blank.
+function moduleCodeCell(m) {
+  const code = (m.code || '').trim();
+  if (code) return '<span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--gray-600)">' + code.replace(/</g,'&lt;') + '</span>';
+  return '<span style="font-size:12px;color:var(--gray-400)" title="No code was generated for this module">#' + m.id + '</span>';
+}
+
 function renderModuleRows(modules) {
   const tb=document.getElementById('modules-tbody'); if(!tb) return;
   const cntEl=document.getElementById('mod-count'); if(cntEl) cntEl.textContent=modules.length+' module'+(modules.length!==1?'s':'');
-  if(!modules.length){tb.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--gray-400)">No modules found</td></tr>';return;}
+  if(!modules.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--gray-400)">No modules found</td></tr>';return;}
   tb.innerHTML=modules.map(m=>'<tr>'
     +'<td><input type="checkbox" class="module-chk" value="'+m.id+'" style="cursor:pointer;width:15px;height:15px" onchange="updateModuleBulkBar()"></td>'
+    +'<td>'+moduleCodeCell(m)+'</td>'
     +'<td><strong>'+m.name+'</strong></td>'
     +'<td>'+(m.hours!=null?m.hours+' hrs':'--')+'</td>'
     +'<td>'+(m.course_count||0)+'</td>'

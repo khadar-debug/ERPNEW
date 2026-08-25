@@ -9,8 +9,8 @@ router.use(authenticate);
 
 router.get('/', async (req, res) => {
   try {
-    const { batch_id, date, trainer_id } = req.query;
-    let q = `SELECT s.*, b.name as batch_name,
+    const { batch_id, date, trainer_id, module_id } = req.query;
+    let q = `SELECT s.*, b.name as batch_name, sm.title as module_title,
       COALESCE(u.name, ub.name) as trainer_name,
       COALESCE(s.topic_covered, s.planned_topic) as display_topic,
       (SELECT COUNT(*) FROM attendance a WHERE a.session_id=s.id) as attendance_total,
@@ -21,10 +21,14 @@ router.get('/', async (req, res) => {
       LEFT JOIN users u ON t.user_id=u.id
       LEFT JOIN trainers tb ON b.trainer_id=tb.id
       LEFT JOIN users ub ON tb.user_id=ub.id
+      LEFT JOIN syllabus_modules sm ON s.module_id=sm.id
       WHERE 1=1`;
     const params = [];
     if (batch_id) { q += ' AND s.batch_id=?'; params.push(batch_id); }
     if (date) { q += ' AND s.date=?'; params.push(date); }
+    // 'none' catches sessions predating per-module scheduling, which have no module_id.
+    if (module_id === 'none') { q += ' AND s.module_id IS NULL'; }
+    else if (module_id) { q += ' AND s.module_id=?'; params.push(module_id); }
     if (trainer_id === 'none') { q += ' AND s.trainer_id IS NULL'; }
     else if (trainer_id) { q += ' AND s.trainer_id=?'; params.push(trainer_id); }
     if (req.user.role === 'trainer') {
