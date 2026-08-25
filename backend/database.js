@@ -583,6 +583,11 @@ async function initDb() {
     // Per-trainer delivery mode within a batch (falls back to the batch-level mode)
     "ALTER TABLE batch_module_trainers ADD COLUMN IF NOT EXISTS mode TEXT",
     "ALTER TABLE batches ADD COLUMN IF NOT EXISTS schedule_mode TEXT DEFAULT 'sequential'",
+    // How many modules a 'parallel' batch runs side by side. Parallel used to start every
+    // covered module on day one, which needed one distinct daily slot per module — six
+    // phases meant six slots. This caps the concurrent tracks; the rest queue and start as
+    // soon as a running module ends. Ignored in sequential mode.
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS parallel_group_size INTEGER",
     // Auto-generated human-readable identifier codes (PREFIX + YYMMDD + count).
     // Additive: centers.code / trainers.trainer_code / students.student_code already
     // exist; these add the missing ones. All nullable + UNIQUE so old rows stay valid.
@@ -610,6 +615,31 @@ async function initDb() {
       module_id INTEGER REFERENCES syllabus_modules(id) ON DELETE CASCADE,
       UNIQUE(batch_id, module_id)
     )`,
+    // Audit trail of module changes on a batch. A batch's modules are fixed once it
+    // exists — the only permitted changes are adding a module, or removing one that has
+    // not been taught yet — so this table is the record of how a batch's syllabus scope
+    // grew over time. Titles and names are stored as snapshots on purpose: the history
+    // must still read correctly after a module is renamed or a trainer leaves.
+    `CREATE TABLE IF NOT EXISTS batch_module_history (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+      module_id INTEGER,
+      module_title TEXT,
+      action TEXT NOT NULL CHECK(action IN ('added','removed')),
+      trainer_id INTEGER,
+      trainer_name TEXT,
+      time_slot TEXT,
+      starts_on TEXT,
+      sessions_created INTEGER DEFAULT 0,
+      sessions_removed INTEGER DEFAULT 0,
+      old_end_date TEXT,
+      new_end_date TEXT,
+      note TEXT,
+      changed_by INTEGER,
+      changed_by_name TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )`,
+    "CREATE INDEX IF NOT EXISTS ix_batch_module_history_batch ON batch_module_history(batch_id)",
     `CREATE TABLE IF NOT EXISTS enrollments (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       student_id INTEGER REFERENCES students(id),

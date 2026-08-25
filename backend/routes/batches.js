@@ -63,6 +63,54 @@ function normalizeModuleIds(moduleIds) {
   return ids;
 }
 
+// How many modules a parallel batch runs side by side. Two is the floor — one at a
+// time is what sequential mode is for. Anything unusable (blank, 0, 1, junk) becomes
+// null, which keeps the old behaviour of starting every covered module at once.
+function normalizeGroupSize(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = parseInt(v);
+  return Number.isInteger(n) && n >= 2 ? n : null;
+}
+
+// Hours in a 'HH:MM-HH:MM' slot; 0 when the slot is missing or malformed.
+function hoursInSlot(slot) {
+  if (slot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(slot)) {
+    const [s, e] = slot.split('-');
+    const mins = (Number(e.slice(0, 2)) * 60 + Number(e.slice(3))) - (Number(s.slice(0, 2)) * 60 + Number(s.slice(3)));
+    if (mins > 0) return mins / 60;
+  }
+  return 0;
+}
+
+// Spread a module's topics evenly across its teaching days. Same rule the session
+// generator uses: when there are more days than topics the current topic continues
+// rather than leaving the trailing days blank.
+function topicsForTeachingDay(topics, i, days) {
+  const T = topics.length;
+  if (!T || days < 1) return null;
+  const startIdx = Math.min(T - 1, Math.floor(i * T / days));
+  const endIdx = Math.max(startIdx + 1, Math.floor((i + 1) * T / days));
+  const slice = topics.slice(startIdx, endIdx);
+  const prevStart = i > 0 ? Math.min(T - 1, Math.floor((i - 1) * T / days)) : -1;
+  if (slice.length === 1 && startIdx === prevStart) return slice[0] + ' (contd.)';
+  return slice.join(' | ');
+}
+
+// The centre-specific holiday list for a batch, falling back to every holiday when the
+// batch has no centre or the centre's state has none of its own.
+async function holidaysForBatch(batch) {
+  try {
+    if (batch.center_id) {
+      const centre = await db.prepare('SELECT state FROM centers WHERE id=?').get(batch.center_id);
+      if (centre && centre.state) {
+        const rows = await db.prepare('SELECT date FROM holidays WHERE state=?').all(centre.state);
+        if (rows.length) return rows.map(r => r.date);
+      }
+    }
+    return (await db.prepare('SELECT date FROM holidays').all()).map(r => r.date);
+  } catch (e) { return []; }
+}
+
 // Replace the set of syllabus modules a batch covers. An empty list clears the
 // scoping, which means the batch covers the whole course again.
 async function saveBatchModules(batchId, moduleIds) {
@@ -160,7 +208,11 @@ router.get('/', async (req, res) => {
       // Suspended rows are kept as records but are not live classes — counting them
       // would inflate the batch's session count after a suspend/postpone.
       const sessionsCount = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status<>'suspended'").get(b.id)).cnt;
-      const completionPct = b.total_sessions > 0 ? Math.round((sessionsDone / b.total_sessions) * 100) : 0;
+      // Measure progress against the sessions that actually exist, not the stored
+      // batches.total_sessions. The stored total is set when the batch is created and
+      // drifts from reality (a parallel batch generates rows for every module running
+      // side by side), which pushed the bar past 100%.
+      const completionPct = sessionsCount > 0 ? Math.round((sessionsDone / sessionsCount) * 100) : 0;
       result.push({ ...b, student_count: studentCount, sessions_done: sessionsDone, sessions_count: sessionsCount, completion_pct: completionPct });
     }
     res.json(result);
@@ -182,7 +234,49 @@ router.get('/:id', async (req, res) => {
       JOIN users u ON u.id = t.user_id
       WHERE bmt.batch_id=?`).all(b.id);
     const coveredModuleIds = (await db.prepare('SELECT module_id FROM batch_modules WHERE batch_id=?').all(b.id)).map(r => r.module_id);
-    res.json({ ...b, students, sessions, module_trainers: moduleTrainers, covered_module_ids: coveredModuleIds });
+
+    // Per-module progress for the View Batch window. Measured against the session rows
+    // that actually exist for each module, with suspended ones left out — the same rule
+    // the batch completion bar uses, so the two can never disagree. Modules with no
+    // sessions yet are still listed at 0%, otherwise a module nobody has scheduled would
+    // quietly vanish from the batch.
+    const progressModules = coveredModuleIds.length
+      ? await db.prepare(`SELECT id, title, module_number FROM syllabus_modules
+          WHERE course_id = ? AND id IN (${coveredModuleIds.map(() => '?').join(',')}) ORDER BY module_number, id`).all(b.course_id, ...coveredModuleIds)
+      : await db.prepare('SELECT id, title, module_number FROM syllabus_modules WHERE course_id = ? ORDER BY module_number, id').all(b.course_id);
+    const sessionCounts = await db.prepare(`SELECT module_id, COUNT(*) AS total, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS done
+      FROM sessions WHERE batch_id = ? AND status <> 'suspended' GROUP BY module_id`).all(b.id);
+    const countByModule = {};
+    for (const c of sessionCounts) countByModule[c.module_id] = { total: Number(c.total) || 0, done: Number(c.done) || 0 };
+    const trainerByModule = {};
+    for (const mt of moduleTrainers) trainerByModule[mt.module_id] = mt.trainer_name;
+    const moduleProgress = progressModules.map(m => {
+      const c = countByModule[m.id] || { total: 0, done: 0 };
+      return {
+        module_id: m.id,
+        title: m.title,
+        trainer_name: trainerByModule[m.id] || null,
+        sessions_done: c.done,
+        sessions_count: c.total,
+        completion_pct: c.total > 0 ? Math.round((c.done / c.total) * 100) : 0,
+      };
+    });
+
+    // Which modules could still be removed: only those with nothing taught and no
+    // attendance marked. Worked out here so the batch window can show the option
+    // without the user having to click and be told no.
+    const conducted = await db.prepare(`SELECT module_id, COUNT(*) AS c FROM sessions
+      WHERE batch_id = ? AND status = 'completed' GROUP BY module_id`).all(b.id);
+    const conductedByModule = {};
+    for (const c of conducted) conductedByModule[c.module_id] = Number(c.c) || 0;
+    for (const m of moduleProgress) {
+      m.conducted_count = conductedByModule[m.module_id] || 0;
+      m.removable = coveredModuleIds.length > 1 && m.conducted_count === 0;
+    }
+
+    const moduleHistory = await db.prepare('SELECT * FROM batch_module_history WHERE batch_id=? ORDER BY created_at DESC, id DESC').all(b.id);
+
+    res.json({ ...b, students, sessions, module_trainers: moduleTrainers, covered_module_ids: coveredModuleIds, module_progress: moduleProgress, module_history: moduleHistory });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -200,6 +294,227 @@ router.get('/:id/modules', async (req, res) => {
     if (scoped.length) return res.json(scoped);
     const all = await db.prepare('SELECT id, title, no_of_sessions FROM syllabus_modules WHERE course_id=? ORDER BY module_number, id').all(batch.course_id);
     res.json(all);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /:id/module-history — the audit trail of modules added to / removed from a batch
+router.get('/:id/module-history', async (req, res) => {
+  try {
+    const rows = await db.prepare(`SELECT * FROM batch_module_history WHERE batch_id=? ORDER BY created_at DESC, id DESC`).all(req.params.id);
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /:id/modules — add one module to a batch that already exists.
+//
+// A batch's syllabus scope is fixed once it is created; adding is the only way it may
+// grow. This never touches a session that already exists, which is the whole point: a
+// trainer who has finished their module keeps every conducted class, its attendance and
+// its history, and simply picks up the new module alongside. Classes for the new module
+// are appended on free working days from the chosen start date, and the batch end date
+// is pushed out if the module does not fit, so it always gets its full syllabus hours.
+router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const batchId = parseInt(req.params.id);
+    const batch = await db.prepare('SELECT * FROM batches WHERE id=?').get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+
+    const moduleId = parseInt(req.body.module_id);
+    if (!Number.isInteger(moduleId) || moduleId <= 0) return res.status(400).json({ error: 'Pick a module to add.' });
+    const mod = await db.prepare('SELECT id, title, no_of_sessions, hours_per_session, master_module_id FROM syllabus_modules WHERE id=? AND course_id=?').get(moduleId, batch.course_id);
+    if (!mod) return res.status(400).json({ error: 'That module does not belong to this batch\'s course.' });
+
+    // No batch_modules rows is how "covers the whole course" is stored, so such a batch
+    // already teaches every module and there is nothing left to add. Say that plainly
+    // rather than writing a row that would silently shrink the batch to one module.
+    const coveredIds = (await db.prepare('SELECT module_id FROM batch_modules WHERE batch_id=?').all(batchId)).map(r => r.module_id);
+    if (!coveredIds.length) return res.status(400).json({ error: 'This batch already covers every module of the course, so there is nothing to add.' });
+    if (coveredIds.map(Number).includes(moduleId)) return res.status(400).json({ error: `"${mod.title}" is already part of this batch.` });
+
+    const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
+    const timeSlot = (req.body.time_slot || '').trim() || null;
+    if (timeSlot && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(timeSlot)) return res.status(400).json({ error: 'Time slot must look like 10:00-12:00.' });
+    if (hoursInSlot(timeSlot) === 0 && timeSlot) return res.status(400).json({ error: 'The time slot must end after it starts.' });
+    if (scheduleMode === 'parallel' && !timeSlot) return res.status(400).json({ error: 'This batch runs modules in parallel, so the new module needs its own daily time slot.' });
+
+    // A slot that only partly overlaps an existing one can neither run beside it nor
+    // queue cleanly behind it. An identical slot is fine — the module simply takes its
+    // turn on days the other is not running.
+    const existingSlots = await db.prepare('SELECT module_id, time_slot FROM batch_module_trainers WHERE batch_id=?').all(batchId);
+    if (timeSlot) {
+      for (const r of existingSlots) {
+        if (r.time_slot && r.time_slot !== timeSlot && slotsOverlap(r.time_slot, timeSlot)) {
+          return res.status(400).json({ error: `Slot ${timeSlot} partly overlaps ${r.time_slot}, which another module in this batch already uses. Use the same slot to take turns, or one that does not clash.` });
+        }
+      }
+    }
+
+    const trainerId = req.body.trainer_id ? parseInt(req.body.trainer_id) : null;
+    let trainerName = null;
+    if (trainerId) {
+      const t = await db.prepare('SELECT t.id, u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(trainerId);
+      if (!t) return res.status(400).json({ error: 'Trainer not found.' });
+      trainerName = t.name;
+      // Same strict qualification rule the batch form applies.
+      if (mod.master_module_id) {
+        const ok = await db.prepare('SELECT 1 AS ok FROM trainer_modules WHERE trainer_id=? AND module_id=?').get(trainerId, mod.master_module_id);
+        if (!ok) return res.status(400).json({ error: `${trainerName} is not qualified for "${mod.title}". Add it to their modules under Trainers first.` });
+      }
+    }
+
+    // ── Where the new module's classes go ────────────────────────────────────────
+    // Never in the past, and never before the batch itself starts.
+    const today = todayIST();
+    const floor = batch.start_date && batch.start_date > today ? batch.start_date : today;
+    const startDate = (req.body.start_date || '').trim() || floor;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return res.status(400).json({ error: 'Start date must look like 2026-09-01.' });
+    if (startDate < floor) return res.status(400).json({ error: `Classes cannot be scheduled before ${floor}.` });
+
+    const dailyHours = hoursInSlot(timeSlot) || Number(req.body.hours_per_day) || Number(batch.hours_per_day) || 1;
+    const topics = (await db.prepare('SELECT title FROM syllabus_topics WHERE module_id=? ORDER BY topic_number, id').all(moduleId)).map(t => t.title);
+    const contentHours = (Number(mod.no_of_sessions) || topics.length || 1) * (Number(mod.hours_per_session) || 1);
+    const neededDays = Math.max(1, Math.ceil(contentHours / dailyHours));
+
+    // Days already spoken for in this batch, so the new module never double-books the
+    // students: skip a day if something is running in a clashing slot, or if the batch
+    // is already running its full quota of modules that day.
+    const busy = await db.prepare("SELECT date, module_id, start_time, end_time FROM sessions WHERE batch_id=? AND status<>'suspended'").all(batchId);
+    const byDate = {};
+    for (const s of busy) {
+      const slot = (s.start_time && s.end_time) ? (s.start_time.slice(0, 5) + '-' + s.end_time.slice(0, 5)) : null;
+      (byDate[s.date] = byDate[s.date] || []).push({ moduleId: s.module_id, slot });
+    }
+    const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
+    const holidays = await holidaysForBatch(batch);
+    const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+
+    const days = [];
+    {
+      const d = new Date(startDate + 'T00:00:00Z');
+      // Look at most two years ahead: enough for any realistic module, and a hard stop
+      // so a misconfigured batch cannot spin here.
+      for (let guard = 0; guard < 730 && days.length < neededDays; guard++, d.setUTCDate(d.getUTCDate() + 1)) {
+        const ds = d.toISOString().slice(0, 10);
+        if (!targetDows.includes(d.getUTCDay())) continue;
+        if (holidays.includes(ds)) continue;
+        const onThatDay = byDate[ds] || [];
+        // Two classes at the same time is something a student cannot attend.
+        if (timeSlot && onThatDay.some(x => x.slot && slotsOverlap(x.slot, timeSlot) && x.slot !== timeSlot)) continue;
+        if (timeSlot && onThatDay.some(x => x.slot === timeSlot)) continue;
+        if (new Set(onThatDay.map(x => x.moduleId)).size >= cap) continue;
+        days.push(ds);
+      }
+    }
+    if (!days.length) return res.status(400).json({ error: 'No free working day was found for this module from ' + startDate + ' onwards. Free up its time slot or choose a later start date.' });
+
+    const lastDay = days[days.length - 1];
+    const oldEndDate = batch.end_date;
+    const newEndDate = (oldEndDate && lastDay > oldEndDate) ? lastDay : oldEndDate;
+    const shortfall = neededDays - days.length;
+
+    // ── Write ────────────────────────────────────────────────────────────────────
+    const maxNo = (await db.prepare('SELECT COALESCE(MAX(session_number), 0) AS n FROM sessions WHERE batch_id=?').get(batchId)).n;
+    const [st, et] = timeSlot ? timeSlot.split('-') : [null, null];
+    const room = (req.body.room || '').trim() || batch.room || null;
+    const rowMode = ['offline', 'online', 'hybrid'].includes(req.body.mode) ? req.body.mode : (batch.mode || 'offline');
+    let created = 0;
+
+    await db.exec('BEGIN');
+    try {
+      await db.prepare('INSERT INTO batch_modules (batch_id, module_id) VALUES (?,?) ON CONFLICT (batch_id, module_id) DO NOTHING').run(batchId, moduleId);
+      if (trainerId) {
+        await db.prepare('INSERT INTO batch_module_trainers (batch_id, trainer_id, module_id, time_slot, room, mode) VALUES (?,?,?,?,?,?) ON CONFLICT (batch_id, module_id) DO NOTHING')
+          .run(batchId, trainerId, moduleId, timeSlot, room, rowMode);
+      }
+      const insert = db.prepare('INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, planned_topic, start_time, end_time, room) VALUES (?,?,?,?,?,?,?,?,?,?)');
+      for (let i = 0; i < days.length; i++) {
+        await insert.run(batchId, Number(maxNo) + i + 1, days[i], 'scheduled', trainerId, moduleId, topicsForTeachingDay(topics, i, days.length), st, et, room);
+        created++;
+      }
+      // total_sessions is the planned size of the batch, so it has to grow with it.
+      await db.prepare('UPDATE batches SET total_sessions = COALESCE(total_sessions, 0) + ? WHERE id=?').run(created, batchId);
+      if (newEndDate !== oldEndDate) {
+        await db.prepare('UPDATE batches SET end_date=? WHERE id=?').run(newEndDate, batchId);
+      }
+      await db.prepare(`INSERT INTO batch_module_history
+        (batch_id, module_id, module_title, action, trainer_id, trainer_name, time_slot, starts_on, sessions_created, old_end_date, new_end_date, note, changed_by, changed_by_name)
+        VALUES (?,?,?,'added',?,?,?,?,?,?,?,?,?,?)`)
+        .run(batchId, moduleId, mod.title, trainerId, trainerName, timeSlot, days[0], created,
+          newEndDate !== oldEndDate ? oldEndDate : null, newEndDate !== oldEndDate ? newEndDate : null,
+          shortfall > 0 ? `Only ${days.length} of the ${neededDays} working days needed were free` : null,
+          req.user ? req.user.id : null, req.user ? req.user.name : null);
+      await db.exec('COMMIT');
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
+
+    res.json({
+      message: `"${mod.title}" added — ${created} class${created !== 1 ? 'es' : ''} scheduled from ${days[0]} to ${lastDay}.`,
+      module_id: moduleId, module_title: mod.title, sessions_created: created,
+      starts_on: days[0], ends_on: lastDay,
+      old_end_date: newEndDate !== oldEndDate ? oldEndDate : null,
+      new_end_date: newEndDate !== oldEndDate ? newEndDate : null,
+      warning: shortfall > 0 ? `Only ${days.length} of the ${neededDays} working days this module needs were free, so its topics were compressed.` : null,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// DELETE /:id/modules/:moduleId — take a module off a batch, but only while it is still
+// untaught. Once a single class has been conducted the module is permanent: its
+// completed sessions and their attendance are the record of what was delivered, and
+// deleting them would rewrite history.
+router.delete('/:id/modules/:moduleId', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const batchId = parseInt(req.params.id);
+    const moduleId = parseInt(req.params.moduleId);
+    const batch = await db.prepare('SELECT id, name FROM batches WHERE id=?').get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+
+    const coveredIds = (await db.prepare('SELECT module_id FROM batch_modules WHERE batch_id=?').all(batchId)).map(r => Number(r.module_id));
+    if (!coveredIds.includes(moduleId)) return res.status(404).json({ error: 'That module is not part of this batch.' });
+    // Leaving no rows behind would not empty the batch — it would silently mean "covers
+    // the whole course", quietly putting every module back. Refuse instead.
+    if (coveredIds.length === 1) return res.status(400).json({ error: 'A batch must teach at least one module, so the last one cannot be removed.' });
+
+    const mod = await db.prepare('SELECT id, title FROM syllabus_modules WHERE id=?').get(moduleId);
+    const conducted = (await db.prepare("SELECT COUNT(*) AS c FROM sessions WHERE batch_id=? AND module_id=? AND status='completed'").get(batchId, moduleId)).c;
+    if (Number(conducted) > 0) {
+      return res.status(400).json({ error: `"${mod ? mod.title : 'This module'}" already has ${conducted} conducted class${Number(conducted) !== 1 ? 'es' : ''}, so it cannot be removed from the batch.` });
+    }
+    // Attendance against a not-yet-completed session still represents someone's record.
+    const marked = (await db.prepare('SELECT COUNT(*) AS c FROM attendance WHERE session_id IN (SELECT id FROM sessions WHERE batch_id=? AND module_id=?)').get(batchId, moduleId)).c;
+    if (Number(marked) > 0) {
+      return res.status(400).json({ error: `Attendance has already been marked against this module's classes, so it cannot be removed.` });
+    }
+
+    const existing = await db.prepare('SELECT trainer_id FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+    let trainerName = null;
+    if (existing && existing.trainer_id) {
+      const t = await db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(existing.trainer_id);
+      trainerName = t ? t.name : null;
+    }
+
+    let removed = 0;
+    await db.exec('BEGIN');
+    try {
+      const r = await db.prepare('DELETE FROM sessions WHERE batch_id=? AND module_id=?').run(batchId, moduleId);
+      removed = (r && r.changes) || 0;
+      await db.prepare('DELETE FROM batch_module_trainers WHERE batch_id=? AND module_id=?').run(batchId, moduleId);
+      await db.prepare('DELETE FROM batch_modules WHERE batch_id=? AND module_id=?').run(batchId, moduleId);
+      await db.prepare('UPDATE batches SET total_sessions = GREATEST(COALESCE(total_sessions, 0) - ?, 0) WHERE id=?').run(removed, batchId);
+      await db.prepare(`INSERT INTO batch_module_history
+        (batch_id, module_id, module_title, action, trainer_id, trainer_name, sessions_removed, changed_by, changed_by_name)
+        VALUES (?,?,?,'removed',?,?,?,?,?)`)
+        .run(batchId, moduleId, mod ? mod.title : null, existing ? existing.trainer_id : null, trainerName, removed,
+          req.user ? req.user.id : null, req.user ? req.user.name : null);
+      await db.exec('COMMIT');
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
+
+    res.json({ message: `"${mod ? mod.title : 'Module'}" removed — ${removed} scheduled class${removed !== 1 ? 'es' : ''} deleted.`, sessions_removed: removed });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -222,10 +537,13 @@ router.get('/:id/module-trainers', async (req, res) => {
 // mode — falls back to the batch slot; required per row in parallel mode).
 router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, res) => {
   try {
-    const batch = await db.prepare('SELECT id, course_id, start_date, end_date, time_slot, schedule_mode FROM batches WHERE id=?').get(req.params.id);
+    const batch = await db.prepare('SELECT id, course_id, start_date, end_date, time_slot, schedule_mode, parallel_group_size FROM batches WHERE id=?').get(req.params.id);
     if (!batch) return res.status(404).json({ error: 'Batch not found' });
     const assignments = Array.isArray(req.body.assignments) ? req.body.assignments : [];
     const scheduleMode = req.body.schedule_mode || batch.schedule_mode || 'sequential';
+    const groupSize = req.body.parallel_group_size !== undefined
+      ? normalizeGroupSize(req.body.parallel_group_size)
+      : batch.parallel_group_size;
 
     const courseModules = await db.prepare('SELECT id, master_module_id, title FROM syllabus_modules WHERE course_id=?').all(batch.course_id);
     const courseModuleById = {};
@@ -260,17 +578,29 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
     }
 
     if (scheduleMode === 'parallel' && slotRows.length > 1) {
-      // In parallel mode all trainers teach every day, so each row needs its own slot
-      // and the slots must not clash — students can't attend two classes at once.
+      // In parallel mode every trainer teaches in their own daily slot, so each row
+      // needs one.
       for (const r of slotRows) {
         if (!r.time_slot) return res.status(400).json({ error: 'In parallel mode every trainer needs their own time slot.' });
       }
+      // Only a limited number of modules run at once now, and the rest queue behind
+      // them, so reusing a slot for a later wave is the normal setup — two rows sharing
+      // the identical slot simply never run on the same day. What is still impossible is
+      // slots that *partly* overlap (10:00-12:00 and 11:00-13:00): they can neither run
+      // together nor be cleanly queued, so keep rejecting those.
       for (let i = 0; i < slotRows.length; i++) {
         for (let j = i + 1; j < slotRows.length; j++) {
-          if (slotsOverlap(slotRows[i].time_slot, slotRows[j].time_slot)) {
-            return res.status(400).json({ error: `Time slots ${slotRows[i].time_slot} and ${slotRows[j].time_slot} overlap — parallel modules must run at different times.` });
+          const a = slotRows[i].time_slot, b = slotRows[j].time_slot;
+          if (a !== b && slotsOverlap(a, b)) {
+            return res.status(400).json({ error: `Time slots ${a} and ${b} partly overlap — give them the same slot to run one after the other, or slots that do not clash to run them side by side.` });
           }
         }
+      }
+      // Concurrency can never exceed the number of genuinely distinct slots. Say so
+      // rather than silently scheduling fewer modules a day than the coordinator asked.
+      const distinctSlots = new Set(slotRows.map(r => r.time_slot)).size;
+      if (groupSize && distinctSlots < Math.min(groupSize, slotRows.length)) {
+        return res.status(400).json({ error: `This batch is set to run ${groupSize} modules at a time, but the trainers share only ${distinctSlots} distinct time slot${distinctSlots !== 1 ? 's' : ''}. Give ${groupSize} of them different slots, or lower "Modules at a time".` });
       }
     }
 
@@ -411,7 +741,8 @@ router.post('/',
     const holidays = await loadHolidaysForCenter(center_id);
     const computedEnd = computeBatchEndDate(start_date, effSessions, days_per_week || 5, holidays);
     const finalEnd = computedEnd || end_date || null;
-    const r = await db.prepare('INSERT INTO batches (name,course_id,mode,room,meet_link,start_date,end_date,trainer_id,center_id,total_sessions,time_slot,hours_per_day,days_per_week,schedule_mode,batch_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(name, course_id, mode||'offline', room||null, meet_link||null, start_date, finalEnd, trainer_id||null, center_id||null, effSessions||0, time_slot||null, hours_per_day||3, days_per_week||5, schedule_mode === 'parallel' ? 'parallel' : 'sequential', finalCode);
+    const groupSize = schedule_mode === 'parallel' ? normalizeGroupSize(req.body.parallel_group_size) : null;
+    const r = await db.prepare('INSERT INTO batches (name,course_id,mode,room,meet_link,start_date,end_date,trainer_id,center_id,total_sessions,time_slot,hours_per_day,days_per_week,schedule_mode,batch_code,parallel_group_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(name, course_id, mode||'offline', room||null, meet_link||null, start_date, finalEnd, trainer_id||null, center_id||null, effSessions||0, time_slot||null, hours_per_day||3, days_per_week||5, schedule_mode === 'parallel' ? 'parallel' : 'sequential', finalCode, groupSize);
     if (coverIds) await saveBatchModules(r.lastInsertRowid, coverIds);
     res.status(201).json({ id: r.lastInsertRowid, batch_code: finalCode, message: 'Batch created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -426,8 +757,9 @@ router.put('/:id', async (req, res) => {
     const { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode } = req.body;
     const current = await db.prepare('SELECT * FROM batches WHERE id=?').get(req.params.id);
     if (!current) return res.status(404).json({ error: 'Batch not found' });
+    const parallel_group_size = req.body.parallel_group_size !== undefined ? normalizeGroupSize(req.body.parallel_group_size) : undefined;
     const _fp = await checkFieldEdits(req.user.role, { edit: 'manage_batches', update: 'update_batches' }, current,
-      { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode });
+      { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode, parallel_group_size });
     if (!_fp.ok) return res.status(403).json({ error: _fp.error });
 
     // Effective values after this edit (new value if supplied, else existing).
@@ -465,6 +797,18 @@ router.put('/:id', async (req, res) => {
 
     await db.prepare('UPDATE batches SET name=COALESCE(?,name), status=COALESCE(?,status), trainer_id=COALESCE(?,trainer_id), center_id=COALESCE(?,center_id), room=COALESCE(?,room), meet_link=COALESCE(?,meet_link), start_date=COALESCE(?,start_date), end_date=COALESCE(?,end_date), time_slot=COALESCE(?,time_slot), hours_per_day=COALESCE(?,hours_per_day), days_per_week=COALESCE(?,days_per_week), total_sessions=COALESCE(?,total_sessions), schedule_mode=COALESCE(?,schedule_mode), mode=COALESCE(?,mode) WHERE id=?').run(name||null, status||null, trainer_id||null, center_id||null, room||null, meet_link||null, start_date||null, finalEnd, time_slot||null, hours_per_day||null, days_per_week||null, sessionsToStore, (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : null, ['offline','online','hybrid'].includes(mode) ? mode : null, req.params.id);
     if (coverIds) await saveBatchModules(req.params.id, coverIds);
+
+    // parallel_group_size is updated separately because it has to be clearable, and the
+    // statement above is all COALESCE(?, col) — which can never write a NULL. Switching a
+    // batch back to sequential must drop the old value, not leave it lying around.
+    const effMode = (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : current.schedule_mode;
+    if (effMode !== 'parallel') {
+      if (current.parallel_group_size != null) {
+        await db.prepare('UPDATE batches SET parallel_group_size=NULL WHERE id=?').run(req.params.id);
+      }
+    } else if (parallel_group_size !== undefined) {
+      await db.prepare('UPDATE batches SET parallel_group_size=? WHERE id=?').run(parallel_group_size, req.params.id);
+    }
 
     // Re-sync FUTURE non-completed sessions when the batch time slot changes, so
     // trainer/student schedules reflect the edited timing. Past and completed
@@ -602,28 +946,62 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
         }
         return 0;
       };
+      // How many modules may run side by side. Unset means the old behaviour — every
+      // covered module at once — which needs one free slot per module.
+      const groupSize = Math.max(2, Number(batch.parallel_group_size) || modules.length);
+      const concurrency = Math.min(groupSize, modules.length);
+
       const tracks = modules.map(m => {
         const o = overrideByModule[m.id];
+        // With a concurrency cap the batch's daily hours are shared between the modules
+        // running *at the same time*, not between every module it covers.
         const daily = slotHours(o && o.time_slot)
-          || ((Number(batch.hours_per_day) || 0) / modules.length)
+          || ((Number(batch.hours_per_day) || 0) / concurrency)
           || slotHours(batch.time_slot)
           || 1;
         const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
         const days = Math.max(1, Math.ceil(content / daily));
         const cappedDays = Math.min(days, workingDays.length || 1);
-        return { module: m, neededDays: days, days: cappedDays, done: 0 };
+        return { module: m, neededDays: days, days: cappedDays, done: 0, slot: (o && o.time_slot) || batch.time_slot || null };
       });
-      const neededDays = tracks.reduce((mx, t) => Math.max(mx, t.neededDays), 0);
-      if (neededDays > workingDays.length) {
-        genWarning = 'Batch period has only ' + workingDays.length + ' working days but the longest module needs ' + neededDays + ' — topics were compressed. Extend the batch end date and regenerate for the intended pace.';
+
+      // Waves run back to back, so the batch needs the longest module in each wave, not
+      // just the longest module overall. Estimate by greedily filling `concurrency` lanes.
+      const lanes = new Array(concurrency).fill(0);
+      for (const tr of tracks) {
+        const shortest = lanes.indexOf(Math.min(...lanes));
+        lanes[shortest] += tr.neededDays;
       }
+      const neededDays = Math.max(...lanes);
+      if (neededDays > workingDays.length) {
+        genWarning = 'Batch period has only ' + workingDays.length + ' working days but running '
+          + concurrency + ' module' + (concurrency !== 1 ? 's' : '') + ' at a time needs ' + neededDays
+          + ' — topics were compressed. Extend the batch end date and regenerate for the intended pace.';
+      }
+
+      // Rolling start: keep up to `concurrency` tracks live; the moment one finishes, the
+      // next queued module takes its place the following working day. A queued module is
+      // skipped if its slot clashes with a module already running that day — two classes
+      // at the same time is something a student cannot attend.
+      // slotsOverlap() answers "true" when either slot is unknown, which is the right
+      // call for the booking checks but wrong here: it would serialise a batch that
+      // simply has no per-module slots yet. An unknown slot cannot be shown to clash.
+      const clashes = (a, b) => (a && b) ? slotsOverlap(a, b) : false;
+      const queue = tracks.slice();
+      const active = [];
       let sn = 1;
       outer:
       for (const ds of workingDays) {
-        let anyActive = false;
-        for (const tr of tracks) {
-          if (tr.done >= tr.days) continue;
-          anyActive = true;
+        for (let i = active.length - 1; i >= 0; i--) {
+          if (active[i].done >= active[i].days) active.splice(i, 1);
+        }
+        while (active.length < concurrency && queue.length) {
+          const next = queue.findIndex(t => !active.some(a => clashes(a.slot, t.slot)));
+          if (next === -1) break; // everything left clashes with what is running today
+          active.push(queue.splice(next, 1)[0]);
+        }
+        if (!active.length) break;
+        for (const tr of active) {
           const topicText = topicsForDay(tr.module.topics, tr.done, tr.days);
           tr.done++;
           const [st, et] = moduleSlot(tr.module.id);
@@ -631,7 +1009,6 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
           created++;
           if (created >= 600) break outer;
         }
-        if (!anyActive) break;
       }
     } else {
       // Sequential: one session per working day, modules one after another in
