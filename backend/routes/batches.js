@@ -186,6 +186,23 @@ router.get('/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// GET /:id/modules — the syllabus modules this batch actually teaches, in
+// syllabus order. No batch_modules rows means the batch was never scoped, which
+// is how "covers the whole course" is stored, so fall back to every module of
+// the course rather than returning an empty list.
+router.get('/:id/modules', async (req, res) => {
+  try {
+    const batch = await db.prepare('SELECT id, course_id FROM batches WHERE id=?').get(req.params.id);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    const scoped = await db.prepare(`SELECT sm.id, sm.title, sm.no_of_sessions
+      FROM batch_modules bm JOIN syllabus_modules sm ON sm.id=bm.module_id
+      WHERE bm.batch_id=? ORDER BY sm.module_number, sm.id`).all(batch.id);
+    if (scoped.length) return res.json(scoped);
+    const all = await db.prepare('SELECT id, title, no_of_sessions FROM syllabus_modules WHERE course_id=? ORDER BY module_number, id').all(batch.course_id);
+    res.json(all);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // GET /:id/module-trainers — per-module trainer overrides for this batch
 router.get('/:id/module-trainers', async (req, res) => {
   try {
