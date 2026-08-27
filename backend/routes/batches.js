@@ -154,6 +154,28 @@ async function saveBatchModules(batchId, moduleIds) {
   }
 }
 
+// Store per-module "start no earlier than" overrides picked on the New Batch form.
+// moduleStarts is { module_id: 'YYYY-MM-DD' } — an empty string clears an override.
+// Only modules that actually have a batch_modules row can carry one, dates before
+// the batch start are ignored (generation never walks backwards anyway), and a
+// module that already has attendance is frozen — its schedule already happened.
+async function applyModuleStartOverrides(batchId, moduleStarts, batchStart) {
+  if (!moduleStarts || typeof moduleStarts !== 'object' || Array.isArray(moduleStarts)) return;
+  for (const [midRaw, d] of Object.entries(moduleStarts)) {
+    const mid = parseInt(midRaw);
+    if (!Number.isInteger(mid) || mid <= 0) continue;
+    const clear = d === '' || d === null;
+    if (!clear && !/^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))) continue;
+    if (!clear && batchStart && d < batchStart) continue;
+    const taught = await db.prepare(
+      `SELECT 1 FROM sessions s JOIN attendance a ON a.session_id = s.id
+       WHERE s.batch_id=? AND s.module_id=? LIMIT 1`).get(batchId, mid);
+    if (taught) continue;
+    await db.prepare('UPDATE batch_modules SET start_date_override=? WHERE batch_id=? AND module_id=?')
+      .run(clear ? null : d, batchId, mid);
+  }
+}
+
 // Number of class-days (sessions) for a set of syllabus modules. Each module's
 // no_of_sessions is 1hr of content, so we sum their hours and divide by the
 // batch's hours/day — matching how the whole-course count is derived. Used so a
@@ -307,7 +329,7 @@ router.get('/:id', async (req, res) => {
     // actions. Only scoped batches have batch_modules rows to carry a status, so
     // completable is false for whole-course batches (matching the complete endpoint).
     const bmStatus = {};
-    for (const r of await db.prepare('SELECT module_id, status, actual_end_date, batch_module_uid, module_name_snap, start_date, end_date FROM batch_modules WHERE batch_id=?').all(b.id)) {
+    for (const r of await db.prepare('SELECT module_id, status, actual_end_date, batch_module_uid, module_name_snap, start_date, end_date, start_date_override FROM batch_modules WHERE batch_id=?').all(b.id)) {
       bmStatus[r.module_id] = r;
     }
     for (const m of moduleProgress) {
@@ -318,6 +340,7 @@ router.get('/:id', async (req, res) => {
       m.batch_module_uid = st ? (st.batch_module_uid || null) : null;
       m.module_start_date = st ? (st.start_date || null) : null;
       m.module_end_date = st ? (st.end_date || null) : null;
+      m.module_start_override = st ? (st.start_date_override || null) : null;
       m.removable = coveredModuleIds.length > 1 && m.conducted_count === 0 && m.module_status !== 'completed';
       m.completable = !!st && m.module_status !== 'completed';
     }
@@ -378,7 +401,15 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
     // rather than writing a row that would silently shrink the batch to one module.
     const coveredIds = (await db.prepare('SELECT module_id FROM batch_modules WHERE batch_id=?').all(batchId)).map(r => r.module_id);
     if (!coveredIds.length) return res.status(400).json({ error: 'This batch already covers every module of the course, so there is nothing to add.' });
-    if (coveredIds.map(Number).includes(moduleId)) return res.status(400).json({ error: `"${mod.title}" is already part of this batch.` });
+    // Being ticked into the batch is not the same as being scheduled: a module can sit
+    // in the scope with zero classes (assignments edited after the schedule was built,
+    // or added without sessions). Such a module is exactly what this endpoint is for —
+    // only reject when classes already exist, because appending a second run of the
+    // same module would double-teach it.
+    if (coveredIds.map(Number).includes(moduleId)) {
+      const hasClasses = await db.prepare("SELECT 1 AS x FROM sessions WHERE batch_id=? AND module_id=? AND status<>'suspended' LIMIT 1").get(batchId, moduleId);
+      if (hasClasses) return res.status(400).json({ error: `"${mod.title}" already has classes in this batch.` });
+    }
 
     const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
     const timeSlot = (req.body.time_slot || '').trim() || null;
@@ -412,10 +443,17 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
     }
 
     // ── Where the new module's classes go ────────────────────────────────────────
-    // Never in the past, and never before the batch itself starts.
+    // Never before the batch itself starts. Non-admins can also never schedule into
+    // the past; an admin may backdate as far as the batch start, so a module that was
+    // actually taught but never entered can be recorded on its real dates.
     const today = todayIST();
-    const floor = batch.start_date && batch.start_date > today ? batch.start_date : today;
-    const startDate = (req.body.start_date || '').trim() || floor;
+    const isAdmin = req.user && req.user.role === 'admin';
+    const floor = isAdmin
+      ? (batch.start_date || today)
+      : (batch.start_date && batch.start_date > today ? batch.start_date : today);
+    // Backdating must be a deliberate choice: when no date is sent, default to today
+    // (or the batch's future start), never silently into the past.
+    const startDate = (req.body.start_date || '').trim() || (floor > today ? floor : today);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return res.status(400).json({ error: 'Start date must look like 2026-09-01.' });
     if (startDate < floor) return res.status(400).json({ error: `Classes cannot be scheduled before ${floor}.` });
 
@@ -471,10 +509,17 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
     await db.exec('BEGIN');
     try {
       const bmId = await insertBatchModule(batchId, moduleId);
-      // Per-module planned dates come from the real schedule just computed.
-      await db.prepare('UPDATE batch_modules SET start_date=?, end_date=? WHERE id=? AND start_date IS NULL').run(days[0], lastDay, bmId);
+      // Per-module planned dates come from the real schedule just computed. This is
+      // safe to overwrite even for a pre-existing row: we only get this far when the
+      // module has no classes, so any dates on the row are leftovers of a plan that
+      // never happened.
+      await db.prepare('UPDATE batch_modules SET start_date=?, end_date=? WHERE id=?').run(days[0], lastDay, bmId);
       if (trainerId) {
-        await db.prepare('INSERT INTO batch_module_trainers (batch_id, trainer_id, module_id, time_slot, room, mode) VALUES (?,?,?,?,?,?) ON CONFLICT (batch_id, module_id) DO NOTHING')
+        // A sessionless module may already carry an assignment row (trainer picked but
+        // classes never built — the Phase 5 shape). The admin just chose who actually
+        // teaches it, and the new classes are created with that trainer, so the
+        // assignment row must say the same thing.
+        await db.prepare('INSERT INTO batch_module_trainers (batch_id, trainer_id, module_id, time_slot, room, mode) VALUES (?,?,?,?,?,?) ON CONFLICT (batch_id, module_id) DO UPDATE SET trainer_id=EXCLUDED.trainer_id, time_slot=EXCLUDED.time_slot, room=EXCLUDED.room, mode=EXCLUDED.mode')
           .run(batchId, trainerId, moduleId, timeSlot, room, rowMode);
       }
       const insert = db.prepare('INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, batch_module_id, planned_topic, start_time, end_time, room) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -1103,6 +1148,7 @@ router.post('/',
     const groupSize = schedule_mode === 'parallel' ? normalizeGroupSize(req.body.parallel_group_size) : null;
     const r = await db.prepare('INSERT INTO batches (name,course_id,mode,room,meet_link,start_date,end_date,trainer_id,center_id,total_sessions,time_slot,hours_per_day,days_per_week,schedule_mode,batch_code,parallel_group_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(name, course_id, mode||'offline', room||null, meet_link||null, start_date, finalEnd, trainer_id||null, center_id||null, effSessions||0, time_slot||null, hours_per_day||3, days_per_week||5, schedule_mode === 'parallel' ? 'parallel' : 'sequential', finalCode, groupSize);
     if (coverIds) await saveBatchModules(r.lastInsertRowid, coverIds);
+    await applyModuleStartOverrides(r.lastInsertRowid, req.body.module_starts, start_date);
     res.status(201).json({ id: r.lastInsertRowid, batch_code: finalCode, message: 'Batch created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -1155,7 +1201,16 @@ router.put('/:id', async (req, res) => {
     const finalEnd = computedEnd || end_date || null;
 
     await db.prepare('UPDATE batches SET name=COALESCE(?,name), status=COALESCE(?,status), trainer_id=COALESCE(?,trainer_id), center_id=COALESCE(?,center_id), room=COALESCE(?,room), meet_link=COALESCE(?,meet_link), start_date=COALESCE(?,start_date), end_date=COALESCE(?,end_date), time_slot=COALESCE(?,time_slot), hours_per_day=COALESCE(?,hours_per_day), days_per_week=COALESCE(?,days_per_week), total_sessions=COALESCE(?,total_sessions), schedule_mode=COALESCE(?,schedule_mode), mode=COALESCE(?,mode) WHERE id=?').run(name||null, status||null, trainer_id||null, center_id||null, room||null, meet_link||null, start_date||null, finalEnd, time_slot||null, hours_per_day||null, days_per_week||null, sessionsToStore, (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : null, ['offline','online','hybrid'].includes(mode) ? mode : null, req.params.id);
-    if (coverIds) await saveBatchModules(req.params.id, coverIds);
+    // An empty module_ids list from the edit form means "every module ticked", never
+    // "unscope this batch" — the form locks the module list, so it cannot deliberately
+    // widen scope. If rows already exist (e.g. a full-course batch that stores explicit
+    // rows to carry per-module start dates), wiping them here would silently destroy
+    // module status, uid and overrides — so an empty list leaves existing rows alone.
+    if (coverIds && (coverIds.length ||
+        !(await db.prepare('SELECT 1 FROM batch_modules WHERE batch_id=? LIMIT 1').get(req.params.id)))) {
+      await saveBatchModules(req.params.id, coverIds);
+    }
+    await applyModuleStartOverrides(req.params.id, req.body.module_starts, effStart);
 
     // parallel_group_size is updated separately because it has to be clearable, and the
     // statement above is all COALESCE(?, col) — which can never write a NULL. Switching a
@@ -1255,6 +1310,15 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
     const overrideByModule = {};
     for (const o of overrides) overrideByModule[o.module_id] = o;
 
+    // Admin-chosen "start no earlier than" dates from the New Batch form. Both modes
+    // honour them: parallel keeps the module out of a lane until its date, sequential
+    // leaves gap days before it. Stored apart from batch_modules.start_date so the
+    // post-generation date sync below never overwrites the admin's intent.
+    const startOverrides = {};
+    for (const r of await db.prepare('SELECT module_id, start_date_override FROM batch_modules WHERE batch_id=? AND start_date_override IS NOT NULL').all(req.params.id)) {
+      startOverrides[r.module_id] = r.start_date_override;
+    }
+
     const splitSlot = (slot) => {
       if (slot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(slot)) { const [s, e] = slot.split('-'); return [s, e]; }
       return [null, null];
@@ -1328,7 +1392,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
         const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
         const days = Math.max(1, Math.ceil(content / daily));
         const cappedDays = Math.min(days, workingDays.length || 1);
-        return { module: m, neededDays: days, days: cappedDays, done: 0, slot: (o && o.time_slot) || batch.time_slot || null };
+        return { module: m, neededDays: days, days: cappedDays, done: 0, slot: (o && o.time_slot) || batch.time_slot || null, notBefore: startOverrides[m.id] || null };
       });
 
       // Waves run back to back, so the batch needs the longest module in each wave, not
@@ -1362,11 +1426,14 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
           if (active[i].done >= active[i].days) active.splice(i, 1);
         }
         while (active.length < concurrency && queue.length) {
-          const next = queue.findIndex(t => !active.some(a => clashes(a.slot, t.slot)));
-          if (next === -1) break; // everything left clashes with what is running today
+          // A queued module may not enter a lane before its admin-set start date.
+          const next = queue.findIndex(t => (!t.notBefore || t.notBefore <= ds) && !active.some(a => clashes(a.slot, t.slot)));
+          if (next === -1) break; // everything left clashes with today's lanes or starts later
           active.push(queue.splice(next, 1)[0]);
         }
-        if (!active.length) break;
+        // Nothing running today but modules still queued means they are all waiting on
+        // a later start date — skip this day instead of ending the whole schedule.
+        if (!active.length) { if (queue.length) continue; break; }
         for (const tr of active) {
           const topicText = topicsForDay(tr.module.topics, tr.done, tr.days);
           tr.done++;
@@ -1375,6 +1442,37 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
           created++;
           if (created >= 600) break outer;
         }
+      }
+    } else if (modules.some(m => startOverrides[m.id])) {
+      // Sequential with admin-set module start dates: the proportional topic split
+      // below has no notion of "module X begins on date D", so this path chains the
+      // modules day-exactly instead — each module gets ceil(content hours ÷ hours/day)
+      // consecutive class days, and one with an override waits (leaving gap days)
+      // until the first working day on/after its date. Syllabus order is kept, so an
+      // override can only push a module later, never reorder or overlap them.
+      const hpd = Number(batch.hours_per_day) || 3;
+      let sn = 1, idx = 0;
+      const shortChanged = [];
+      outerSeq:
+      for (const m of modules) {
+        const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
+        const days = Math.max(1, Math.ceil(content / hpd));
+        const nb = startOverrides[m.id];
+        if (nb) while (idx < workingDays.length && workingDays[idx] < nb) idx++;
+        let got = 0;
+        for (let i = 0; i < days && idx < workingDays.length; i++, idx++) {
+          const [st, et] = moduleSlot(m.id);
+          await insert.run(req.params.id, sn++, workingDays[idx], 'scheduled', moduleTrainer(m.id), m.id, topicsForDay(m.topics, i, days), st, et, moduleRoom(m.id));
+          created++; got++;
+          if (created >= 600) break outerSeq;
+        }
+        if (got < days) shortChanged.push(m.title + ' (' + got + '/' + days + ' days)');
+      }
+      // Gap days spent waiting for a module's start date eat into the batch window,
+      // so the tail can run out of room. Say exactly which modules came up short.
+      if (shortChanged.length) {
+        genWarning = 'The chosen module start dates leave too few working days before the batch end date — short-changed: '
+          + shortChanged.join(', ') + '. Extend the batch end date and regenerate for the full schedule.';
       }
     } else {
       // Sequential: one session per working day, modules one after another in

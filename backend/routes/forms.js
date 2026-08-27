@@ -16,8 +16,8 @@
 // so it lands in the existing Leads & Enquiries pipeline instead of a silo.
 const express = require('express');
 const { db } = require('../database');
-const { authenticate } = require('../middleware/auth');
-const { requirePerm } = require('../middleware/perm');
+const { authenticate, requireRole } = require('../middleware/auth');
+const { requirePerm, can } = require('../middleware/perm');
 const { todayIST, nowIST } = require('../lib/ist');
 
 const router = express.Router();
@@ -102,6 +102,9 @@ function normalizeSettings(raw) {
     create_lead: s.create_lead === false ? false : true,
     lead_source: clean(s.lead_source, 40) || 'walk-in',
     submit_label: clean(s.submit_label, 40) || 'Submit',
+    // Form owner — see the ownership block below. null = nobody owns this form,
+    // which is exactly the behaviour that existed before this setting.
+    owner_id: (Number.isInteger(Number(s.owner_id)) && Number(s.owner_id) > 0) ? Number(s.owner_id) : null,
   };
 }
 
@@ -132,6 +135,52 @@ function shapeForm(row, extra) {
     updated_at: row.updated_at,
     published_at: row.published_at,
   }, extra || {});
+}
+
+// ── Form ownership ───────────────────────────────────────────────────────────
+// A form may name ONE staff user as its owner (settings.owner_id, set by an
+// admin in Form settings). Ownership does exactly two things:
+//
+//   1. Every lead this form creates is assigned to that user, so the enquiry
+//      lands in the owner's pipeline with the owner's name already filled in
+//      instead of arriving unassigned for somebody to notice and claim.
+//   2. The owner may OPEN this form and its responses READ-ONLY, even if their
+//      role has no "View Enquiry Forms" tick in Settings → User Roles. Naming
+//      someone the owner is pointless if they cannot see what they now own, and
+//      widening the whole role's view_forms would show them every other form
+//      too.
+//
+// Ownership never grants editing. Creating, editing, publishing and deleting a
+// form are requireRole('admin') on the write routes below — deliberately NOT a
+// matrix permission, because the matrix is editable from Settings and could be
+// widened without anyone noticing. Do not "simplify" those guards back to
+// requirePerm('edit_forms').
+function ownerIdOf(row) {
+  const n = Number(parseJson(row && row.settings, {}).owner_id);
+  return (Number.isInteger(n) && n > 0) ? n : null;
+}
+
+// Does this user's ROLE grant the Forms module at large? Admin always passes.
+function seesAllForms(req) { return can(req.user.role, 'view_forms'); }
+
+// Read access to ONE form: the role's view_forms tick, or being its owner.
+async function mayReadForm(req, row) {
+  if (await seesAllForms(req)) return true;
+  return ownerIdOf(row) === req.user.id;
+}
+
+const NO_READ = 'Your role does not have the "view forms" permission';
+
+// Resolve owner ids → display names in one query so the Forms list can show an
+// Owner column without an N+1. Ids come from ownerIdOf(), which only ever
+// returns validated positive integers, so inlining them is safe.
+async function ownerNames(rows) {
+  const ids = [...new Set(rows.map(ownerIdOf).filter(Boolean))];
+  if (!ids.length) return {};
+  const users = await db.prepare('SELECT id, name FROM users WHERE id IN (' + ids.join(',') + ')').all();
+  const out = {};
+  for (const u of users) out[u.id] = u.name;
+  return out;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -235,6 +284,18 @@ async function createLeadFromAnswers(form, stored) {
   const name = lead.name || lead.phone || lead.email;
   if (!name) return null;
 
+  // Route the enquiry to the form's owner. Re-checked against users on every
+  // submission rather than trusted from the stored settings, so a deactivated
+  // or deleted account degrades to "unassigned" instead of writing a dangling
+  // assigned_to — or worse, failing the submission while a walk-in waits at the
+  // desk.
+  let owner = null;
+  const ownerId = form.settings.owner_id;
+  if (ownerId) {
+    const u = await db.prepare("SELECT id FROM users WHERE id=? AND COALESCE(status,'active')='active'").get(ownerId);
+    if (u) owner = u.id;
+  }
+
   const notes = lead.notes || null;
   const r = await db.prepare(
     `INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,
@@ -242,7 +303,7 @@ async function createLeadFromAnswers(form, stored) {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))`
   ).run(
     name.slice(0, 120), lead.phone || null, lead.email || null, lead.whatsapp || lead.phone || null,
-    lead.course_interest || null, form.settings.lead_source, 'enquiry', null, notes, todayIST(),
+    lead.course_interest || null, form.settings.lead_source, 'enquiry', owner, notes, todayIST(),
     lead.city_district || null, lead.highest_qualification || null, lead.referred_by || null,
     lead.training_centre || null, JSON.stringify(custom)
   );
@@ -269,25 +330,48 @@ async function notifySubmission(form, stored) {
 router.use(authenticate);
 
 // List forms with their response counts (what the Forms screen shows).
-router.get('/', requirePerm('view_forms'), async (req, res) => {
+//
+// No requirePerm() guard: a user who owns a form but has no view_forms tick must
+// still get that one form back (see the ownership block above), so the filtering
+// happens per-row below. A user with neither still gets the same 403 they got
+// before. Filtering in JS rather than SQL because `settings` is a TEXT column of
+// JSON, and the table holds a handful of rows.
+router.get('/', async (req, res) => {
   try {
     const rows = await db.prepare(
       `SELECT f.*, (SELECT COUNT(*) FROM form_responses r WHERE r.form_id = f.id) AS response_count
          FROM forms f ORDER BY f.id DESC`
     ).all();
-    res.json(rows.map(r => shapeForm(r, { response_count: Number(r.response_count) || 0 })));
+    const all = await seesAllForms(req);
+    const visible = all ? rows : rows.filter(r => ownerIdOf(r) === req.user.id);
+    if (!all && !visible.length) return res.status(403).json({ error: NO_READ });
+    const names = await ownerNames(visible);
+    const editable = req.user.role === 'admin';
+    res.json(visible.map(r => shapeForm(r, {
+      response_count: Number(r.response_count) || 0,
+      owner_name: names[ownerIdOf(r)] || null,
+      can_edit: editable,
+    })));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.get('/:id', requirePerm('view_forms'), async (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
     const row = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Form not found' });
-    res.json(shapeForm(row));
+    if (!(await mayReadForm(req, row))) return res.status(403).json({ error: NO_READ });
+    const names = await ownerNames([row]);
+    res.json(shapeForm(row, {
+      owner_name: names[ownerIdOf(row)] || null,
+      can_edit: req.user.role === 'admin',
+    }));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/', requirePerm('create_forms'), async (req, res) => {
+// Building a form is ADMIN (CEO) ONLY — create, save, publish and delete alike.
+// See the ownership block above for why this is requireRole and not the
+// create_forms/edit_forms/delete_forms matrix keys.
+router.post('/', requireRole('admin'), async (req, res) => {
   try {
     const title = clean(req.body && req.body.title, 200) || 'Untitled form';
     const slug = await makeSlug(title);
@@ -305,7 +389,7 @@ router.post('/', requirePerm('create_forms'), async (req, res) => {
 
 // Save the builder's state. `status` is accepted here so Publish/Unpublish is a
 // plain save rather than a separate round-trip that could disagree with it.
-router.put('/:id', requirePerm('edit_forms'), async (req, res) => {
+router.put('/:id', requireRole('admin'), async (req, res) => {
   try {
     const row = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Form not found' });
@@ -334,19 +418,32 @@ router.put('/:id', requirePerm('edit_forms'), async (req, res) => {
 });
 
 // Responses for one form, newest first.
-router.get('/:id/responses', requirePerm('view_forms'), async (req, res) => {
+router.get('/:id/responses', async (req, res) => {
   try {
     const form = await db.prepare('SELECT * FROM forms WHERE id=?').get(req.params.id);
     if (!form) return res.status(404).json({ error: 'Form not found' });
+    if (!(await mayReadForm(req, form))) return res.status(403).json({ error: NO_READ });
+    // The lead's CURRENT owner, joined live rather than assumed from the form's
+    // setting: an admin may have reassigned a single lead since it arrived, and
+    // the responses table should show who holds it now.
     const rows = await db.prepare(
-      'SELECT * FROM form_responses WHERE form_id=? ORDER BY id DESC LIMIT 500'
+      `SELECT r.*, l.assigned_to AS lead_assigned_to, u.name AS lead_assigned_name
+         FROM form_responses r
+         LEFT JOIN leads l ON l.id = r.lead_id
+         LEFT JOIN users u ON u.id = l.assigned_to
+        WHERE r.form_id=? ORDER BY r.id DESC LIMIT 500`
     ).all(req.params.id);
+    const names = await ownerNames([form]);
     res.json({
-      form: shapeForm(form),
+      form: shapeForm(form, {
+        owner_name: names[ownerIdOf(form)] || null,
+        can_edit: req.user.role === 'admin',
+      }),
       responses: rows.map(r => ({
         id: r.id,
         data: parseJson(r.data, []),
         lead_id: r.lead_id,
+        lead_owner: r.lead_assigned_name || null,
         source: r.source,
         submitted_at: r.submitted_at,
       })),
@@ -374,7 +471,7 @@ router.post('/:id/responses/:rid/convert', requirePerm('create_leads'), async (r
 
 // Deleting a form takes its responses with it. The leads it already created are
 // untouched — they are the point of the exercise and live on their own.
-router.delete('/:id', requirePerm('delete_forms'), async (req, res) => {
+router.delete('/:id', requireRole('admin'), async (req, res) => {
   try {
     await db.prepare('DELETE FROM form_responses WHERE form_id=?').run(req.params.id);
     const r = await db.prepare('DELETE FROM forms WHERE id=?').run(req.params.id);

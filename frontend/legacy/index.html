@@ -99,6 +99,9 @@
     <div class="nav-item" data-page="mis" onclick="showPage('mis',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span> MIS Reports</div>
     <div class="nav-item" data-page="tickets" onclick="showPage('tickets',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></span> Support Tickets</div>
     <div class="nav-item" data-page="settings" onclick="showPage('settings',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></span> Settings</div>
+    <!-- Shortcut into Settings → Academic Calendar. data-page="settings" on purpose:
+         it inherits the exact same role visibility as Settings (CEO/admin only). -->
+    <div class="nav-item" data-page="settings" onclick="openAcademicCalendar(this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg></span> Academic Calendar</div>
     <div class="nav-item" data-page="sentmails" onclick="showPage('sentmails',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg></span> Sent Mails</div>
     <div class="nav-item" data-page="qr" onclick="showPage('qr',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg></span> QR Check-in</div>
   </div>
@@ -1218,9 +1221,9 @@
   <div class="card">
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Form</th><th style="text-align:center">Status</th><th style="text-align:center">Fields</th><th style="text-align:center">Responses</th><th>Last updated</th><th style="text-align:right">Actions</th></tr></thead>
+        <thead><tr><th>Form</th><th>Owner</th><th style="text-align:center">Status</th><th style="text-align:center">Fields</th><th style="text-align:center">Responses</th><th>Last updated</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody id="forms-tbody">
-          <tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading forms&#8230;</td></tr>
+          <tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:20px">Loading forms&#8230;</td></tr>
         </tbody>
       </table>
     </div>
@@ -1234,16 +1237,17 @@
       <button class="btn btn-outline btn-sm" onclick="fbBack()" style="font-size:12px">&#8592; Back</button>
       <span id="fb-title-crumb" style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px">Untitled form</span>
       <span id="fb-status-badge" style="background:var(--gray-100);color:var(--gray-600);padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600">Draft</span>
+      <span id="fb-readonly-badge" style="display:none;background:var(--gray-100);color:var(--gray-600);padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600">View only</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <button class="btn btn-outline btn-sm fb-ibtn" onclick="fbOpenSettings()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg> Settings</button>
       <button class="btn btn-outline btn-sm fb-ibtn" id="fb-qr-btn" style="display:none" onclick="fbOpenShare()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg> QR &amp; Link</button>
-      <button class="btn btn-outline btn-sm fb-ibtn" onclick="fbSave(false)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Save draft</button>
+      <button class="btn btn-outline btn-sm fb-ibtn" id="fb-savedraft-btn" onclick="fbSave(false)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Save draft</button>
       <button class="btn btn-primary btn-sm fb-ibtn" id="fb-publish-btn" onclick="fbSave(true)"></button>
     </div>
   </div>
 
-  <div class="fb-grid">
+  <div class="fb-grid" id="fb-grid">
     <!-- LEFT: field palette -->
     <div class="card fb-palette">
       <div class="fb-side-title">Add a field</div>
@@ -1309,6 +1313,14 @@
           <option value="other">Other</option>
         </select>
       </div>
+      <div class="form-group">
+        <label>Form owner</label>
+        <select class="form-control" id="fs-owner"><option value="">&#8212; No owner &#8212;</option></select>
+        <div style="font-size:11.5px;color:var(--gray-500);margin-top:4px;line-height:1.5">
+          Every lead this form creates is assigned to this user automatically, and they can open the form to view it
+          (not edit it) even if their role has no Enquiry Forms access. Leave blank to keep leads unassigned.
+        </div>
+      </div>
       <label style="display:flex;align-items:center;gap:9px;font-size:13.5px;cursor:pointer;margin-top:4px">
         <input type="checkbox" id="fs-create-lead" checked style="width:16px;height:16px">
         <span>Create a lead automatically for every submission</span>
@@ -1316,7 +1328,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-form-settings')">Cancel</button>
-      <button class="btn btn-primary" onclick="fbSaveSettings()">Save &amp; close</button>
+      <button class="btn btn-primary" id="fs-save-btn" onclick="fbSaveSettings()">Save &amp; close</button>
     </div>
   </div>
 </div>
@@ -3336,12 +3348,16 @@
         <div class="info-item"><div class="lbl">Students</div><div class="val" id="bv-students"></div></div>
         <div class="info-item"><div class="lbl">Google Meet</div><div class="val" id="bv-meet-link" style="word-break:break-all"></div></div>
       </div>
+      <!-- The batch view is tracking-only: progress, timeline, and the change records.
+           Actions (add / schedule a module) live in the Edit Batch form instead. -->
       <div id="bv-progress-section" style="margin-bottom:14px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <div style="font-size:13px;font-weight:600">Module Progress</div>
-          <button class="btn btn-outline btn-sm" id="bv-add-module-btn" style="display:none" onclick="openAddBatchModuleModal(_bvCurrentBatchId)">+ Add Module</button>
-        </div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Progress</div>
         <div id="bv-progress-list"></div>
+      </div>
+      <!-- Timeline: each module's planned window drawn as a bar (Gantt-style). -->
+      <div id="bv-timeline-section" style="margin-bottom:14px;display:none">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">📅 Timeline</div>
+        <div id="bv-timeline"></div>
       </div>
       <div id="bv-mt-section" style="margin-bottom:14px">
         <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Assignments</div>
@@ -3532,15 +3548,33 @@
         <label class="form-label">Modules this batch covers <span id="nb-cover-modules-label-note" style="font-size:11px;color:var(--gray-400)">(tick one or more — leave all ticked to teach the full course)</span></label>
         <div id="nb-cover-modules" style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--gray-200);border-radius:6px;background:var(--gray-50);max-height:180px;overflow:auto"></div>
         <div id="nb-cover-modules-hint" style="font-size:11px;color:var(--gray-400);margin-top:4px"></div>
+        <!-- Per-module date preview: estimated start → end for every ticked module,
+             recomputed live as ticks / start date / hours / mode change. -->
+        <div id="nb-module-dates" style="display:none;margin-top:6px;background:var(--gray-50);border:1px dashed var(--gray-300);border-radius:6px;padding:8px 10px"></div>
+      </div>
+      <!-- Add / schedule modules into an EXISTING batch (hidden on create). The batch
+           view window is tracking-only, so the actions live here: Add Module appends
+           the new module's classes on free days and never touches existing classes
+           or attendance; the batch end date extends automatically. -->
+      <div class="form-group" id="nb-addmod-section" style="display:none">
+        <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;gap:10px">⏳ Not Yet Scheduled
+          <button type="button" class="btn btn-outline btn-sm" id="nb-add-module-btn" onclick="openAddBatchModuleModal(document.getElementById('nb-batch-id').value)">+ Add Module</button>
+        </label>
+        <div style="font-size:11px;color:var(--gray-400);margin-bottom:6px">These modules are part of the course but not yet in this batch. Adding one appends its classes on free days — existing classes and attendance are never touched, and the batch end date extends automatically.</div>
+        <div id="nb-addmod-list"></div>
       </div>
       <div class="form-group">
-        <label class="form-label">Module Assignments <span style="font-size:11px;color:var(--gray-400)">(optional — assign specific trainers to specific modules)</span></label>
+        <label class="form-label" id="nb-module-rows-label">Module Assignments <span style="font-size:11px;color:var(--gray-400)">(optional — assign specific trainers to specific modules)</span></label>
         <div id="nb-module-rows"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">Start Date *</label><input type="date" class="form-control" id="nb-start" onchange="recalcBatchSessions()"></div>
         <div class="form-group"><label class="form-label">End Date <span style="font-size:11px;color:var(--gray-400)">(auto-calculated)</span></label><input type="date" class="form-control" id="nb-end" readonly style="background:var(--gray-50);color:var(--gray-500)"></div>
       </div>
+      <!-- Public holidays inside the batch window — the exact dates the end-date
+           calculation skips. Read-only: holidays are state-wide, managed in
+           Settings → Academic Calendar (where declaring one can also shift schedules). -->
+      <div id="nb-holiday-chips" style="display:none;margin-bottom:10px"></div>
       <div class="form-row">
         <!-- Mode is set per trainer under Module Assignments; the batch-level mode is
              derived automatically (all online → online, all offline → offline, mixed → hybrid) -->
@@ -5170,8 +5204,8 @@ const topbarBtns = {
       '<button class="btn btn-primary" onclick="openTicketForm()">+ New Ticket</button>';
   },
   sentmails:'<button class="btn btn-outline btn-sm" onclick="loadSentMails()">&#x21bb; Refresh</button>',
-  // "+ Create Form" follows the Enquiry Forms row in Settings → User Roles —
-  // the server enforces create_forms on POST /forms.
+  // "+ Create Form" is CEO-only — the server enforces requireRole('admin') on
+  // POST /forms. See canCreateForms().
   forms: function(){
     return canCreateForms()
       ? '<button class="btn btn-primary" onclick="fbNewForm()">+ Create Form</button>'
@@ -5219,6 +5253,21 @@ function showPage(page, navEl) {
   if(pageLoaders && typeof pageLoaders[page] === 'function') {
     pageLoaders[page]();
   }
+}
+
+// Sidebar shortcut: Academic Calendar (public holidays) lives inside Settings as a
+// tab. This routes through showPage('settings', …) so the CEO/admin-only gate and
+// the settings data loader both apply, then flips straight to the calendar tab.
+function openAcademicCalendar(navEl) {
+  showPage('settings', navEl);
+  // showPage bounces non-admins to the dashboard — only follow through to the tab
+  // when the Settings page actually became active.
+  const pg = document.getElementById('page-settings');
+  if (!pg || !pg.classList.contains('active')) return;
+  const btn = document.querySelector('.tab-btn[onclick*="settings-calendar"]');
+  if (btn) btn.click();
+  const title = document.getElementById('topbar-title');
+  if (title) title.textContent = 'Academic Calendar';
 }
 
 // ===== TABS =====
@@ -7965,6 +8014,12 @@ function paintRoleAccessAPI() {
     else if(role === 'student') allowed = studentPages.includes(page);
     // "My Fees" is a student-only self-service tab; staff use "Fees & Dues".
     if(page === 'myfees') allowed = (role === 'student');
+    // A user named as a form's owner in Form settings can open THAT form
+    // read-only without the "View Enquiry Forms" tick (GET /forms filters the
+    // list down to the forms they own). Without this the tab would be hidden and
+    // they would own a form with no way to reach it. `owns_forms` comes from
+    // /auth/me and is only ever true when view_forms is absent.
+    if(page === 'forms' && currentUser.owns_forms) allowed = true;
     // Settings is restricted to the CEO/admin only (both map to the 'admin' role
     // here). This override keeps it hidden for every other role no matter how the
     // role page-lists above change in future.
@@ -8545,21 +8600,21 @@ let _fbForms = [];       // the list screen's rows
 let _fbSeq = 0;          // counter for generated field ids
 let _frCurrent = null;   // { form, responses } for the responses modal
 
-// Mirror the "Enquiry Forms" row in Settings → User Roles — same keys the
-// server enforces on the /forms routes (view_forms / create_forms / …).
-function canCreateForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_forms)));
-}
-function canEditForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.edit_forms)));
-}
+// BUILDING a form — create, save, publish, delete — is CEO (admin) only, and
+// deliberately NOT driven by the Settings → User Roles matrix. The server
+// enforces requireRole('admin') on POST/PUT/DELETE /forms, so reading the
+// Add/Edit/Delete Enquiry Forms ticks here would only paint buttons that 403.
+// The "View Enquiry Forms" tick still governs who can SEE the module, and a
+// form's named owner can see their own form on top of that (see fbReadOnly).
+function canCreateForms() { return !!(currentUser && currentUser.role === 'admin'); }
+function canEditForms()   { return !!(currentUser && currentUser.role === 'admin'); }
+function canDeleteForms() { return !!(currentUser && currentUser.role === 'admin'); }
+// Is the builder currently in look-don't-touch mode? Anyone who is not the CEO.
+function fbReadOnly() { return !canEditForms(); }
 // Converting a response into a lead is LEAD creation, so it deliberately stays
 // on the Leads module's Add permission — matching the server's guard.
 function canConvertToLead() {
   return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.create_leads)));
-}
-function canDeleteForms() {
-  return !!(currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_forms)));
 }
 
 // Wraps a Lucide-style path set in the same 16px stroked SVG the sidebar uses.
@@ -8650,8 +8705,10 @@ async function loadForms() {
     const cnt = document.getElementById('forms-count');
     if (cnt) cnt.textContent = _fbForms.length + (_fbForms.length === 1 ? ' form' : ' forms');
     if (!_fbForms.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:28px">'
-        + 'No forms yet. Click "+ Create Form" to build your first enquiry form.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:28px">'
+        + (canCreateForms()
+          ? 'No forms yet. Click "+ Create Form" to build your first enquiry form.'
+          : 'No forms yet.') + '</td></tr>';
       return;
     }
     tbody.innerHTML = _fbForms.map(f => {
@@ -8669,6 +8726,9 @@ async function loadForms() {
         + '<td style="font-weight:600">' + esc(f.title)
           + (f.description ? '<div style="font-weight:400;font-size:12px;color:var(--gray-500);margin-top:2px">' + esc(f.description.slice(0,90)) + '</div>' : '')
           + '</td>'
+        + '<td style="font-size:12.5px">' + (f.owner_name
+            ? esc(f.owner_name)
+            : '<span style="color:var(--gray-400)">Unassigned</span>') + '</td>'
         + '<td style="text-align:center">' + badge + '</td>'
         + '<td style="text-align:center">' + inputs + '</td>'
         + '<td style="text-align:center">' + respBtn + '</td>'
@@ -8683,7 +8743,7 @@ async function loadForms() {
         + '</tr>';
     }).join('');
   } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px">Failed to load: ' + esc(e.message) + '</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px">Failed to load: ' + esc(e.message) + '</td></tr>';
   }
 }
 
@@ -8798,6 +8858,21 @@ function fbRender() {
   const ICO_EYE = '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.87 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.87 0"/><circle cx="12" cy="12" r="3"/>';
   document.getElementById('fb-publish-btn').innerHTML =
     fbSvg(ICO_EYE, 14) + ' ' + (published ? 'Update &amp; keep live' : 'Publish');
+
+  // Look-don't-touch mode for everyone below the CEO — the form's owner opening
+  // the form they were assigned is the case this exists for. Every control that
+  // would write is taken away rather than left to fail on save: the palette and
+  // properties panel go via the .fb-readonly class (styles.css), Save/Publish
+  // are hidden here, and the title/description stay readable but not typeable.
+  // QR & Link and Settings survive — an owner needs the share link, and Settings
+  // opens read-only with its own Save button hidden (see fbOpenSettings).
+  const ro = fbReadOnly();
+  document.getElementById('fb-grid').classList.toggle('fb-readonly', ro);
+  document.getElementById('fb-readonly-badge').style.display = ro ? '' : 'none';
+  document.getElementById('fb-savedraft-btn').style.display = ro ? 'none' : '';
+  document.getElementById('fb-publish-btn').style.display = ro ? 'none' : '';
+  const t = document.getElementById('fb-title'), d = document.getElementById('fb-desc');
+  t.readOnly = ro; d.readOnly = ro;
 
   wrap.innerHTML = fields.map((f, i) => fbFieldCard(f, i, fields.length)).join('');
   fbRenderProps();
@@ -8970,6 +9045,28 @@ function fbOptDel(i) {
 }
 
 // ── Settings dialog ──────────────────────────────────────────────────────────
+// Candidates for "Form owner": every ACTIVE user except the student and parent
+// portal accounts. Deliberately not filtered down to roles that hold view_leads
+// — being named owner is itself what grants access to the form, and an admin
+// should be able to hand a form to any member of staff without first editing the
+// permission matrix. GET /users is admin-only, which is fine: only admins can
+// change this setting anyway. Cached for the session.
+const FB_OWNER_EXCLUDED_ROLES = ['student', 'parent'];
+let _fbOwnerCache = null;
+async function fbOwnerCandidates() {
+  if (_fbOwnerCache) return _fbOwnerCache;
+  const users = await api('GET', '/users');
+  _fbOwnerCache = (users || [])
+    .filter(u => (u.status || 'active') === 'active' && !FB_OWNER_EXCLUDED_ROLES.includes(u.role))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  return _fbOwnerCache;
+}
+
+function fbRoleLabel(role) {
+  return (typeof ROLE_LABELS !== 'undefined' && ROLE_LABELS[role])
+    || String(role || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
 function fbOpenSettings() {
   const s = _fbForm.settings || {};
   document.getElementById('fs-thankyou').value = s.thank_you || '';
@@ -8978,10 +9075,36 @@ function fbOpenSettings() {
   document.getElementById('fs-submit-label').value = s.submit_label || 'Submit';
   document.getElementById('fs-source').value = s.lead_source || 'walk-in';
   document.getElementById('fs-create-lead').checked = s.create_lead !== false;
+
+  // Non-admins see the whole dialog read-only, owner included: they cannot save
+  // the form, so an editable dialog would only invite changes that vanish.
+  const ro = fbReadOnly();
+  ['fs-thankyou','fs-redirect','fs-notify','fs-submit-label','fs-source','fs-create-lead']
+    .forEach(id => { document.getElementById(id).disabled = ro; });
+  document.getElementById('fs-save-btn').style.display = ro ? 'none' : '';
+
+  const sel = document.getElementById('fs-owner');
+  sel.disabled = ro;
+  const current = s.owner_id ? String(s.owner_id) : '';
+  if (ro) {
+    // GET /users is admin-only, so fall back to the name the API sent with the
+    // form rather than an empty dropdown.
+    sel.innerHTML = '<option value="' + esc(current) + '">'
+      + (_fbForm.owner_name ? esc(_fbForm.owner_name) : '&#8212; No owner &#8212;') + '</option>';
+  } else {
+    sel.innerHTML = '<option value="">&#8212; No owner &#8212;</option>';
+    fbOwnerCandidates().then(list => {
+      sel.innerHTML = '<option value="">&#8212; No owner &#8212;</option>'
+        + list.map(u => '<option value="' + u.id + '">' + esc(u.name)
+            + ' (' + esc(fbRoleLabel(u.role)) + ')</option>').join('');
+      sel.value = current;
+    }).catch(e => toast('Could not load the user list: ' + e.message, 'error'));
+  }
   openModal('modal-form-settings');
 }
 
 function fbSaveSettings() {
+  if (fbReadOnly()) { closeModal('modal-form-settings'); return; }
   const redirect = document.getElementById('fs-redirect').value.trim();
   if (redirect && !/^https?:\/\//i.test(redirect)) {
     toast('The redirect URL must start with http:// or https://', 'error');
@@ -8993,8 +9116,12 @@ function fbSaveSettings() {
     notify_email: document.getElementById('fs-notify').value.trim(),
     submit_label: document.getElementById('fs-submit-label').value.trim() || 'Submit',
     lead_source: document.getElementById('fs-source').value,
-    create_lead: document.getElementById('fs-create-lead').checked
+    create_lead: document.getElementById('fs-create-lead').checked,
+    owner_id: Number(document.getElementById('fs-owner').value) || null
   };
+  // Keep the list screen's Owner column honest without a refetch.
+  const picked = (_fbOwnerCache || []).find(u => String(u.id) === document.getElementById('fs-owner').value);
+  _fbForm.owner_name = picked ? picked.name : null;
   fbDirty();
   closeModal('modal-form-settings');
   toast('Settings applied — save the form to keep them', 'success');
@@ -9148,6 +9275,7 @@ function frRender() {
   body.innerHTML = '<div class="table-wrap"><table><thead><tr>'
     + '<th style="white-space:nowrap">Submitted</th>'
     + cols.map(c => '<th>' + esc(c.label) + '</th>').join('')
+    + '<th style="white-space:nowrap">Lead owner</th>'
     + '<th style="text-align:right">Lead</th></tr></thead><tbody>'
     + rows.map(r => {
         const byId = {};
@@ -9157,8 +9285,14 @@ function frRender() {
           : (canConvertToLead()
             ? '<button class="btn btn-outline btn-sm" onclick="frConvert(' + r.id + ')">Create lead</button>'
             : '<span style="color:var(--gray-400)">—</span>');
+        // Who holds the lead RIGHT NOW — normally the form owner it was routed to
+        // on arrival, but an admin may have reassigned it on the Leads page since.
+        const owner = !r.lead_id
+          ? '<span style="color:var(--gray-300)">—</span>'
+          : (r.lead_owner ? esc(r.lead_owner) : '<span style="color:var(--gray-400)">Unassigned</span>');
         return '<tr><td style="font-size:12.5px;color:var(--gray-500);white-space:nowrap">' + esc(r.submitted_at || '') + '</td>'
           + cols.map(c => '<td>' + (byId[c.id] ? esc(byId[c.id]) : '<span style="color:var(--gray-300)">—</span>') + '</td>').join('')
+          + '<td style="font-size:12.5px;white-space:nowrap">' + owner + '</td>'
           + '<td style="text-align:right;white-space:nowrap">' + lead + '</td></tr>';
       }).join('')
     + '</tbody></table></div>';
@@ -9169,7 +9303,12 @@ async function frConvert(responseId) {
     const r = await api('POST', '/forms/' + _frCurrent.form.id + '/responses/' + responseId + '/convert');
     toast('Lead #' + r.lead_id + ' created', 'success');
     const row = (_frCurrent.responses || []).find(x => x.id === responseId);
-    if (row) row.lead_id = r.lead_id;
+    if (row) {
+      row.lead_id = r.lead_id;
+      // A hand-converted response is routed to the form's owner by the same
+      // code path as an automatic one — mirror that here instead of refetching.
+      row.lead_owner = _frCurrent.form.owner_name || null;
+    }
     frRender();
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -9946,7 +10085,8 @@ function renderBatchRows(batches) {
 // BATCH FORM — CREATE / EDIT
 // ===================================================
 let _bfBatches = []; // cached batch list for trainer conflict check
-let _batchHolidays = []; // public holidays for end-date calc
+let _batchHolidays = []; // public holidays for end-date calc (dates only)
+let _batchHolidayRows = []; // same holidays with names, for the chips under End Date
 
 // --- Module Assignments (per-module trainer overrides within a batch) ---
 let _mtState = [];        // [{ rowId, trainer_id, module_ids: [] }]
@@ -9954,6 +10094,9 @@ let _mtRowSeq = 0;
 let _mtCourseModules = []; // syllabus modules for the currently selected course
 let _mtSelectedCourseId = ''; // tracks whether a course is selected at all, vs selected-but-empty
 let _mtTrainers = [];       // full trainer list, cached from openBatchFormAPI
+// Mode B (flat batch — course with no syllabus modules): the one trainer and their
+// slot start, seeded from the batch row on edit and kept across re-renders.
+let _nbFlatModeB = { trainer_id: '', ts: '' };
 
 async function loadModuleTrainerModules(courseId) {
   _mtSelectedCourseId = courseId || '';
@@ -9973,7 +10116,10 @@ let _nbModulesLocked = false;
 // On an existing batch the ticks are shown disabled. Disabled checkboxes still report
 // as :checked, so batchCoverModuleIdsForSave() keeps returning the same set and saving
 // the form leaves the batch's scope untouched — only trainer and timing come through.
-function renderBatchCoverModules(selectedIds, locked) {
+// moduleInfo (optional, edit mode): { module_id: { override: 'YYYY-MM-DD'|'', frozen: bool } }
+// built from the batch's module_progress — lets an existing batch show and change the
+// per-module start dates for modules that haven't been taught yet.
+function renderBatchCoverModules(selectedIds, locked, moduleInfo) {
   const group = document.getElementById('nb-cover-modules-group');
   const box = document.getElementById('nb-cover-modules');
   if (!group || !box) return;
@@ -9991,12 +10137,26 @@ function renderBatchCoverModules(selectedIds, locked) {
     const sess = m.no_of_sessions ? ' <span style="color:var(--gray-400);font-size:11px">(' + m.no_of_sessions + ' sessions)</span>' : '';
     const notInBatch = (_nbModulesLocked && !isOn)
       ? ' <span style="color:var(--gray-400);font-size:11px">— not in this batch</span>' : '';
+    // Optional per-module start date. On a new batch it steers generation; on an
+    // existing batch (moduleInfo passed) it can still be set for in-batch modules
+    // that haven't been taught yet — saving a changed date offers a session rebuild.
+    // Modules with attendance are frozen: their dates are history, not plans.
+    const info = moduleInfo ? moduleInfo[Number(m.id)] : null;
+    const frozen = !!(info && info.frozen);
+    const dateInput = (_nbModulesLocked && !moduleInfo) ? '' :
+      '<input type="date" class="nb-mstart" data-mid="' + m.id + '"'
+      + (info && info.override ? ' value="' + info.override + '"' : '')
+      + (frozen
+        ? ' disabled title="This module already has taught classes — its start date is history and can\u2019t be changed"'
+        : ' title="Optional: start this module no earlier than this date (blank = automatic)"')
+      + ' onclick="event.stopPropagation()" onchange="recalcBatchSessions()"'
+      + ' style="margin-left:auto;font-size:11px;padding:1px 4px;border:1px solid var(--gray-300);border-radius:4px;color:var(--gray-600)">';
     return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;'
       + (_nbModulesLocked ? 'cursor:default;color:' + (isOn ? 'var(--gray-600)' : 'var(--gray-400)') : 'cursor:pointer') + '">' +
       '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + (isOn ? 'checked' : '')
       + (_nbModulesLocked ? ' disabled' : '')
       + ' onchange="updateCoverModulesHint();recalcBatchSessions();onBatchCoverModulesChange()">' +
-      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + notInBatch + '</span></label>';
+      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + notInBatch + '</span>' + dateInput + '</label>';
   }).join('');
   updateCoverModulesHint();
 }
@@ -10034,12 +10194,104 @@ function batchCoverModuleIdsForSave() {
   return ids;
 }
 
+// Per-module start dates typed next to the ticked modules: { module_id: 'YYYY-MM-DD' }.
+// Dates before the batch start are dropped (the schedule can't begin before the batch
+// does), and unticked modules are ignored. Empty object = no overrides.
+function batchModuleStartsForSave() {
+  const out = {};
+  const start = document.getElementById('nb-start')?.value || '';
+  document.querySelectorAll('#nb-cover-modules .nb-mstart').forEach(inp => {
+    if (inp.disabled) return; // frozen (already taught) — its date is history, never resent
+    const mid = inp.getAttribute('data-mid');
+    const cb = document.querySelector('#nb-cover-modules .nb-cover-mod[value="' + mid + '"]');
+    if (!cb || !cb.checked) return;
+    const v = inp.value;
+    if (v && (!start || v >= start)) out[mid] = v;
+    // Editing an existing batch: an emptied box means "drop the saved override" and
+    // must be sent as '' so the backend clears it. On create, blank just means blank.
+    else if (!v && _nbModulesLocked) out[mid] = '';
+  });
+  return out;
+}
+
+// Modules in the batch's scope that have no classes at all — ticked into the batch but
+// never scheduled (assignments edited after generation, e.g. Batch 14's Phase 5). They
+// belong in the Not Yet Scheduled queue every bit as much as uncovered modules do.
+function sessionlessCoveredIds(b) {
+  return new Set((b && b.module_progress || [])
+    .filter(mp => !(mp.sessions_count > 0) && mp.module_status !== 'completed')
+    .map(mp => Number(mp.module_id)));
+}
+
+// Fills the Edit Batch form's "Not Yet Scheduled" section: every course module that has
+// no classes in this batch yet — whether it's outside the batch's scope, or ticked in
+// but never scheduled. Each gets a + Schedule Now shortcut into the Add Module modal.
+// Only a scoped batch can have any (an empty covered list = whole course taught).
+// Purely informational, so a failed module fetch never blocks the form.
+async function renderNbAddModuleSection(b) {
+  const section = document.getElementById('nb-addmod-section');
+  const list = document.getElementById('nb-addmod-list');
+  if (!section || !list) return;
+  section.style.display = 'none';
+  list.innerHTML = '';
+  if (!b || !b.id || !canManageBatches()) return;
+  const coveredIds = (b.covered_module_ids || []).map(Number);
+  if (!coveredIds.length || !b.course_id) return; // whole course covered — nothing to add
+  try {
+    const allMods = await api('GET', '/syllabus/modules?course_id=' + b.course_id);
+    const coveredSet = new Set(coveredIds);
+    const sessionless = sessionlessCoveredIds(b);
+    const pending = (allMods || []).filter(m =>
+      !coveredSet.has(Number(m.id)) || sessionless.has(Number(m.id)));
+    if (!pending.length) return;
+    section.style.display = '';
+    list.innerHTML = pending.map(m =>
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px dashed var(--gray-300);background:var(--gray-50);border-radius:6px;padding:6px 10px;margin-bottom:6px;font-size:12px">'
+      + '<span style="color:var(--gray-600)">' + esc(m.title || 'Module')
+      + (m.no_of_sessions ? ' <span style="color:var(--gray-400);font-size:11px">(' + m.no_of_sessions + ' sessions)</span>' : '')
+      + (coveredSet.has(Number(m.id)) ? ' <span style="color:var(--warning);font-size:11px">— in batch, no classes yet</span>' : '')
+      + '</span>'
+      + '<button type="button" class="btn btn-outline btn-sm" style="font-size:11px;padding:3px 10px;white-space:nowrap" onclick="openAddBatchModuleModal(' + Number(b.id) + ',' + Number(m.id) + ')">+ Schedule Now</button>'
+      + '</div>').join('');
+  } catch (e) { /* leave the section hidden */ }
+}
+
+// Drives the module widgets of the Edit Batch form from one batch payload: the locked
+// checklist with per-module start dates (prefilled, frozen once taught), the snapshot
+// used to detect date changes on save, and the Not Yet Scheduled / + Add Module section.
+// Reused after Add Module, so the form refreshes in place instead of reopening.
+function nbApplyBatchModuleState(b) {
+  const bmInfo = {};
+  for (const mp of (b.module_progress || [])) {
+    bmInfo[Number(mp.module_id)] = {
+      override: mp.module_start_override || '',
+      frozen: (mp.sessions_done || 0) > 0 || mp.module_status === 'completed'
+    };
+  }
+  renderBatchCoverModules(b.covered_module_ids || null, true, bmInfo);
+  // Remember the editable (non-frozen) overrides as loaded, so saving can tell
+  // whether any module date changed and offer to rebuild the sessions.
+  if (window._editBatchSnapshot) {
+    window._editBatchSnapshot.module_starts = canonModuleStarts(Object.fromEntries(
+      Object.entries(bmInfo).filter(([, v]) => !v.frozen).map(([id, v]) => [id, v.override])));
+  }
+  renderNbAddModuleSection(b);
+}
+
+// A stable one-line form of a { module_id: date } map, for spotting changes on save.
+// Blank entries drop out, so a cleared override compares as different from the saved
+// one, and "never set" on both sides compares as equal.
+function canonModuleStarts(obj) {
+  return Object.entries(obj || {}).filter(([, v]) => v)
+    .sort((a, b) => Number(a[0]) - Number(b[0])).map(([k, v]) => k + ':' + v).join(',');
+}
+
 function updateCoverModulesHint() {
   const hint = document.getElementById('nb-cover-modules-hint');
   const label = document.getElementById('nb-cover-modules-label-note');
   if (label) {
     label.textContent = _nbModulesLocked
-      ? '(fixed once the batch exists — use Add Module in the batch window)'
+      ? '(fixed once the batch exists — use + Add Module below to grow the batch)'
       : '(tick one or more — leave all ticked to teach the full course)';
   }
   if (!hint) return;
@@ -10048,9 +10300,11 @@ function updateCoverModulesHint() {
   if (!all) { hint.textContent = ''; return; }
   if (_nbModulesLocked) {
     // Classes and attendance already hang off these modules, so silently reshaping the
-    // list here would orphan them. Point at the one route that handles it safely.
-    hint.textContent = 'Modules are locked because this batch already exists — trainer, timing, room and mode can still be changed above. '
-      + 'To add or drop a module, open the batch and use Add Module.';
+    // list here would orphan them. Adding goes through + Add Module (in this form, below),
+    // which appends classes without touching the existing schedule; removal stays in the
+    // batch window. Start dates of untaught modules remain editable right here.
+    hint.textContent = 'Modules are locked because this batch already exists — trainer, timing, room, mode and untaught modules\u2019 start dates can still be changed. '
+      + 'To add a module, use + Add Module below; to drop one, open the batch and use Remove Module.';
     return;
   }
   hint.textContent = (sel === 0 || sel === all)
@@ -10239,12 +10493,45 @@ function renderModuleTrainerRows() {
   if (!container) return;
   const scheduleMode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
   updateScheduleModeHint();
+  const rowsLabel = document.getElementById('nb-module-rows-label');
   if (!_mtCourseModules.length) {
-    container.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">'
-      + (_mtSelectedCourseId ? 'This course has no syllabus modules defined yet — add modules under Syllabus first.' : 'Select a course to assign trainers to its modules.')
-      + '</div>';
+    if (_mtSelectedCourseId) {
+      // Mode B — flat batch: the course has no syllabus modules, so the per-module
+      // trainer matrix makes no sense. One trainer, one daily slot, hours/day —
+      // sessions generate flat (batch_module_id NULL) at batch level.
+      if (rowsLabel) rowsLabel.innerHTML = 'Batch Trainer <span style="font-size:11px;color:var(--gray-400)">(this course has no modules — the whole batch runs with one trainer and one daily slot)</span>';
+      const trainerOpts = '<option value="">-- Select Trainer --</option>'
+        + _mtTrainers.map(t => '<option value="' + t.id + '"' + (String(t.id) === String(_nbFlatModeB.trainer_id) ? ' selected' : '') + '>' + t.name + '</option>').join('');
+      const hpdVal = document.getElementById('nb-hours-per-day')?.value || '3';
+      container.innerHTML = '<div style="border:1px solid var(--gray-200);border-radius:8px;padding:10px;background:var(--gray-50)">'
+        + '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">'
+        +   '<div style="flex:1.4;min-width:180px">'
+        +     '<label class="form-label" style="font-size:12px">Trainer</label>'
+        +     '<select class="form-control" id="nb-flat-trainer" onchange="nbFlatSync()">' + trainerOpts + '</select>'
+        +   '</div>'
+        +   '<div style="flex:1;min-width:120px">'
+        +     '<label class="form-label" style="font-size:12px">Hours per Day</label>'
+        +     '<input type="number" class="form-control" id="nb-flat-hrs" value="' + hpdVal + '" min="0.5" max="12" step="0.5" oninput="nbFlatHoursInput()" style="font-size:12px;padding:6px">'
+        +   '</div>'
+        +   '<div style="flex:1.2;min-width:170px">'
+        +     '<label class="form-label" style="font-size:12px">Daily Slot</label>'
+        +     '<div style="display:flex;gap:4px;align-items:center">'
+        +       '<input type="time" class="form-control" id="nb-flat-ts" value="' + (_nbFlatModeB.ts || '') + '" onchange="nbFlatSync()" style="font-size:12px;padding:6px">'
+        +       '<span style="color:var(--gray-400)">–</span>'
+        +       '<input type="time" class="form-control" id="nb-flat-te" readonly title="Auto-calculated from start time + hours per day" style="font-size:12px;padding:6px;background:var(--gray-100);color:var(--gray-500)">'
+        +     '</div>'
+        +     '<div style="font-size:11px;color:var(--gray-400);margin-top:2px">End time fills in automatically: start time + hours per day.</div>'
+        +   '</div>'
+        + '</div>'
+        + '</div>';
+      nbFlatRecalcEnd();
+    } else {
+      if (rowsLabel) rowsLabel.innerHTML = 'Module Assignments <span style="font-size:11px;color:var(--gray-400)">(optional — assign specific trainers to specific modules)</span>';
+      container.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">Select a course to assign trainers to its modules.</div>';
+    }
     return;
   }
+  if (rowsLabel) rowsLabel.innerHTML = 'Module Assignments <span style="font-size:11px;color:var(--gray-400)">(optional — assign specific trainers to specific modules)</span>';
   const coveredModules = batchCoveredModules();
   const rowsHtml = _mtState.map(row => {
     const takenByOthers = new Set(_mtState.filter(r => r.rowId !== row.rowId).flatMap(r => r.module_ids));
@@ -10304,6 +10591,42 @@ function renderModuleTrainerRows() {
   }).join('');
   container.innerHTML = rowsHtml + '<button type="button" class="btn btn-outline btn-sm" onclick="addModuleTrainerRow()">+ Add Trainer for Modules</button>';
   syncBatchHoursFromTrainers();
+}
+
+// ── Mode B (flat batch) helpers ───────────────────────────────────────────────
+// Keep the picked trainer/slot across re-renders and mirror them into the hidden
+// batch-level fields (nb-time-slot / -start / -end) that persistBatchFromForm saves.
+function nbFlatSync() {
+  _nbFlatModeB = {
+    trainer_id: document.getElementById('nb-flat-trainer')?.value || '',
+    ts: document.getElementById('nb-flat-ts')?.value || ''
+  };
+  nbFlatRecalcEnd();
+}
+
+// The block's Hours per Day is the same value as the batch's "Total Hrs per Day" —
+// typing here writes through to it so the session count recalculates too.
+function nbFlatHoursInput() {
+  const v = document.getElementById('nb-flat-hrs')?.value || '';
+  setVal('nb-hours-per-day', v);
+  recalcBatchSessions();
+  nbFlatRecalcEnd();
+}
+
+function nbFlatRecalcEnd() {
+  const ts = document.getElementById('nb-flat-ts')?.value || '';
+  const hrs = parseFloat(document.getElementById('nb-hours-per-day')?.value || '0') || 0;
+  const te = document.getElementById('nb-flat-te');
+  let end = '';
+  if (ts && hrs > 0) {
+    const [h, m] = ts.split(':').map(Number);
+    const total = h * 60 + m + Math.round(hrs * 60);
+    end = String(Math.floor(total / 60) % 24).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+  }
+  if (te) te.value = end;
+  setVal('nb-time-slot', end ? ts + '-' + end : '');
+  setVal('nb-time-start', end ? ts : '');
+  setVal('nb-time-end', end);
 }
 
 async function openBatchFormAPI(editId) {
@@ -10444,11 +10767,18 @@ async function openBatchFormAPI(editId) {
         }
       }
       await loadModuleTrainerModules(b.course_id || '');
+      // Mode B seed: if the course turns out to have no modules, the Batch Trainer
+      // block shows the batch's own trainer and slot start.
+      _nbFlatModeB = { trainer_id: String(b.trainer_id || ''), ts: (b.time_slot || '').split('-')[0] || '' };
       // Editing an existing batch: its module list is frozen. Classes and attendance are
       // already tied to these modules, so ticking one off here would orphan them. Adding
       // or dropping a module goes through the batch window instead, which appends or
       // removes classes deliberately and records why.
-      renderBatchCoverModules(b.covered_module_ids || null, true);
+      // Per-module start dates stay editable though: prefilled from the saved
+      // overrides and frozen for any module that already has taught classes. This
+      // also fills the + Add Module / Not Yet Scheduled section, which lives in
+      // this form now (the batch view window is tracking-only).
+      nbApplyBatchModuleState(b);
       const smSel = document.getElementById('nb-schedule-mode');
       if (smSel) smSel.value = b.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
       // Batches saved before "Modules at a time" existed have no value stored; they ran
@@ -10487,6 +10817,9 @@ async function openBatchFormAPI(editId) {
     const trBtnC = document.getElementById('nb-transfer-btn');
     if (trBtnC) trBtnC.style.display = 'none';   // no sessions exist yet on create
     window._editBatchSnapshot = null; // creating a new batch — no prior schedule to compare
+    // No batch exists yet, so there is nothing to add/schedule into — hide the section.
+    const amSec = document.getElementById('nb-addmod-section');
+    if (amSec) { amSec.style.display = 'none'; const amL = document.getElementById('nb-addmod-list'); if (amL) amL.innerHTML = ''; }
 
     // Auto-generate default code
     const year = new Date().getFullYear();
@@ -10516,6 +10849,7 @@ async function openBatchFormAPI(editId) {
     if (gsInput) gsInput.value = '2';
     updateScheduleModeHint();
     _mtCourseModules = [];
+    _nbFlatModeB = { trainer_id: '', ts: '' };
     resetModuleTrainerRows();
     renderBatchCoverModules();
   }
@@ -10599,7 +10933,8 @@ async function persistBatchFromForm() {
   const editId = document.getElementById('nb-batch-id')?.value || '';
   const name = document.getElementById('nb-name')?.value?.trim() || '';
   const course_id = parseInt(document.getElementById('nb-course')?.value || '0') || null;
-  const trainer_id = parseInt(document.getElementById('nb-trainer')?.value || '0') || null;
+  // Mode B (flat batch): the Batch Trainer block is the only trainer picker on screen.
+  const trainer_id = parseInt(document.getElementById('nb-trainer')?.value || document.getElementById('nb-flat-trainer')?.value || '0') || null;
   const center_id = parseInt(document.getElementById('nb-center')?.value || '0') || null;
   let mode = document.getElementById('nb-mode')?.value || 'offline';
   const start_date = document.getElementById('nb-start')?.value || '';
@@ -10674,14 +11009,27 @@ async function persistBatchFromForm() {
 
   try {
     if (editId) {
-      await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: batchCoverModuleIdsForSave() });
+      // Same rule as create: per-module start dates live on batch_modules rows, and a
+      // whole-course batch stores none — so when a date is set, send the explicit full
+      // module list to make the rows exist for the overrides to land on. Cleared boxes
+      // arrive as '' so the backend drops the saved override.
+      const moduleStarts = batchModuleStartsForSave();
+      let saveModuleIds = batchCoverModuleIdsForSave();
+      if (Object.values(moduleStarts).some(v => v) && !saveModuleIds.length) saveModuleIds = getBatchCoverModuleIds();
+      await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: saveModuleIds, module_starts: moduleStarts });
       const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
       if (mtRes && mtRes.sessions_moved > 0) {
         toast(mtRes.sessions_moved + ' remaining session(s) moved to the new trainer', 'success');
       }
       return { id: parseInt(editId), created: false, name, total_sessions };
     } else {
-      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, module_ids: batchCoverModuleIdsForSave() });
+      // Per-module start dates live on batch_modules rows, and a whole-course batch
+      // (module_ids: []) stores none — so if any date was picked, send the explicit
+      // full module list to make the rows exist for the overrides to land on.
+      const moduleStarts = batchModuleStartsForSave();
+      let saveModuleIds = batchCoverModuleIdsForSave();
+      if (Object.keys(moduleStarts).length && !saveModuleIds.length) saveModuleIds = getBatchCoverModuleIds();
+      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, module_ids: saveModuleIds, module_starts: moduleStarts });
       if (moduleAssignments.length) {
         await api('POST', '/batches/' + res.id + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => toast('Module assignments not saved: ' + e.message, 'error'));
       }
@@ -10696,9 +11044,13 @@ async function persistBatchFromForm() {
 // Opened from the Edit Batch footer. "From" lists only trainers who currently
 // hold SCHEDULED sessions in this batch (with counts); "To" lists all trainers.
 // Conducted sessions are never touched, so history stays with whoever taught.
-async function openBatchTransferModal() {
-  const batchId = document.getElementById('nb-batch-id').value;
+// Also reachable from a no-show session row on the Sessions page, which passes the
+// batch and the absent trainer explicitly (the Edit Batch form is not open there).
+let _btBatchId = null;
+async function openBatchTransferModal(batchIdArg, fromTrainerId) {
+  const batchId = batchIdArg || document.getElementById('nb-batch-id').value;
   if (!batchId) { toast('Save the batch first', 'error'); return; }
+  _btBatchId = batchId;
   try {
     const sessions = await api('GET', '/sessions?batch_id=' + encodeURIComponent(batchId));
     const remaining = (sessions || []).filter(s => s.status === 'scheduled');
@@ -10711,6 +11063,9 @@ async function openBatchTransferModal() {
     }
     document.getElementById('bt-from').innerHTML = Object.entries(byTrainer).map(([id, v]) =>
       '<option value="' + id + '">' + esc(v.name) + ' \u2014 ' + v.count + ' scheduled session' + (v.count === 1 ? '' : 's') + '</option>').join('');
+    if (fromTrainerId != null && byTrainer[String(fromTrainerId)]) {
+      document.getElementById('bt-from').value = String(fromTrainerId);
+    }
     const all = await api('GET', '/trainers');
     document.getElementById('bt-to').innerHTML = '<option value="">-- Select trainer --</option>' +
       (all || []).map(t => '<option value="' + t.id + '">' + esc(t.name || ('Trainer #' + t.id)) + '</option>').join('');
@@ -10720,7 +11075,7 @@ async function openBatchTransferModal() {
 }
 
 async function doBatchSessionTransfer() {
-  const batchId = document.getElementById('nb-batch-id').value;
+  const batchId = _btBatchId || document.getElementById('nb-batch-id').value;
   const from = document.getElementById('bt-from').value;
   const to = document.getElementById('bt-to').value;
   if (!to) { toast('Select the trainer to transfer the sessions to', 'error'); return; }
@@ -10740,6 +11095,7 @@ async function saveBatchAPI() {
   const nowStart = document.getElementById('nb-start')?.value || '';
   const nowEnd = document.getElementById('nb-end')?.value || '';
   const nowSessions = String(parseInt(document.getElementById('nb-sessions')?.value || '0') || '');
+  const nowStarts = canonModuleStarts(batchModuleStartsForSave());
 
   const r = await persistBatchFromForm();
   if (!r) return;
@@ -10750,9 +11106,11 @@ async function saveBatchAPI() {
     setTimeout(() => promptGenerateSessions(r.id, r.name, r.total_sessions), 500);
     return;
   }
-  // Editing an existing batch: if the start date, end date, or session count changed,
-  // the sessions no longer match the schedule — offer to rebuild them.
-  const scheduleChanged = before && (before.start !== nowStart || before.end !== nowEnd || before.sessions !== nowSessions);
+  // Editing an existing batch: if the start date, end date, session count, or any
+  // per-module start date changed, the sessions no longer match the schedule —
+  // offer to rebuild them (that regeneration is what makes module dates take effect).
+  const scheduleChanged = before && (before.start !== nowStart || before.end !== nowEnd || before.sessions !== nowSessions
+    || (before.module_starts !== undefined && before.module_starts !== nowStarts));
   if (scheduleChanged) {
     setTimeout(() => promptRegenAfterDateChange(r.id, r.name), 400);
   }
@@ -10837,6 +11195,83 @@ function coverModulesSessionInfo() {
   let hours = 0;
   for (const m of chosen) hours += Number(m.no_of_sessions) || 0;
   return { hours, count: chosen.length, total: boxes.length };
+}
+
+// ── Per-module date preview (New Batch form) ─────────────────────────────────
+// Estimates each ticked module's start → end while the batch is still being
+// created: sequential chains them one after another, parallel fills lanes of
+// parallel_group_size (earliest-free lane first — the same greedy fill the
+// session generator and recalcBatchSessions use, so the last end date agrees
+// with the batch End Date field). Class days follow Days-per-Week and skip the
+// centre's holidays. Hidden on edit — an existing batch shows its REAL
+// per-module dates in the batch window instead.
+function renderModuleDatePreview() {
+  const box = document.getElementById('nb-module-dates');
+  if (!box) return;
+  const hide = () => { box.style.display = 'none'; box.innerHTML = ''; };
+  const boxes = document.querySelectorAll('#nb-cover-modules .nb-cover-mod');
+  const start = document.getElementById('nb-start')?.value || '';
+  const hoursPerDay = parseFloat(document.getElementById('nb-hours-per-day')?.value || '0') || 0;
+  const daysPerWeek = parseInt(document.getElementById('nb-days-per-week')?.value || '5') || 5;
+  if (_nbModulesLocked || !boxes.length || !start || hoursPerDay <= 0) return hide();
+  const selIds = getBatchCoverModuleIds().map(Number);
+  const selSet = selIds.length ? new Set(selIds) : null;
+  const mods = (_mtCourseModules || []).filter(m => !selSet || selSet.has(Number(m.id)));
+  if (!mods.length) return hide();
+
+  // Local-time date maths on purpose: toISOString() shifts a day west of UTC.
+  const fmt = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const dowMap = {1:[1],2:[1,4],3:[1,3,5],4:[1,2,4,5],5:[1,2,3,4,5]};
+  const targetDows = dowMap[Math.min(Math.max(daysPerWeek, 1), 5)] || [1,2,3,4,5];
+  const holidaySet = new Set(_batchHolidays || []);
+  const isClassDay = (d) => targetDows.includes(d.getDay()) && !holidaySet.has(fmt(d));
+  // Advances d (in place) to the first class day on or after it.
+  const walk = (d) => { let s = 800; while (!isClassDay(d) && s-- > 0) d.setDate(d.getDate() + 1); return d; };
+
+  const mode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
+  syncModuleTrainerStateFromDom();
+  const hoursByModule = {};
+  for (const row of (_mtState || [])) {
+    const h = parseFloat(row.hours) || 0;
+    if (h > 0) for (const id of (row.module_ids || [])) hoursByModule[Number(id)] = h;
+  }
+  const concurrency = mode === 'parallel' ? Math.min(batchParallelGroupSize(), mods.length) : 1;
+
+  // Admin-picked "start no earlier than" dates from the checklist — a module with
+  // one waits for it (in its lane / in the chain) instead of starting when reached.
+  const startsByModule = {};
+  document.querySelectorAll('#nb-cover-modules .nb-mstart').forEach(inp => {
+    if (inp.value && inp.value >= start) startsByModule[Number(inp.getAttribute('data-mid'))] = inp.value;
+  });
+
+  const lanes = [];
+  for (let i = 0; i < concurrency; i++) lanes.push(walk(new Date(start + 'T00:00:00')));
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const rows = mods.map(m => {
+    const daily = mode === 'parallel'
+      ? (hoursByModule[Number(m.id)] || (hoursPerDay / concurrency) || 1)
+      : hoursPerDay;
+    const content = (Number(m.no_of_sessions) || 1) * (Number(m.hours_per_session) || 1);
+    const days = Math.max(1, Math.ceil(content / daily));
+    let li = 0;
+    for (let i = 1; i < lanes.length; i++) if (lanes[i] < lanes[li]) li = i;
+    let s = new Date(lanes[li]);
+    const ov = startsByModule[Number(m.id)];
+    if (ov && ov > fmt(s)) s = walk(new Date(ov + 'T00:00:00'));
+    const e = new Date(s);
+    for (let n = 1; n < days; n++) { e.setDate(e.getDate() + 1); walk(e); }
+    const nx = new Date(e);
+    nx.setDate(nx.getDate() + 1);
+    lanes[li] = walk(nx);
+    return '<div style="display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--gray-500);padding:2px 0">'
+      + '<span>' + esc(m.title || 'Module') + '</span>'
+      + '<span style="white-space:nowrap">' + fmt(s) + ' → ' + fmt(e) + ' · ' + days + ' day' + (days > 1 ? 's' : '') + '</span></div>';
+  });
+  box.style.display = '';
+  box.innerHTML = '<div style="font-size:11px;font-weight:600;color:var(--gray-500);margin-bottom:4px">Estimated module dates'
+    + (mode === 'parallel' ? ' (parallel — ' + concurrency + ' at a time)' : ' (one after another)') + '</div>'
+    + rows.join('')
+    + '<div style="font-size:10px;color:var(--gray-400);margin-top:4px">Estimate — exact dates are fixed when the batch\'s sessions are generated.</div>';
 }
 
 function recalcBatchSessions() {
@@ -10941,6 +11376,10 @@ function recalcBatchSessions() {
     const endEl = document.getElementById('nb-end');
     if (endEl) endEl.value = '';
   }
+  // Everything that changes the schedule funnels through here, so this keeps the
+  // per-module date preview and the holiday chips in step with the numbers above.
+  renderModuleDatePreview();
+  renderBatchHolidayChips();
 }
 
 // Called when centre changes (reloads holidays then recomputes end date)
@@ -11007,10 +11446,36 @@ async function changeBatchStatus(id, status) {
 // ── BATCH HOLIDAYS LOADER ────────────────────────────────────────────────────
 async function loadBatchHolidays(state) {
   try {
-    const url = state ? '/holidays/dates?state=' + encodeURIComponent(state) : '/holidays/dates';
-    const dates = await api('GET', url).catch(() => []);
-    _batchHolidays = Array.isArray(dates) ? dates : [];
-  } catch(e) { _batchHolidays = []; }
+    // Full rows (name + date) so the New Batch form can show WHICH holidays are
+    // being skipped, not just how many. Same endpoint family/filters as before.
+    const url = state ? '/holidays?state=' + encodeURIComponent(state) : '/holidays';
+    const rows = await api('GET', url).catch(() => []);
+    _batchHolidayRows = Array.isArray(rows) ? rows : [];
+    _batchHolidays = _batchHolidayRows.map(h => h.date).filter(Boolean);
+  } catch(e) { _batchHolidays = []; _batchHolidayRows = []; }
+}
+
+// ── Holiday chips (New Batch form) ───────────────────────────────────────────
+// Lists the public holidays falling between the batch's start and (calculated)
+// end date — the exact dates computeBatchEndDate skipped. Read-only on purpose:
+// holidays are state-wide and adding/removing one affects every batch in the
+// state, so that lives in Settings → Academic Calendar with cascade handling.
+function renderBatchHolidayChips() {
+  const box = document.getElementById('nb-holiday-chips');
+  if (!box) return;
+  const start = document.getElementById('nb-start')?.value || '';
+  const end = document.getElementById('nb-end')?.value || '';
+  const rows = (_batchHolidayRows || [])
+    .filter(h => h && h.date && start && end && h.date >= start && h.date <= end)
+    .sort((a, b) => a.date < b.date ? -1 : 1);
+  if (!rows.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const nice = (s) => { const d = new Date(s + 'T00:00:00'); return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  box.style.display = '';
+  box.innerHTML = '<div style="font-size:11px;font-weight:600;color:var(--gray-500);margin-bottom:4px">Public holidays in this window <span style="font-weight:400;color:var(--gray-400)">(no classes scheduled on these days)</span></div>'
+    + '<div style="display:flex;flex-wrap:wrap;gap:6px">'
+    + rows.map(h => '<span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;border-radius:6px;padding:2px 8px;font-size:11px">🏖 ' + nice(h.date) + (h.name ? ' — ' + esc(h.name) : '') + '</span>').join('')
+    + '</div><div style="font-size:10px;color:var(--gray-400);margin-top:3px">Managed in Settings → Academic Calendar.</div>';
 }
 
 // ── SESSION AUTO-GENERATION PROMPT ───────────────────────────────────────────
@@ -11159,6 +11624,7 @@ function renderHolidayTable() {
 
   if (countEl) countEl.textContent = holidays.length + ' holiday' + (holidays.length !== 1 ? 's' : '');
   _batchHolidays = _allHolidaysForYear.map(h => h.date);
+  _batchHolidayRows = _allHolidaysForYear.slice();
 }
 
 function openAddHolidayModal() {
@@ -11353,10 +11819,40 @@ async function openBatchModalAPI(id) {
       }
     }
 
-    // Add Module is offered only on a scoped batch: an empty covered list means the batch
-    // already teaches the whole course, so there is nothing left to add.
-    const addBtn = document.getElementById('bv-add-module-btn');
-    if (addBtn) addBtn.style.display = (canManageBatches() && (b.covered_module_ids || []).length) ? '' : 'none';
+    // (Adding / scheduling modules moved to the Edit Batch form — the view is
+    // tracking-only: progress, timeline, and the change records below.)
+
+    // Timeline — every module's planned window drawn as a bar on a shared date
+    // axis, from the same module_start_date/module_end_date shown in the list
+    // above. Completed modules turn green with a tick.
+    const tlSection = document.getElementById('bv-timeline-section');
+    const tlBox = document.getElementById('bv-timeline');
+    if (tlSection && tlBox) {
+      const dated = mp.filter(m => m.module_start_date && m.module_end_date);
+      if (!dated.length) { tlSection.style.display = 'none'; tlBox.innerHTML = ''; }
+      else {
+        const toD = (s) => new Date(s + 'T00:00:00').getTime();
+        const minStr = dated.map(m => m.module_start_date).sort()[0];
+        const maxStr = dated.map(m => m.module_end_date).sort().slice(-1)[0];
+        const min = toD(minStr);
+        const span = Math.max(toD(maxStr) - min, 86400000);
+        const palette = ['#6366f1','#0ea5e9','#10b981','#f59e0b','#ec4899','#8b5cf6'];
+        tlSection.style.display = '';
+        tlBox.innerHTML = dated.map((m, i) => {
+          const left = ((toD(m.module_start_date) - min) / span) * 100;
+          const width = Math.max(((toD(m.module_end_date) - toD(m.module_start_date) + 86400000) / span) * 100, 2);
+          const done = m.module_status === 'completed';
+          const color = done ? '#10b981' : palette[i % palette.length];
+          return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">'
+            + '<div style="width:150px;font-size:11px;color:var(--gray-600);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(m.title) + '">' + (done ? '✓ ' : '') + esc(m.title) + '</div>'
+            + '<div style="flex:1;position:relative;height:16px;background:var(--gray-100,#f3f4f6);border-radius:4px">'
+            + '<div title="' + esc(m.module_start_date) + ' → ' + esc(m.module_end_date) + '" style="position:absolute;top:2px;bottom:2px;border-radius:3px;left:' + left.toFixed(2) + '%;width:' + Math.min(width, 100 - left).toFixed(2) + '%;background:' + color + (done ? '' : ';opacity:.85') + '"></div>'
+            + '</div></div>';
+        }).join('')
+        + '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--gray-400);margin-left:158px">'
+        + '<span>' + esc(minStr) + '</span><span>' + esc(maxStr) + '</span></div>';
+      }
+    }
 
     // Module Change History — the record of how this batch's syllabus scope grew. Titles
     // and names are snapshots taken at the time, so a renamed module still reads correctly.
@@ -11496,7 +11992,7 @@ function abmSelectedModule() {
   return (_abmState.addable || []).find(m => String(m.id) === String(id)) || null;
 }
 
-async function openAddBatchModuleModal(batchId) {
+async function openAddBatchModuleModal(batchId, preselectModuleId) {
   if (!batchId) return;
   try {
     const batch = await api('GET', '/batches/' + batchId);
@@ -11508,8 +12004,11 @@ async function openAddBatchModuleModal(batchId) {
     // has nothing left to add. The backend refuses it; say so before opening an empty form.
     const covered = new Set((batch.covered_module_ids || []).map(Number));
     if (!covered.size) { toast('This batch already covers every module of the course.', 'error'); return; }
-    const addable = allModules.filter(m => !covered.has(Number(m.id)));
-    if (!addable.length) { toast('Every module of this course is already in this batch.', 'error'); return; }
+    // Addable = every module with no classes in this batch yet: those outside the
+    // batch's scope, plus those ticked in but never scheduled (the Phase 5 shape).
+    const sessionless = sessionlessCoveredIds(batch);
+    const addable = allModules.filter(m => !covered.has(Number(m.id)) || sessionless.has(Number(m.id)));
+    if (!addable.length) { toast('Every module of this course already has its classes in this batch.', 'error'); return; }
 
     _abmState = { batchId: batchId, batch: batch, addable: addable, trainers: trainers };
 
@@ -11527,7 +12026,13 @@ async function openAddBatchModuleModal(batchId) {
     if (mSel) {
       mSel.innerHTML = '<option value="">-- Select Module --</option>' + addable.map(m =>
         '<option value="' + m.id + '">' + esc(m.title || 'Module')
-        + (m.no_of_sessions ? ' (' + m.no_of_sessions + ' sessions)' : '') + '</option>').join('');
+        + (m.no_of_sessions ? ' (' + m.no_of_sessions + ' sessions)' : '')
+        + (covered.has(Number(m.id)) ? ' — in batch, no classes yet' : '') + '</option>').join('');
+      // "+ Schedule Now" from the Not Yet Scheduled list lands here with the module
+      // already chosen — only honour it if that module is genuinely still addable.
+      if (preselectModuleId && addable.some(m => String(m.id) === String(preselectModuleId))) {
+        mSel.value = String(preselectModuleId);
+      }
     }
 
     // Hours per day defaults to the batch's own, which is also what the backend falls back
@@ -11540,11 +12045,20 @@ async function openAddBatchModuleModal(batchId) {
     const ss = document.getElementById('abm-slot-start'); if (ss) ss.value = '';
     const se = document.getElementById('abm-slot-end'); if (se) se.value = '';
 
-    // Never before today and never before the batch starts — the same floor the backend uses.
+    // Never before the batch starts. Non-admins can also never pick a past date; an
+    // admin may backdate as far as the batch start — the same floor the backend uses —
+    // to record a module that was actually taught but never entered.
     const today = new Date().toISOString().slice(0, 10);
-    const floor = (batch.start_date && batch.start_date > today) ? batch.start_date : today;
+    const isAdmin = currentUser && currentUser.role === 'admin';
+    const floor = isAdmin
+      ? (batch.start_date || today)
+      : ((batch.start_date && batch.start_date > today) ? batch.start_date : today);
     const sd = document.getElementById('abm-start');
-    if (sd) { sd.min = floor; sd.value = floor; }
+    if (sd) {
+      sd.min = floor;
+      sd.value = floor > today ? floor : today; // default stays today even when admins may go back
+      sd.title = isAdmin ? 'As admin you may pick a past date (not before the batch start) to record classes already taught.' : '';
+    }
 
     onAddBatchModuleChange();
     openModal('modal-add-batch-module');
@@ -11653,7 +12167,29 @@ async function submitAddBatchModule() {
     // still adds what it could and says so, which must not be lost behind a success toast.
     if (r.warning) toast(r.warning, 'error');
     closeModal('modal-add-batch-module');
-    await openBatchModalAPI(_abmState.batchId);
+    // Opened from the Edit Batch form (where + Add Module lives now)? Refresh the form
+    // in place — checklist, dates, queue, end date and session count — instead of
+    // covering it with the view window. The snapshot is updated too, so the add itself
+    // never triggers the destructive "rebuild sessions?" prompt on save.
+    const editForm = document.getElementById('modal-new-batch');
+    const editFormOpen = editForm && editForm.classList.contains('open')
+      && String(document.getElementById('nb-batch-id')?.value || '') === String(_abmState.batchId);
+    if (editFormOpen) {
+      try {
+        const fresh = await api('GET', '/batches/' + _abmState.batchId);
+        nbApplyBatchModuleState(fresh);
+        const endEl = document.getElementById('nb-end');
+        if (endEl && fresh.end_date) endEl.value = fresh.end_date;
+        const sEl = document.getElementById('nb-sessions');
+        if (sEl && fresh.total_sessions) sEl.value = fresh.total_sessions;
+        if (window._editBatchSnapshot) {
+          window._editBatchSnapshot.end = fresh.end_date || '';
+          window._editBatchSnapshot.sessions = String(fresh.total_sessions || '');
+        }
+      } catch (e) { /* form keeps its old values; the save path re-reads the batch anyway */ }
+    } else {
+      await openBatchModalAPI(_abmState.batchId);
+    }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (err) {
     toast('Error: ' + err.message, 'error');
@@ -11689,6 +12225,11 @@ async function completeBatchModule(ev, moduleId) {
     const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/complete');
     toast(r.message || 'Module marked complete', 'success');
     await openBatchModalAPI(batchId);
+    // The module's daily slot just opened up. The view is tracking-only, so point at
+    // where the action lives: the Edit Batch form's + Add Module / Not Yet Scheduled.
+    if (r.freed_slot) {
+      toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — use Edit Batch → + Add Module to schedule the next module into it.', 'info');
+    }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
@@ -11975,7 +12516,19 @@ function renderSessionRows(sessions, trainerChangeMap) {
       // actions — its replacement session exists further down the schedule.
       if (String(s.status||'').toLowerCase() === 'suspended') {
         const why = (s.suspended_reason || '').replace(/"/g,'&quot;');
-        return '<tr style="opacity:.55"><td>' + (s.session_number||'--') + '</td><td style="text-decoration:line-through">' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td><span style="font-size:11px;color:#dc2626" title="' + why + '">' + (why || 'Suspended') + '</span></td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td>--</td></tr>';
+        // Suspend & Shift always pushes the module's remaining classes one working
+        // day forward — say so on the row, so the struck-out date isn't read as a
+        // lost class with no replacement.
+        const shiftNote = '<div style="font-size:10px;color:var(--gray-400);text-decoration:none">↳ Remaining classes shifted +1 working day</div>';
+        // Trainer no-show (auto-detected sweep or a cancel logged as trainer
+        // unavailable): offer the substitute path — opens the existing
+        // change-trainer flow with this batch and the absent trainer preselected.
+        const isNoShow = s.cancel_type === 'trainer_unavailable' || /no-show/i.test(s.suspended_reason || '');
+        const maySub = currentUser && (currentUser.role === 'admin' || currentUser.role === 'coordinator' || (currentUser.perms && currentUser.perms.manage_batches));
+        const subBtn = (isNoShow && maySub)
+          ? '<button class="btn btn-sm" title="Assign a substitute — transfer this trainer\'s remaining classes in this batch" style="background:#eef2ff;color:#4f46e5;border:1px solid #c7d2fe" onclick="openBatchTransferModal(' + s.batch_id + ',' + (s.trainer_id != null ? s.trainer_id : 'null') + ')">🔄 Substitute</button>'
+          : '--';
+        return '<tr style="opacity:.55"><td>' + (s.session_number||'--') + '</td><td style="text-decoration:line-through">' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td><span style="font-size:11px;color:#dc2626" title="' + why + '">' + (why || 'Suspended') + '</span>' + shiftNote + '</td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td>' + subBtn + '</td></tr>';
       }
       return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + trainerChangedBadge + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + cancelBtn + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
@@ -21523,8 +22076,10 @@ async function loadLeads() {
     if(_etBtn) _etBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     // Forms now sit on their own view_forms key, so a role can hold view_leads
     // without view_forms — hide the shortcut instead of landing them on a 403.
+    // Owning a form counts too: it grants read-only access to that form even
+    // without the tick (see paintRoleAccessAPI and routes/forms.js).
     const _efBtn = document.getElementById('btn-enquiry-forms');
-    if(_efBtn) _efBtn.style.display = (currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.view_forms))) ? '' : 'none';
+    if(_efBtn) _efBtn.style.display = (currentUser && (currentUser.role === 'admin' || currentUser.owns_forms || (currentUser.perms && currentUser.perms.view_forms))) ? '' : 'none';
     const _leadDelBtn = document.getElementById('lead-bulk-delete-btn');
     if(_leadDelBtn) _leadDelBtn.style.display = (currentUser && currentUser.role === 'admin') ? '' : 'none';
     const [leads, pipeline, overdue] = await Promise.all([
