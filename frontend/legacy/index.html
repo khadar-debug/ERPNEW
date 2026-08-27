@@ -3359,12 +3359,8 @@
         <div style="font-size:13px;font-weight:600;margin-bottom:8px">📅 Timeline</div>
         <div id="bv-timeline"></div>
       </div>
-      <div id="bv-mt-section" style="margin-bottom:14px">
-        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Assignments</div>
-        <div id="bv-mt-list"></div>
-      </div>
       <div id="bv-history-section" style="margin-bottom:14px;display:none">
-        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Change History</div>
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Batch Change History</div>
         <div id="bv-history-list"></div>
       </div>
       <div id="bv-trainer-changes-section" style="margin-bottom:14px;display:none">
@@ -4958,10 +4954,38 @@
         <label class="form-label">Total Marks</label>
         <input type="number" class="form-control" id="ca-marks" value="100" min="1">
       </div>
+      <div class="form-group">
+        <label class="form-label">Attachments <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+        <input type="file" id="ca-files" multiple style="display:none" onchange="caPickFiles(this)">
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ca-files').click()">&#128206; Add files</button>
+        <div id="ca-file-list" style="margin-top:8px;display:flex;flex-direction:column;gap:6px"></div>
+        <div style="font-size:12px;color:var(--gray-500);margin-top:6px">Question paper, brief, images, video &mdash; any file type. Up to 5 files, 25MB each. Students in this batch can download them.</div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-create-assignment')">Cancel</button>
-      <button class="btn btn-primary" onclick="createAssignmentAPI()">Create Assignment</button>
+      <button class="btn btn-primary" id="ca-submit-btn" onclick="createAssignmentAPI()">Create Assignment</button>
+    </div>
+  </div>
+</div>
+
+<!-- Assessment Files Modal — view/add/remove the material attached to one
+     assignment or quiz. Opened from the paperclip on the Assessments list and
+     from the student's "My Assessments" table; the Add/Remove controls only
+     render for staff who may edit that assessment (server decides, via can_edit). -->
+<div class="modal-overlay" id="modal-assessment-files">
+  <div class="modal-box modal-md">
+    <div class="modal-header"><h3 id="af-title">Attachments</h3><button class="modal-close" onclick="closeModal('modal-assessment-files')">×</button></div>
+    <div class="modal-body">
+      <div id="af-body" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div id="af-add-wrap" style="display:none;margin-top:14px;border-top:1px solid var(--gray-200,#e5e7eb);padding-top:12px">
+        <input type="file" id="af-input" multiple style="display:none" onchange="afUploadMore(this)">
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('af-input').click()">&#128206; Add more files</button>
+        <span id="af-add-status" style="font-size:12px;color:var(--gray-500);margin-left:8px"></span>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-assessment-files')">Close</button>
     </div>
   </div>
 </div>
@@ -5038,6 +5062,10 @@ function openFilePreview(url, name) {
   name = name || (String(url).split('/').pop() || 'file');
   const ext = (String(name).split('.').pop() || '').toLowerCase();
   const IMG = ['png','jpg','jpeg','gif','webp','avif','bmp','heic','heif','svg'];
+  // Assignment reference material can be a recorded walkthrough, so play video and
+  // audio in place instead of dropping them into the "can't preview this" branch.
+  const VID = ['mp4','webm','ogv','mov','m4v'];
+  const AUD = ['mp3','wav','ogg','m4a','aac'];
   const body = document.getElementById('file-preview-body');
   const titleEl = document.getElementById('file-preview-title');
   const dl = document.getElementById('file-preview-download');
@@ -5051,6 +5079,16 @@ function openFilePreview(url, name) {
       + 'style="max-width:100%;max-height:70vh;object-fit:contain;border-radius:6px" '
       + 'onerror="this.style.display=&quot;none&quot;;this.insertAdjacentHTML(&quot;afterend&quot;,&quot;'
       + '<div style=\\&quot;padding:40px;text-align:center;color:#6b7280\\&quot;>Could not display this image. Use Open in new tab or Download above.</div>&quot;)">';
+  } else if (VID.includes(ext)) {
+    // .mov/.avi may still fail depending on the codec — the Download button above
+    // stays available, so the fallback is a real one.
+    inner = '<video src="' + esc(url) + '" controls preload="metadata" '
+      + 'style="max-width:100%;max-height:70vh;border-radius:6px;background:#000">'
+      + 'Your browser cannot play this video. Use Download above.</video>';
+  } else if (AUD.includes(ext)) {
+    inner = '<div style="padding:32px 24px;text-align:center">'
+      + '<div style="font-size:40px;margin-bottom:12px">&#127925;</div>'
+      + '<audio src="' + esc(url) + '" controls style="width:100%;max-width:420px"></audio></div>';
   } else if (ext === 'pdf') {
     inner = '<iframe src="' + esc(url) + '" style="width:100%;height:72vh;border:0;border-radius:6px" title="' + esc(name) + '"></iframe>';
   } else {
@@ -10089,8 +10127,12 @@ let _batchHolidays = []; // public holidays for end-date calc (dates only)
 let _batchHolidayRows = []; // same holidays with names, for the chips under End Date
 
 // --- Module Assignments (per-module trainer overrides within a batch) ---
-let _mtState = [];        // [{ rowId, trainer_id, module_ids: [] }]
+// One row per covered module (rowId === module id), rendered as an expandable card.
+// module_ids stays an array of one so the save payload keeps its original shape.
+let _mtState = [];        // [{ rowId, trainer_id, module_ids: [mid], time_slot, room, mode, hours }]
 let _mtRowSeq = 0;
+let _mtOpenRows = new Set();   // module ids whose card is expanded
+let _nbModuleProgress = {};    // edit mode: module_id → its module_progress row (uid, counts, dates, status)
 let _mtCourseModules = []; // syllabus modules for the currently selected course
 let _mtSelectedCourseId = ''; // tracks whether a course is selected at all, vs selected-but-empty
 let _mtTrainers = [];       // full trainer list, cached from openBatchFormAPI
@@ -10113,9 +10155,10 @@ let _nbModulesLocked = false;
 // syllabus modules. selectedIds (optional) pre-ticks specific modules on edit;
 // if omitted, every module is ticked (i.e. the whole course).
 //
-// On an existing batch the ticks are shown disabled. Disabled checkboxes still report
-// as :checked, so batchCoverModuleIdsForSave() keeps returning the same set and saving
-// the form leaves the batch's scope untouched — only trainer and timing come through.
+// On an existing batch the whole section is hidden (and its ticks disabled). Hidden,
+// disabled checkboxes still report as :checked, so batchCoverModuleIdsForSave() keeps
+// returning the same set and saving the form leaves the batch's scope untouched —
+// only trainer and timing come through.
 // moduleInfo (optional, edit mode): { module_id: { override: 'YYYY-MM-DD'|'', frozen: bool } }
 // built from the batch's module_progress — lets an existing batch show and change the
 // per-module start dates for modules that haven't been taught yet.
@@ -10126,7 +10169,13 @@ function renderBatchCoverModules(selectedIds, locked, moduleInfo) {
   _nbModulesLocked = !!locked;
   const mods = _mtCourseModules || [];
   if (!mods.length) { group.style.display = 'none'; box.innerHTML = ''; return; }
-  group.style.display = '';
+  // Hidden while editing an existing batch: the checklist is read-only there anyway
+  // (scope changes go through + Add Module / Remove Module), so it was only taking up
+  // room in the Edit Batch form. The boxes are still RENDERED below, just not shown —
+  // batchCoverModuleIdsForSave(), batchModuleStartsForSave() and batchCoveredModules()
+  // all read them, so hiding instead of skipping the render keeps the batch's saved
+  // scope, its trainer/module assignments and its start-date overrides untouched.
+  group.style.display = _nbModulesLocked ? 'none' : '';
   const selSet = Array.isArray(selectedIds) && selectedIds.length ? new Set(selectedIds.map(Number)) : null;
   // Every module is always rendered, locked or not: batchCoverModuleIdsForSave() decides
   // "whole course" by comparing the ticked count against the number of boxes on screen,
@@ -10143,22 +10192,65 @@ function renderBatchCoverModules(selectedIds, locked, moduleInfo) {
     // Modules with attendance are frozen: their dates are history, not plans.
     const info = moduleInfo ? moduleInfo[Number(m.id)] : null;
     const frozen = !!(info && info.frozen);
-    const dateInput = (_nbModulesLocked && !moduleInfo) ? '' :
-      '<input type="date" class="nb-mstart" data-mid="' + m.id + '"'
-      + (info && info.override ? ' value="' + info.override + '"' : '')
-      + (frozen
-        ? ' disabled title="This module already has taught classes — its start date is history and can\u2019t be changed"'
-        : ' title="Optional: start this module no earlier than this date (blank = automatic)"')
-      + ' onclick="event.stopPropagation()" onchange="recalcBatchSessions()"'
-      + ' style="margin-left:auto;font-size:11px;padding:1px 4px;border:1px solid var(--gray-300);border-radius:4px;color:var(--gray-600)">';
+    // Each in-batch module shows its own start → end. The dates come from the real
+    // schedule (falling back to the module's actual session dates for older batches);
+    // picking a new start date below recalculates the end estimate on the spot.
+    let datesSpan = '';
+    if (info && isOn) {
+      const dtxt = (info.start || info.end) ? ((info.start || '?') + ' → ' + (info.end || '?')) : 'not scheduled yet';
+      datesSpan = '<span class="nb-mdates" data-mid="' + m.id + '" data-orig="' + dtxt + '"'
+        + ' style="margin-left:auto;font-size:11px;color:var(--gray-400);white-space:nowrap">' + dtxt + '</span>';
+    }
+    // The editable per-module start date moved into the module's assignment card
+    // below (Module Start Date field) — the checklist keeps the read-only dates.
     return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;'
       + (_nbModulesLocked ? 'cursor:default;color:' + (isOn ? 'var(--gray-600)' : 'var(--gray-400)') : 'cursor:pointer') + '">' +
       '<input type="checkbox" class="nb-cover-mod" value="' + m.id + '" ' + (isOn ? 'checked' : '')
       + (_nbModulesLocked ? ' disabled' : '')
       + ' onchange="updateCoverModulesHint();recalcBatchSessions();onBatchCoverModulesChange()">' +
-      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + notInBatch + '</span>' + dateInput + '</label>';
+      '<span>' + String(m.title || 'Module').replace(/</g, '&lt;') + sess + notInBatch + '</span>' + datesSpan + '</label>';
   }).join('');
   updateCoverModulesHint();
+}
+
+// Estimated last class day for a module starting on startStr, at the batch's own pace:
+// hours needed = sessions × hours-per-session, spread over hours/day on teaching days
+// only (days-per-week, capped Mon–Fri like the backend's DOW_MAP, minus holidays).
+// An estimate — the exact dates are fixed when the sessions are generated.
+function nbEstimatedModuleEnd(mod, startStr) {
+  if (!mod || !startStr || !/^\d{4}-\d{2}-\d{2}$/.test(startStr)) return '';
+  const hpd = parseFloat(document.getElementById('nb-hours-per-day')?.value) || 1;
+  const dpw = Math.min(parseInt(document.getElementById('nb-days-per-week')?.value) || 5, 5);
+  const dows = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]][dpw - 1] || [1, 2, 3, 4, 5];
+  const hours = (Number(mod.no_of_sessions) || 1) * (Number(mod.hours_per_session) || 1);
+  let need = Math.max(1, Math.ceil(hours / (hpd > 0 ? hpd : 1)));
+  const hol = new Set(_batchHolidays || []);
+  const d = new Date(startStr + 'T00:00:00Z');
+  let last = '';
+  for (let g = 0; g < 730 && need > 0; g++, d.setUTCDate(d.getUTCDate() + 1)) {
+    const ds = d.toISOString().slice(0, 10);
+    if (!dows.includes(d.getUTCDay())) continue;
+    if (hol.has(ds)) continue;
+    last = ds; need--;
+  }
+  return last;
+}
+
+// Keeps a module row's "start → end" in step with the start date the admin just picked.
+// Clearing the box restores the real scheduled dates.
+function nbUpdateModuleEndHint(inp) {
+  if (!inp || !inp.dataset) return;
+  const v = inp.value;
+  const mod = (_mtCourseModules || []).find(m => String(m.id) === String(inp.dataset.mid));
+  const end = v ? nbEstimatedModuleEnd(mod, v) : '';
+  // Checklist row (edit mode shows each in-batch module's real start → end there)
+  const span = document.querySelector('.nb-mdates[data-mid="' + inp.dataset.mid + '"]');
+  if (span) span.textContent = v ? (v + ' → ' + (end || '?') + ' (est.)') : (span.dataset.orig || '');
+  // The module's own card: hint under the Module Start Date field
+  const hint = document.getElementById('mt-msd-hint-' + inp.dataset.mid);
+  if (hint) hint.textContent = v
+    ? '→ would end around ' + (end || '?') + ' (est. at the batch\u2019s pace)'
+    : 'Optional — start this module no earlier than this date (on or after the batch start). Blank = scheduled automatically.';
 }
 
 function getBatchCoverModuleIds() {
@@ -10200,7 +10292,7 @@ function batchCoverModuleIdsForSave() {
 function batchModuleStartsForSave() {
   const out = {};
   const start = document.getElementById('nb-start')?.value || '';
-  document.querySelectorAll('#nb-cover-modules .nb-mstart').forEach(inp => {
+  document.querySelectorAll('#nb-module-rows .nb-mstart').forEach(inp => {
     if (inp.disabled) return; // frozen (already taught) — its date is history, never resent
     const mid = inp.getAttribute('data-mid');
     const cb = document.querySelector('#nb-cover-modules .nb-cover-mod[value="' + mid + '"]');
@@ -10256,16 +10348,70 @@ async function renderNbAddModuleSection(b) {
   } catch (e) { /* leave the section hidden */ }
 }
 
+// Rebuilds the Module Assignments cards of the Edit Batch form from the batch payload's
+// module_trainers — one row per module (rowId = module id). Called on edit-open AND after
+// Add Module: the modal may have changed a module's trainer (or added one), and stale
+// rows here would silently overwrite that on the next save of the form.
+function nbApplyModuleTrainerRows(b) {
+  const byModule = {};
+  for (const mt of (b.module_trainers || [])) byModule[Number(mt.module_id)] = mt;
+  _mtState = Object.values(byModule).map(mt => {
+    let hours = '';
+    if ((mt.time_slot || '').includes('-')) {
+      const [s, e] = mt.time_slot.split('-');
+      const [sh, sm] = s.split(':').map(Number), [eh, em] = e.split(':').map(Number);
+      const h = ((eh * 60 + em) - (sh * 60 + sm)) / 60;
+      if (h > 0) hours = String(h);
+    }
+    return { rowId: Number(mt.module_id), trainer_id: String(mt.trainer_id), module_ids: [Number(mt.module_id)],
+      time_slot: mt.time_slot || '', room: mt.room || '', mode: mt.mode || 'offline', hours };
+  });
+  renderModuleTrainerRows();
+}
+
+// Guarantees exactly one assignment row per covered module (rowId = module id) —
+// modules ticked in but never assigned still get a card, with an empty trainer.
+// Values of rows that survive a scope change are kept.
+function nbEnsureModuleRows() {
+  const byMod = {};
+  for (const r of _mtState) for (const id of (r.module_ids || [])) {
+    if (byMod[Number(id)] === undefined) byMod[Number(id)] = r;
+  }
+  _mtState = batchCoveredModules().map(m => {
+    const mid = Number(m.id);
+    const r = byMod[mid];
+    const prog = _nbModuleProgress[mid];
+    return {
+      rowId: mid, module_ids: [mid],
+      trainer_id: r ? String(r.trainer_id || '') : '',
+      time_slot: r ? (r.time_slot || '') : '',
+      room: r ? (r.room || '') : '',
+      mode: r ? (r.mode || 'offline') : 'offline',
+      hours: r ? (r.hours || '') : '',
+      // Module Start Date in the card: what was typed this session wins; otherwise
+      // the batch's saved per-module override; blank = schedule automatically.
+      start_override: (r && r.start_override !== undefined)
+        ? r.start_override
+        : ((prog && prog.module_start_override) || '')
+    };
+  });
+}
+
 // Drives the module widgets of the Edit Batch form from one batch payload: the locked
 // checklist with per-module start dates (prefilled, frozen once taught), the snapshot
 // used to detect date changes on save, and the Not Yet Scheduled / + Add Module section.
 // Reused after Add Module, so the form refreshes in place instead of reopening.
 function nbApplyBatchModuleState(b) {
+  // The assignment cards read UID, status, class counts and real dates from here.
+  _nbModuleProgress = {};
+  for (const mp of (b.module_progress || [])) _nbModuleProgress[Number(mp.module_id)] = mp;
   const bmInfo = {};
   for (const mp of (b.module_progress || [])) {
     bmInfo[Number(mp.module_id)] = {
       override: mp.module_start_override || '',
-      frozen: (mp.sessions_done || 0) > 0 || mp.module_status === 'completed'
+      frozen: (mp.sessions_done || 0) > 0 || mp.module_status === 'completed',
+      start: mp.module_start_date || '',
+      end: mp.module_end_date || ''
     };
   }
   renderBatchCoverModules(b.covered_module_ids || null, true, bmInfo);
@@ -10314,32 +10460,24 @@ function updateCoverModulesHint() {
 
 function resetModuleTrainerRows() {
   _mtState = [];
+  _mtOpenRows = new Set();
+  _nbModuleProgress = {}; // create mode — no batch yet, so no UIDs / progress to show
   renderModuleTrainerRows();
 }
 
-function addModuleTrainerRow(trainerId, moduleIds, timeSlot) {
-  syncModuleTrainerStateFromDom();
-  _mtState.push({ rowId: ++_mtRowSeq, trainer_id: trainerId || '', module_ids: moduleIds || [], time_slot: timeSlot || '' });
-  renderModuleTrainerRows();
-}
-
-function removeModuleTrainerRow(rowId) {
-  syncModuleTrainerStateFromDom();
-  _mtState = _mtState.filter(r => r.rowId !== rowId);
-  renderModuleTrainerRows();
-}
-
+// Each card's fields write back into its _mtState row (rowId = module id). A module's
+// row always keeps module_ids = [that module] — the cards replaced the old tick-lists.
 function syncModuleTrainerStateFromDom() {
   _mtState.forEach(row => {
     const tSel = document.getElementById('mt-trainer-' + row.rowId);
-    const mSel = document.getElementById('mt-modules-' + row.rowId);
     const tsIn = document.getElementById('mt-ts-' + row.rowId);
     const teIn = document.getElementById('mt-te-' + row.rowId);
     const hrsIn = document.getElementById('mt-hrs-' + row.rowId);
     if (tSel) row.trainer_id = tSel.value;
-    if (mSel) row.module_ids = Array.from(mSel.querySelectorAll('input[type=checkbox]:checked')).map(cb => parseInt(cb.value));
     if (tsIn && teIn) row.time_slot = (tsIn.value && teIn.value) ? tsIn.value + '-' + teIn.value : '';
     if (hrsIn) row.hours = hrsIn.value;
+    const msdIn = document.getElementById('mt-msd-' + row.rowId);
+    if (msdIn) row.start_override = msdIn.value;
     const roomIn = document.getElementById('mt-room-' + row.rowId);
     if (roomIn) row.room = roomIn.value.trim();
     const modeIn = document.getElementById('mt-mode-' + row.rowId);
@@ -10356,7 +10494,20 @@ function syncBatchHoursFromTrainers() {
   if (!hpd) return '';
   const mode = document.getElementById('nb-schedule-mode')?.value || 'sequential';
   const total = parseFloat(hpd.value || '') || 0;
-  const hrs = _mtState.filter(r => r.trainer_id && parseFloat(r.hours) > 0).map(r => parseFloat(r.hours));
+  // Only modules still teaching count towards the day. Completed modules have freed
+  // their slot (often to the very module that replaced them), so adding their hours
+  // would double the total. And with one card per module, several modules can share
+  // one time slot — they take turns in it, so each distinct slot counts once.
+  const seenSlot = new Set();
+  const hrs = _mtState.filter(r => {
+    if (!r.trainer_id || !(parseFloat(r.hours) > 0)) return false;
+    const prog = _nbModuleProgress[Number(r.rowId)];
+    return !(prog && prog.module_status === 'completed');
+  }).filter(r => {
+    const k = r.time_slot || ('trainer:' + r.trainer_id); // no slot yet → count per trainer
+    if (seenSlot.has(k)) return false;
+    seenSlot.add(k); return true;
+  }).map(r => parseFloat(r.hours));
   let hint = document.getElementById('nb-hpd-auto-hint');
   if (!hint) {
     hint = document.createElement('div');
@@ -10401,6 +10552,9 @@ function applyBatchHoursToTrainers() {
   let changed = false;
   for (const row of _mtState) {
     if (!row.trainer_id) continue;
+    // A completed module's slot and hours are history — leave them exactly as taught.
+    const prog = _nbModuleProgress[Number(row.rowId)];
+    if (prog && prog.module_status === 'completed') continue;
     if (String(row.hours) !== String(total)) { row.hours = String(total); changed = true; }
     const slot = row.time_slot || '';
     const start = slot.includes('-') ? slot.split('-')[0] : slot;
@@ -10432,6 +10586,17 @@ function mtRecalcEnd(rowId) {
       : '23:59';
   } else if (!tsIn.value) {
     teIn.value = '';
+  }
+  // Keep the card's auto-calculated companions in step (rowId === module id).
+  const seNote = document.getElementById('mt-se-note-' + rowId);
+  if (seNote) seNote.textContent = (tsIn.value && hours > 0) ? '= ' + tsIn.value + ' + ' + hours + 'h' : 'start time + hours per day';
+  const wd = document.getElementById('mt-wd-' + rowId);
+  if (wd) {
+    const mod = (_mtCourseModules || []).find(m => Number(m.id) === Number(rowId));
+    if (mod) {
+      const th = (Number(mod.no_of_sessions) || 1) * (Number(mod.hours_per_session) || 1);
+      wd.textContent = hours > 0 ? Math.ceil(th / hours) + ' days' : '—';
+    }
   }
   syncModuleTrainerStateFromDom();
   syncBatchHoursFromTrainers();
@@ -10531,66 +10696,205 @@ function renderModuleTrainerRows() {
     }
     return;
   }
-  if (rowsLabel) rowsLabel.innerHTML = 'Module Assignments <span style="font-size:11px;color:var(--gray-400)">(optional — assign specific trainers to specific modules)</span>';
-  const coveredModules = batchCoveredModules();
-  const rowsHtml = _mtState.map(row => {
-    const takenByOthers = new Set(_mtState.filter(r => r.rowId !== row.rowId).flatMap(r => r.module_ids));
-    const available = coveredModules.filter(m => !takenByOthers.has(m.id));
-    const trainerOpts = '<option value="">-- Select Trainer --</option>'
-      + _mtTrainers.map(t => '<option value="' + t.id + '"' + (String(t.id) === String(row.trainer_id) ? ' selected' : '') + '>' + t.name + '</option>').join('');
-    // Strict qualification: once a trainer is chosen, only modules they are qualified for
-    // (Settings → Trainers → Modules) are tickable. Already-selected but unqualified
-    // modules stay enabled with a warning so the coordinator can untick them.
-    const qualified = trainerQualifiedMasterIds(row.trainer_id);
-    const qualifiedCount = available.filter(m => !qualified || !m.master_module_id || qualified.has(m.master_module_id)).length;
-    const moduleChecks = available.map(m => {
-      const isQualified = !qualified || !m.master_module_id || qualified.has(m.master_module_id);
-      const isSelected = row.module_ids.includes(m.id);
-      const disabled = !isQualified && !isSelected;
-      return '<label style="display:flex;align-items:center;gap:7px;padding:4px 8px;font-size:13px;border-radius:4px;'
-        + (disabled ? 'color:var(--gray-400);cursor:not-allowed' : 'cursor:pointer')
-        + '"><input type="checkbox" value="' + m.id + '"' + (isSelected ? ' checked' : '') + (disabled ? ' disabled' : '')
-        + ' onchange="onModuleTrainerRowChange()" style="cursor:inherit">'
-        + m.title
-        + (isQualified ? '' : (isSelected ? ' <span style="color:var(--danger);font-size:11px">⚠ not qualified — untick or change trainer</span>' : ' <span style="font-size:11px">— not qualified</span>'))
-        + '</label>';
+  if (rowsLabel) rowsLabel.innerHTML = 'Module Assignments <span style="font-size:11px;color:var(--gray-400)">(one card per module — click a card to assign its trainer, slot and hours)</span>';
+  // One expandable card per covered module (same layout as the module-scheduler mock):
+  // header = colour dot + UID chip + name + status badge; body = the editable fields.
+  // The element ids (mt-trainer-/mt-ts-/mt-te-/mt-hrs-/mt-room-/mt-mode- + rowId) are
+  // unchanged, so syncModuleTrainerStateFromDom and mtRecalcEnd keep working as before.
+  nbEnsureModuleRows();
+  const covered = batchCoveredModules();
+  if (!covered.length) {
+    container.innerHTML = '<div style="font-size:12px;color:var(--gray-400)">Tick at least one module above to assign trainers.</div>';
+    return;
+  }
+  const NBMC_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316', '#14b8a6'];
+  const esc2 = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  container.innerHTML = covered.map((m, idx) => {
+    const mid = Number(m.id);
+    const row = _mtState.find(r => r.rowId === mid) || { trainer_id: '', time_slot: '', room: '', mode: 'offline', hours: '' };
+    const prog = _nbModuleProgress[mid] || null;   // edit mode only
+    const done = !!(prog && prog.module_status === 'completed');
+    const frz = !!(prog && !done && (prog.sessions_done || 0) > 0); // classes taught → identity is history
+    const open = _mtOpenRows.has(mid);
+    const uid = (prog && prog.batch_module_uid) || '';
+    let badge = '';
+    if (done) badge = '<span class="nbmc-badge b-done">✅ Completed</span>';
+    else if (frz) badge = '<span class="nbmc-badge b-frozen">🔒 Frozen</span>';
+    else if (prog && (prog.sessions_count || 0) > 0) badge = '<span class="nbmc-badge b-active">⏳ Scheduled</span>';
+    else if (prog) badge = '<span class="nbmc-badge b-sched">Not scheduled yet</span>';
+    const noTrainer = (!row.trainer_id && !done)
+      ? '<span class="nbmc-badge b-sched" title="No trainer assigned to this module yet">⚠ no trainer</span>' : '';
+    // Trainer qualification (Settings → Trainers → Modules): unqualified trainers are
+    // listed but not selectable; a previously saved unqualified pick stays, with a warning.
+    const qualifiedFor = t => { const q = trainerQualifiedMasterIds(t.id); return !q || !m.master_module_id || q.has(m.master_module_id); };
+    const trainerOpts = '<option value="">-- Select Trainer --</option>' + _mtTrainers.map(t => {
+      const ok = qualifiedFor(t);
+      const sel = String(t.id) === String(row.trainer_id);
+      return '<option value="' + t.id + '"' + (sel ? ' selected' : '') + ((!ok && !sel) ? ' disabled' : '')
+        + '>' + esc2(t.name) + (ok ? '' : ' — not qualified') + '</option>';
     }).join('');
-    const noQualHint = (qualified && qualifiedCount === 0)
-      ? '<div style="font-size:11px;color:var(--danger);margin-top:4px">This trainer has no matching module qualifications — add modules to them under Trainers.</div>'
-      : '';
+    const selTrainer = _mtTrainers.find(t => String(t.id) === String(row.trainer_id));
+    const unqualWarn = (selTrainer && !qualifiedFor(selTrainer))
+      ? '<div class="nbmc-fn" style="color:var(--danger)">⚠ Not qualified for this module — pick another trainer or update their modules under Trainers.</div>' : '';
     const [tsVal, teVal] = (row.time_slot || '').includes('-') ? row.time_slot.split('-') : ['', ''];
-    const slotLabel = scheduleMode === 'parallel' ? 'Daily Slot *' : 'Daily Slot (optional)';
-    return '<div style="position:relative;border:1px solid var(--gray-200);border-radius:8px;padding:10px 34px 10px 10px;margin-bottom:8px;background:var(--gray-50)">'
-      + '<button type="button" onclick="removeModuleTrainerRow(' + row.rowId + ')" title="Remove this trainer row" style="position:absolute;top:6px;right:6px;width:22px;height:22px;line-height:1;border:none;background:transparent;color:var(--gray-400);font-size:16px;cursor:pointer">×</button>'
-      + '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">'
-      +   '<div style="flex:1;min-width:180px">'
-      +     '<label class="form-label" style="font-size:12px">Trainer</label>'
-      +     '<select class="form-control" id="mt-trainer-' + row.rowId + '" onchange="onModuleTrainerRowChange()">' + trainerOpts + '</select>' + noQualHint
-      +     '<label class="form-label" style="font-size:12px;margin-top:8px">Hours per Day</label>'
-      +     '<input type="number" class="form-control" id="mt-hrs-' + row.rowId + '" value="' + (row.hours || '') + '" min="0.5" max="12" step="0.5" placeholder="e.g. 3" oninput="mtRecalcEnd(' + row.rowId + ')" style="font-size:12px;padding:6px">'
-      +     '<label class="form-label" style="font-size:12px;margin-top:8px">' + slotLabel + '</label>'
-      +     '<div style="display:flex;gap:4px;align-items:center">'
-      +       '<input type="time" class="form-control" id="mt-ts-' + row.rowId + '" value="' + tsVal + '" onchange="mtRecalcEnd(' + row.rowId + ')" style="font-size:12px;padding:6px">'
-      +       '<span style="color:var(--gray-400)">–</span>'
-      +       '<input type="time" class="form-control" id="mt-te-' + row.rowId + '" value="' + teVal + '" readonly title="Auto-calculated from start time + hours per day" style="font-size:12px;padding:6px;background:var(--gray-100);color:var(--gray-500)">'
-      +     '</div>'
-      +     '<div style="font-size:11px;color:var(--gray-400);margin-top:2px">End time fills in automatically: start time + hours per day.</div>'
-      +     '<label class="form-label" style="font-size:12px;margin-top:8px">Room</label>'
-      +     '<input type="text" class="form-control" id="mt-room-' + row.rowId + '" value="' + (row.room || '').replace(/"/g, '&quot;') + '" placeholder="e.g. Room 101" onchange="syncModuleTrainerStateFromDom()" style="font-size:12px;padding:6px">'
-      +     '<label class="form-label" style="font-size:12px;margin-top:8px">Mode</label>'
-      +     '<select class="form-control" id="mt-mode-' + row.rowId + '" onchange="syncModuleTrainerStateFromDom()" style="font-size:12px;padding:6px">'
-      +       ['offline','online','hybrid'].map(v => '<option value="' + v + '"' + ((row.mode || 'offline') === v ? ' selected' : '') + '>' + v.charAt(0).toUpperCase() + v.slice(1) + '</option>').join('')
-      +     '</select>'
-      +   '</div>'
-      +   '<div style="flex:1.4;min-width:200px">'
-      +     '<label class="form-label" style="font-size:12px">Modules (tick one or more)</label>'
-      +     '<div id="mt-modules-' + row.rowId + '" style="border:1px solid var(--gray-300);border-radius:6px;max-height:140px;overflow-y:auto;background:#fff;padding:2px">' + moduleChecks + '</div>'
-      +   '</div>'
+    const hoursTotal = (Number(m.no_of_sessions) || 1) * (Number(m.hours_per_session) || 1);
+    const rowHpd = parseFloat(row.hours) || parseFloat(document.getElementById('nb-hours-per-day')?.value) || 0;
+    const workDays = rowHpd > 0 ? Math.ceil(hoursTotal / rowHpd) + ' days' : '—';
+    const dis = done ? ' disabled' : '';
+    const banner = frz
+      ? '<div class="nbmc-freeze">🔒 <b>' + (prog.sessions_done || 0) + ' class(es) already conducted.</b> '
+        + 'Permanently locked: <b>Module UID, Module Name, dates of taught classes</b>. '
+        + 'Still editable: <b>Trainer, Time Slot, Hours/Day, Room, Mode</b> — changes apply to upcoming classes only; conducted classes keep their original trainer.</div>'
+      : '';
+    const datesLine = prog
+      ? '<div class="nbmc-dates">'
+        + '<span>📅 Start: <b>' + (prog.module_start_date || '—') + '</b></span>'
+        + '<span>🏁 End: <b>' + (prog.module_end_date || '—') + '</b></span>'
+        + '<span>📊 <b>' + (prog.sessions_done || 0) + '/' + (prog.sessions_count || 0) + '</b> classes conducted</span>'
+        + (prog.trainer_name ? '<span>👤 <b>' + esc2(prog.trainer_name) + '</b></span>' : '')
+        + '</div>'
+      : '';
+    return '<div class="nbmc-card' + (frz ? ' frozen' : '') + (done ? ' completed' : '') + (open ? ' open' : '') + '">'
+      + '<div class="nbmc-hdr" onclick="nbToggleModCard(' + mid + ')">'
+      +   '<div class="nbmc-dot" style="background:' + NBMC_COLORS[idx % NBMC_COLORS.length] + '"></div>'
+      +   (uid ? '<code class="nbmc-uid">' + esc2(uid) + '</code>' : '')
+      +   '<span class="nbmc-name">' + esc2(m.title || 'Module') + '</span>'
+      +   noTrainer + badge
+      +   '<span style="color:var(--gray-400);font-size:13px;margin-left:4px">' + (open ? '▲' : '▼') + '</span>'
       + '</div>'
-      + '</div>';
+      + '<div class="nbmc-detail' + (open ? ' open' : '') + '">'
+      +   banner
+      +   '<div class="nbmc-grid">'
+      +     '<div class="nbmc-fi"><label>Module UID 🔒</label>'
+      +       '<div class="nbmc-locked">' + (uid ? esc2(uid) : '— assigned when the batch is saved') + '</div>'
+      +       '<div class="nbmc-fn">Auto-generated, always locked</div></div>'
+      +     '<div class="nbmc-fi"><label>Module Name 🔒</label>'
+      +       '<div class="nbmc-locked">' + esc2(m.title || '') + '</div>'
+      +       '<div class="nbmc-fn">From the course syllabus</div></div>'
+      +     '<div class="nbmc-fi" style="grid-column:1/-1"><label>Module Start Date ' + ((frz || done) ? '🔒' : '✏️') + '</label>'
+      +       ((frz || done)
+          ? '<div class="nbmc-locked green" style="max-width:200px">' + ((prog && prog.module_start_date) || '—') + '</div>'
+            + '<div class="nbmc-fn" style="color:#059669">🔒 Locked — classes already conducted, the start date is history</div>'
+          : '<input class="nbmc-inp nb-mstart" type="date" id="mt-msd-' + mid + '" data-mid="' + mid + '" value="' + esc2(row.start_override || '') + '"'
+            + ' min="' + esc2(document.getElementById('nb-start')?.value || '') + '"'
+            + ' onchange="syncModuleTrainerStateFromDom();recalcBatchSessions();nbUpdateModuleEndHint(this)" style="max-width:200px">'
+            + '<div class="nbmc-fn" id="mt-msd-hint-' + mid + '">Optional — start this module no earlier than this date (on or after the batch start). Blank = scheduled automatically.</div>')
+      +     '</div>'
+      +     '<div class="nbmc-fi"><label>Trainer ✏️' + (frz ? ' <span style="text-transform:none;color:#d97706">(conducted classes keep their trainer)</span>' : '') + '</label>'
+      +       '<select class="nbmc-inp" id="mt-trainer-' + mid + '"' + dis + ' onchange="onModuleTrainerRowChange()">' + trainerOpts + '</select>' + unqualWarn + '</div>'
+      +     '<div class="nbmc-fi"><label>Slot Start ✏️ ' + (scheduleMode === 'parallel' ? '(required)' : '(optional — blank = batch slot)') + '</label>'
+      +       '<input class="nbmc-inp" type="time" id="mt-ts-' + mid + '" value="' + tsVal + '"' + dis + ' onchange="mtRecalcEnd(' + mid + ')"></div>'
+      +     '<div class="nbmc-fi"><label>Hrs / Day ✏️ → auto-sets end time</label>'
+      +       '<input class="nbmc-inp" type="number" id="mt-hrs-' + mid + '" value="' + (row.hours || '') + '" min="0.5" max="12" step="0.5" placeholder="e.g. 3"' + dis + ' oninput="mtRecalcEnd(' + mid + ')"></div>'
+      +     '<div class="nbmc-fi"><label>Slot End (auto) 🔒</label>'
+      +       '<input class="nbmc-inp nbmc-locked green" type="time" id="mt-te-' + mid + '" value="' + teVal + '" readonly title="Auto-calculated from start time + hours per day">'
+      +       '<div class="nbmc-fn" id="mt-se-note-' + mid + '" style="color:#059669">' + (tsVal && row.hours ? '= ' + tsVal + ' + ' + row.hours + 'h' : 'start time + hours per day') + '</div></div>'
+      +     '<div class="nbmc-fi"><label>Room ✏️</label>'
+      +       '<input class="nbmc-inp" type="text" id="mt-room-' + mid + '" value="' + esc2(row.room || '') + '" placeholder="e.g. Room 101"' + dis + ' onchange="syncModuleTrainerStateFromDom()"></div>'
+      +     '<div class="nbmc-fi"><label>Mode ✏️</label>'
+      +       '<select class="nbmc-inp" id="mt-mode-' + mid + '"' + dis + ' onchange="syncModuleTrainerStateFromDom()">'
+      +       ['offline', 'online', 'hybrid'].map(v => '<option value="' + v + '"' + ((row.mode || 'offline') === v ? ' selected' : '') + '>' + v.charAt(0).toUpperCase() + v.slice(1) + '</option>').join('')
+      +       '</select></div>'
+      +     '<div class="nbmc-fi"><label>Total Hours 🔒</label>'
+      +       '<div class="nbmc-locked">' + hoursTotal + 'h</div>'
+      +       '<div class="nbmc-fn">' + (Number(m.no_of_sessions) || 1) + ' sessions × ' + (Number(m.hours_per_session) || 1) + 'h (syllabus)</div></div>'
+      +     '<div class="nbmc-fi"><label>Working Days (auto)</label>'
+      +       '<div class="nbmc-locked green" id="mt-wd-' + mid + '">' + workDays + '</div>'
+      +       '<div class="nbmc-fn" style="color:#059669">= total hours ÷ hrs/day</div></div>'
+      +   '</div>'
+      +   datesLine
+      +   nbModuleActionsRow(m, mid, prog, done)
+      + '</div></div>';
   }).join('');
-  container.innerHTML = rowsHtml + '<button type="button" class="btn btn-outline btn-sm" onclick="addModuleTrainerRow()">+ Add Trainer for Modules</button>';
   syncBatchHoursFromTrainers();
+}
+
+// The per-module actions that reshape a live schedule: remove, mark complete,
+// cancel a day, edit hours. They used to sit in the read-only batch View window;
+// the view is for reading, so they live here — on the card of the module they act
+// on, inside the expanded detail, so an action is always a deliberate click.
+//
+// Shown only when `prog` exists (edit mode — a module must already be in the batch
+// before it can be dropped, completed or rescheduled) and only to users who may
+// manage batches. Each condition mirrors what the backend will actually allow, so
+// a visible button never ends in a refusal:
+//   removable   — nothing conducted yet, not completed, and not the batch's last module
+//   completable — the batch is scoped (has batch_modules rows), and not already complete
+//   cancel a day — only while the module still has classes to move
+function nbModuleActionsRow(m, mid, prog, done) {
+  if (!prog || !canManageBatches()) return '';
+  // The title is dropped into a JS string inside an onclick attribute, so it needs
+  // both: HTML-escaped for the attribute, and its apostrophes backslashed for the
+  // string literal. The browser un-escapes the entities before parsing the JS, so
+  // the handler still receives the real title.
+  const t = String(m.title || 'Module')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, "\\'");
+  const bits = [];
+  if (prog.removable) {
+    bits.push('<button type="button" class="nbmc-act danger" onclick="removeBatchModule(event,' + mid + ')"'
+      + ' title="Drop this module from the batch and delete its scheduled classes. Only possible while nothing has been conducted.">Remove</button>');
+  }
+  if (prog.completable && !done) {
+    bits.push('<button type="button" class="nbmc-act success" onclick="completeBatchModule(event,' + mid + ')"'
+      + ' title="Mark this module complete — remaining untaught classes are cancelled and its daily slot is freed.">Mark Complete</button>');
+  }
+  if (!done && (Number(prog.sessions_count) || 0) > 0) {
+    bits.push('<button type="button" class="nbmc-act warn" onclick="openCancelSessionDayModal(nbActionBatchId(),' + mid + ',\'' + t + '\')"'
+      + ' title="Cancel one class day (trainer sick, venue issue) — the module\u2019s remaining classes shift forward a day each.">Cancel a Day</button>');
+  }
+  if (!bits.length) return '';
+  return '<div class="nbmc-actions"><span class="nbmc-actions-lbl">Actions</span>' + bits.join('') + '</div>';
+}
+
+// Which batch a module action applies to. These actions live in the Edit Batch form
+// now, so that form's batch wins; _bvCurrentBatchId stays as the fallback for the
+// callers reachable from elsewhere (the 🚫 button on a session row passes its own
+// batch id explicitly and does not come through here).
+function nbActionBatchId() {
+  const form = document.getElementById('modal-new-batch');
+  if (form && form.classList.contains('open')) {
+    const id = document.getElementById('nb-batch-id')?.value || '';
+    if (id) return parseInt(id);
+  }
+  return _bvCurrentBatchId;
+}
+
+// After a module action succeeds, put the Edit Batch form back in step with the
+// server — cards, per-module dates, the Not Yet Scheduled queue, end date and
+// session count — instead of covering it with the read-only view window.
+// Returns false when that form is not the one on screen, so callers can fall back.
+async function nbRefreshBatchAfterModuleAction(batchId) {
+  const form = document.getElementById('modal-new-batch');
+  const isOpen = form && form.classList.contains('open')
+    && String(document.getElementById('nb-batch-id')?.value || '') === String(batchId);
+  if (!isOpen) return false;
+  try {
+    const fresh = await api('GET', '/batches/' + batchId);
+    nbApplyBatchModuleState(fresh);
+    // The action may have changed the module's trainer/slot rows too — rebuild them,
+    // or saving the form afterwards would write the pre-action values back.
+    nbApplyModuleTrainerRows(fresh);
+    const endEl = document.getElementById('nb-end');
+    if (endEl && fresh.end_date) endEl.value = fresh.end_date;
+    const sEl = document.getElementById('nb-sessions');
+    if (sEl && fresh.total_sessions) sEl.value = fresh.total_sessions;
+    // Keep the snapshot in step so the action itself never sets off the destructive
+    // "rebuild sessions?" prompt the next time the form is saved.
+    if (window._editBatchSnapshot) {
+      window._editBatchSnapshot.end = fresh.end_date || '';
+      window._editBatchSnapshot.sessions = String(fresh.total_sessions || '');
+    }
+  } catch (e) { /* the form keeps its values; the save path re-reads the batch anyway */ }
+  return true;
+}
+
+// Expand / collapse a module's assignment card. In-progress edits are synced into
+// _mtState first, so re-rendering never loses what was just typed.
+function nbToggleModCard(mid) {
+  syncModuleTrainerStateFromDom();
+  if (_mtOpenRows.has(mid)) _mtOpenRows.delete(mid); else _mtOpenRows.add(mid);
+  renderModuleTrainerRows();
 }
 
 // ── Mode B (flat batch) helpers ───────────────────────────────────────────────
@@ -10786,28 +11090,7 @@ async function openBatchFormAPI(editId) {
       const gsInput = document.getElementById('nb-parallel-group-size');
       if (gsInput) gsInput.value = String(b.parallel_group_size || Math.max(2, batchCoveredModules().length || 2));
       updateScheduleModeHint();
-      _mtRowSeq = 0;
-      if (b.module_trainers && b.module_trainers.length) {
-        const grouped = {}; // one row per trainer+slot+room+mode combination
-        for (const mt of b.module_trainers) {
-          const key = mt.trainer_id + '|' + (mt.time_slot || '') + '|' + (mt.room || '') + '|' + (mt.mode || '');
-          if (!grouped[key]) grouped[key] = { trainer_id: mt.trainer_id, time_slot: mt.time_slot || '', room: mt.room || '', mode: mt.mode || 'offline', module_ids: [] };
-          grouped[key].module_ids.push(mt.module_id);
-        }
-        _mtState = Object.values(grouped).map(g => {
-          let hours = '';
-          if ((g.time_slot || '').includes('-')) {
-            const [s, e] = g.time_slot.split('-');
-            const [sh, sm] = s.split(':').map(Number), [eh, em] = e.split(':').map(Number);
-            const h = ((eh * 60 + em) - (sh * 60 + sm)) / 60;
-            if (h > 0) hours = String(h);
-          }
-          return { rowId: ++_mtRowSeq, trainer_id: String(g.trainer_id), module_ids: g.module_ids, time_slot: g.time_slot, room: g.room, mode: g.mode, hours };
-        });
-      } else {
-        _mtState = [];
-      }
-      renderModuleTrainerRows();
+      nbApplyModuleTrainerRows(b);
     } catch(e) { toast('Could not load batch: ' + e.message, 'error'); return; }
   } else {
     // CREATE mode — auto-generate batch code
@@ -11016,12 +11299,15 @@ async function persistBatchFromForm() {
       const moduleStarts = batchModuleStartsForSave();
       let saveModuleIds = batchCoverModuleIdsForSave();
       if (Object.values(moduleStarts).some(v => v) && !saveModuleIds.length) saveModuleIds = getBatchCoverModuleIds();
-      await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: saveModuleIds, module_starts: moduleStarts });
+      const putRes = await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: saveModuleIds, module_starts: moduleStarts });
       const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
       if (mtRes && mtRes.sessions_moved > 0) {
         toast(mtRes.sessions_moved + ' remaining session(s) moved to the new trainer', 'success');
       }
-      return { id: parseInt(editId), created: false, name, total_sessions };
+      // Setting a Module Start Date now moves that module's untaught classes onto it
+      // server-side, so the save reports what actually happened to the calendar.
+      return { id: parseInt(editId), created: false, name, total_sessions,
+        module_start_notes: (putRes && putRes.module_start_notes) || [] };
     } else {
       // Per-module start dates live on batch_modules rows, and a whole-course batch
       // (module_ids: []) stores none — so if any date was picked, send the explicit
@@ -11095,7 +11381,6 @@ async function saveBatchAPI() {
   const nowStart = document.getElementById('nb-start')?.value || '';
   const nowEnd = document.getElementById('nb-end')?.value || '';
   const nowSessions = String(parseInt(document.getElementById('nb-sessions')?.value || '0') || '');
-  const nowStarts = canonModuleStarts(batchModuleStartsForSave());
 
   const r = await persistBatchFromForm();
   if (!r) return;
@@ -11106,13 +11391,30 @@ async function saveBatchAPI() {
     setTimeout(() => promptGenerateSessions(r.id, r.name, r.total_sessions), 500);
     return;
   }
-  // Editing an existing batch: if the start date, end date, session count, or any
-  // per-module start date changed, the sessions no longer match the schedule —
-  // offer to rebuild them (that regeneration is what makes module dates take effect).
-  const scheduleChanged = before && (before.start !== nowStart || before.end !== nowEnd || before.sessions !== nowSessions
-    || (before.module_starts !== undefined && before.module_starts !== nowStarts));
+  // A changed Module Start Date is now applied by the save itself — the module's
+  // untaught classes are re-walked onto the date — so report the result and never
+  // send the admin on to the destructive rebuild for it.
+  const startNotes = r.module_start_notes || [];
+  for (const n of startNotes) toast(n, n.indexOf('was left on') !== -1 ? 'error' : 'success');
+
+  // Editing an existing batch: if the batch's own start date, end date or session
+  // count changed, the sessions no longer match the schedule — offer to rebuild them.
+  // Per-module dates are deliberately NOT part of this test any more: they no longer
+  // need a regeneration to take effect, and offering one would risk wiping a whole
+  // batch's classes to achieve something that has already happened.
+  const scheduleChanged = before && (before.start !== nowStart || before.end !== nowEnd || before.sessions !== nowSessions);
   if (scheduleChanged) {
-    setTimeout(() => promptRegenAfterDateChange(r.id, r.name), 400);
+    // A batch that has already taught classes must never be offered the destructive
+    // rebuild — it deletes every session and its attendance, including completed
+    // modules' history. New modules get their classes additively via + Schedule Now
+    // in the Not Yet Scheduled list instead; existing classes are never rebuilt.
+    const taught = Object.values(_nbModuleProgress || {}).some(m =>
+      (Number(m.sessions_done) || 0) > 0 || m.module_status === 'completed');
+    if (taught) {
+      toast('Batch details saved. Classes already conducted are kept as they are — to add classes for a newly added module, use "+ Schedule Now" in the Not Yet Scheduled list.', 'info');
+    } else {
+      setTimeout(() => promptRegenAfterDateChange(r.id, r.name), 400);
+    }
   }
 }
 
@@ -11240,7 +11542,7 @@ function renderModuleDatePreview() {
   // Admin-picked "start no earlier than" dates from the checklist — a module with
   // one waits for it (in its lane / in the chain) instead of starting when reached.
   const startsByModule = {};
-  document.querySelectorAll('#nb-cover-modules .nb-mstart').forEach(inp => {
+  document.querySelectorAll('#nb-module-rows .nb-mstart').forEach(inp => {
     if (inp.value && inp.value >= start) startsByModule[Number(inp.getAttribute('data-mid'))] = inp.value;
   });
 
@@ -11770,7 +12072,6 @@ async function openBatchModalAPI(id) {
       } else {
         if (progSection) progSection.style.display = '';
         const anySessions = mp.some(m => m.sessions_count > 0);
-        const mayManage = canManageBatches();
         progList.innerHTML = mp.map(m => {
           const pct = m.completion_pct || 0;
           // A module with no sessions is not 0% taught — it has no schedule yet. Saying
@@ -11786,33 +12087,14 @@ async function openBatchModalAPI(id) {
           const dates = (m.module_start_date || m.module_end_date)
             ? ' <span style="color:var(--gray-400);font-size:10px;margin-left:6px">' + esc(m.module_start_date || '?') + ' → ' + esc(m.module_end_date || '?') + '</span>'
             : '';
-          // Only modules with nothing taught can be dropped — the backend enforces it too.
-          // Showing the link only where it would work saves a click that ends in a refusal.
-          const rm = (mayManage && m.removable)
-            ? ' <a href="#" onclick="removeBatchModule(event,' + m.module_id + ')" title="Remove this module from the batch"'
-              + ' style="color:var(--danger);font-size:11px;text-decoration:none;margin-left:6px">remove</a>'
-            : '';
-          // Completing a module is an explicit admin action: remaining untaught classes
-          // are cancelled and the slot is freed. Done modules show a badge instead.
+          // This window is read-only on purpose. Remove / mark complete / cancel a day /
+          // edit hours all live on the module's own card in the Edit Batch form now —
+          // nothing here changes data, so a stray click cannot reshape a live schedule.
           const done = m.module_status === 'completed';
           const doneBadge = done
             ? ' <span style="background:#d1fae5;color:#065f46;font-size:10px;font-weight:600;border-radius:4px;padding:1px 6px;margin-left:6px">✓ Completed' + (m.actual_end_date ? ' ' + esc(m.actual_end_date) : '') + '</span>'
             : '';
-          const completeLink = (mayManage && m.completable && !done)
-            ? ' <a href="#" onclick="completeBatchModule(event,' + m.module_id + ')" title="Mark this module complete — remaining untaught classes are cancelled and its slot is freed"'
-              + ' style="color:var(--success,#059669);font-size:11px;text-decoration:none;margin-left:6px">mark complete</a>'
-            : '';
-          // Losing one class day (trainer sick, venue issue): the day is blocked and the
-          // module's remaining classes shift forward — never dumped at the schedule's end.
-          const cancelDayLink = (mayManage && !done && m.sessions_count > 0)
-            ? ' <a href="#" onclick="openCancelSessionDayModal(' + _bvCurrentBatchId + ',' + m.module_id + ',\'' + esc(m.title).replace(/'/g,"\\'") + '\')" title="Cancel one class day of this module — remaining classes shift forward"'
-              + ' style="color:var(--warning,#d97706);font-size:11px;text-decoration:none;margin-left:6px">cancel a day</a>'
-            : '';
-          const editHoursLink = (mayManage && !done)
-            ? ' <a href="#" onclick="openEditModuleHoursModal(event,' + m.module_id + ',\'' + esc(m.title).replace(/'/g,"\\'") + '\')" title="Change this module\'s daily pace — not-yet-taught classes are rescheduled"'
-              + ' style="color:var(--primary);font-size:11px;text-decoration:none;margin-left:6px">edit hours</a>'
-            : '';
-          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + uid + dates + who + doneBadge + rm + completeLink + cancelDayLink + editHoursLink + '</span><span>' + right + '</span></div>'
+          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + uid + dates + who + doneBadge + '</span><span>' + right + '</span></div>'
             + '<div class="progress-bar"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div></div>';
         }).join('')
         + (anySessions ? '' : '<div style="font-size:11px;color:var(--gray-400);margin-top:4px">No sessions generated for this batch yet.</div>');
@@ -11854,7 +12136,7 @@ async function openBatchModalAPI(id) {
       }
     }
 
-    // Module Change History — the record of how this batch's syllabus scope grew. Titles
+    // Batch Change History — the record of how this batch's syllabus scope grew. Titles
     // and names are snapshots taken at the time, so a renamed module still reads correctly.
     const histSection = document.getElementById('bv-history-section');
     const histList = document.getElementById('bv-history-list');
@@ -11922,43 +12204,9 @@ async function openBatchModalAPI(id) {
       }
     } catch (e) { /* the log is informational — never block the batch window on it */ }
 
-    // Module Assignments — one card per trainer (grouped like the edit form)
-    const mtSection = document.getElementById('bv-mt-section');
-    const mtList = document.getElementById('bv-mt-list');
-    const mts = b.module_trainers || [];
-    if (mtList) {
-      if (!mts.length) {
-        if (mtSection) mtSection.style.display = 'none';
-      } else {
-        if (mtSection) mtSection.style.display = '';
-        const grouped = {};
-        for (const mt of mts) {
-          const key = mt.trainer_id + '|' + (mt.time_slot||'') + '|' + (mt.room||'') + '|' + (mt.mode||'');
-          if (!grouped[key]) grouped[key] = { trainer_name: mt.trainer_name, time_slot: mt.time_slot, room: mt.room, mode: mt.mode, modules: [] };
-          grouped[key].modules.push(mt.module_title);
-        }
-        mtList.innerHTML = Object.values(grouped).map(g => {
-          let hours = '';
-          if ((g.time_slot||'').includes('-')) {
-            const [s,e] = g.time_slot.split('-');
-            const [sh,sm] = s.split(':').map(Number), [eh,em] = e.split(':').map(Number);
-            const h = ((eh*60+em)-(sh*60+sm))/60;
-            if (h > 0) hours = h + ' h/day';
-          }
-          const meta = [
-            g.time_slot ? '🕐 ' + g.time_slot.replace('-',' – ') : '',
-            hours,
-            g.room ? '🚪 ' + esc(g.room) : '',
-            g.mode ? modeLabel(g.mode) : ''
-          ].filter(Boolean).join(' &nbsp;•&nbsp; ');
-          return '<div style="border:1px solid var(--gray-200);border-radius:8px;padding:10px 12px;margin-bottom:8px;font-size:13px">'
-            + '<div style="font-weight:600;margin-bottom:2px">' + esc(g.trainer_name) + '</div>'
-            + (meta ? '<div style="color:var(--gray-500);font-size:12px;margin-bottom:4px">' + meta + '</div>' : '')
-            + '<div style="color:var(--gray-600)">' + g.modules.map(m => '📘 ' + esc(m)).join('<br>') + '</div>'
-            + '</div>';
-        }).join('');
-      }
-    }
+    // (Module Assignments section removed from this view — trainer/slot/room per module
+    // is visible on each module's card in the Edit Batch form, and the trainer name
+    // already shows beside each module in Module Progress above.)
 
     const sl = document.getElementById('bv-student-list');
     if(sl) sl.innerHTML = (b.students||[]).map(s => '<div>' + esc(s.name) + '</div>').join('') || '<div style="color:var(--gray-400)">No students enrolled</div>';
@@ -12178,6 +12426,9 @@ async function submitAddBatchModule() {
       try {
         const fresh = await api('GET', '/batches/' + _abmState.batchId);
         nbApplyBatchModuleState(fresh);
+        // The modal may have set or changed the module's trainer — rebuild the
+        // Module Assignments rows too, or saving the form would put the old one back.
+        nbApplyModuleTrainerRows(fresh);
         const endEl = document.getElementById('nb-end');
         if (endEl && fresh.end_date) endEl.value = fresh.end_date;
         const sEl = document.getElementById('nb-sessions');
@@ -12200,14 +12451,14 @@ async function submitAddBatchModule() {
 
 async function removeBatchModule(ev, moduleId) {
   if (ev && ev.preventDefault) ev.preventDefault();
-  const batchId = _bvCurrentBatchId;
+  const batchId = nbActionBatchId();
   if (!batchId || !moduleId) return;
   if (!(await uiConfirm('This deletes the module\'s scheduled classes and drops it from the batch. Classes that have already been conducted are never touched — a module with any of those cannot be removed at all.',
     { title: 'Remove module from batch', okText: 'Remove', danger: true }))) return;
   try {
     const r = await api('DELETE', '/batches/' + batchId + '/modules/' + moduleId);
     toast(r.message || 'Module removed', 'success');
-    await openBatchModalAPI(batchId);
+    if (!(await nbRefreshBatchAfterModuleAction(batchId))) await openBatchModalAPI(batchId);
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
@@ -12217,18 +12468,21 @@ async function removeBatchModule(ev, moduleId) {
 // untaught classes are cancelled, and the batch end date re-sizes to what is left.
 async function completeBatchModule(ev, moduleId) {
   if (ev && ev.preventDefault) ev.preventDefault();
-  const batchId = _bvCurrentBatchId;
+  const batchId = nbActionBatchId();
   if (!batchId || !moduleId) return;
   if (!(await uiConfirm('Mark this module complete? Its remaining untaught classes are cancelled (classes with attendance are never touched), its daily slot is freed, and the batch end date re-sizes to the classes that remain.',
     { title: 'Mark module complete', okText: 'Mark Complete' }))) return;
   try {
     const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/complete');
     toast(r.message || 'Module marked complete', 'success');
-    await openBatchModalAPI(batchId);
-    // The module's daily slot just opened up. The view is tracking-only, so point at
-    // where the action lives: the Edit Batch form's + Add Module / Not Yet Scheduled.
+    const inForm = await nbRefreshBatchAfterModuleAction(batchId);
+    if (!inForm) await openBatchModalAPI(batchId);
+    // The module's daily slot just opened up. + Add Module / Not Yet Scheduled is in
+    // this same form, so only say where to find it when the form is not already open.
     if (r.freed_slot) {
-      toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — use Edit Batch → + Add Module to schedule the next module into it.', 'info');
+      toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — '
+        + (inForm ? 'use + Add Module below to schedule the next module into it.'
+                  : 'use Edit Batch → + Add Module to schedule the next module into it.'), 'info');
     }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -12271,7 +12525,13 @@ async function submitCancelSessionDay() {
     const r = await api('POST', '/batches/' + _csdState.batchId + '/modules/' + _csdState.moduleId + '/cancel-date', payload);
     toast(r.message || 'Day cancelled — remaining classes shifted forward', 'success');
     closeModal('modal-cancel-session-day');
-    if (typeof openBatchModalAPI === 'function' && _bvCurrentBatchId) await openBatchModalAPI(_bvCurrentBatchId).catch(() => {});
+    // Opened from a module card in the Edit Batch form? Refresh that form in place.
+    // Otherwise fall back to whatever batch the view window is showing (the 🚫 button
+    // on a session row can cancel a day for a batch no window is open on at all).
+    if (!(await nbRefreshBatchAfterModuleAction(_csdState.batchId))
+      && typeof openBatchModalAPI === 'function' && _bvCurrentBatchId) {
+      await openBatchModalAPI(_bvCurrentBatchId).catch(() => {});
+    }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
     if (typeof applySessionFilters === 'function') applySessionFilters().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -12283,7 +12543,7 @@ async function submitCancelSessionDay() {
 let _emhState = { batchId: null, moduleId: null };
 function openEditModuleHoursModal(ev, moduleId, moduleTitle) {
   if (ev && ev.preventDefault) ev.preventDefault();
-  const batchId = _bvCurrentBatchId;
+  const batchId = nbActionBatchId();
   if (!batchId || !moduleId) return;
   _emhState = { batchId, moduleId };
   document.getElementById('emh-info-line').textContent = moduleTitle || 'Module';
@@ -12300,7 +12560,7 @@ async function submitEditModuleHours() {
     const r = await api('PUT', '/batches/' + _emhState.batchId + '/modules/' + _emhState.moduleId + '/hours', { hours_per_day: hours });
     toast(r.message || 'Module pace updated', 'success');
     closeModal('modal-edit-module-hours');
-    await openBatchModalAPI(_emhState.batchId);
+    if (!(await nbRefreshBatchAfterModuleAction(_emhState.batchId))) await openBatchModalAPI(_emhState.batchId);
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
     if (typeof applySessionFilters === 'function') applySessionFilters().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -14970,7 +15230,7 @@ async function loadStudentAssessments() {
       + '<div class="kpi-card ' + (avgPct >= 70 ? 'success' : 'danger') + '"><div class="kpi-label">My Avg Score</div><div class="kpi-value">' + (graded.length ? avgPct + '%' : '--') + '</div><div class="kpi-sub">Across graded work</div></div>'
       + '</div>';
     html += '<div class="card"><h3 style="margin:0 0 12px;font-size:15px">My Assignments & Quizzes</h3><div class="table-wrap"><table>'
-      + '<thead><tr><th>Title</th><th>Type</th><th>Batch</th><th>Due Date</th><th>My Status</th><th>Score</th><th>Grade</th></tr></thead><tbody>'
+      + '<thead><tr><th>Title</th><th>Type</th><th>Batch</th><th>Due Date</th><th>Files</th><th>My Status</th><th>Score</th><th>Grade</th></tr></thead><tbody>'
       + (rows.map(r => {
           let st;
           if (r.score !== null && r.score !== undefined) st = '<span class="badge badge-green">Graded</span>';
@@ -14978,8 +15238,8 @@ async function loadStudentAssessments() {
           else if (r.due_date && r.due_date < today) st = '<span class="badge badge-red">Overdue</span>';
           else st = '<span class="badge badge-yellow">Pending</span>';
           const score = (r.score !== null && r.score !== undefined) ? (r.score + '/' + (r.total_marks || 100)) : '--';
-          return '<tr><td><strong>' + (r.title || '--') + '</strong></td><td>' + (r.type || 'assignment') + '</td><td>' + (r.batch_name || '--') + '</td><td>' + (r.due_date || '--') + '</td><td>' + st + '</td><td>' + score + '</td><td>' + (r.grade || '--') + '</td></tr>';
-        }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
+          return '<tr><td><strong>' + (r.title || '--') + '</strong></td><td>' + (r.type || 'assignment') + '</td><td>' + (r.batch_name || '--') + '</td><td>' + (r.due_date || '--') + '</td><td>' + assessFilesCell(r) + '</td><td>' + st + '</td><td>' + score + '</td><td>' + (r.grade || '--') + '</td></tr>';
+        }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
       + '</tbody></table></div></div>';
     cont.innerHTML = html;
   } catch (e) { cont.innerHTML = '<div class="card" style="padding:20px;text-align:center;color:var(--danger)">Error: ' + e.message + '</div>'; }
@@ -15016,7 +15276,9 @@ async function loadAssessments() {
         const isOverdue = a.due_date && a.due_date < today;
         const isDueToday = a.due_date === today;
         const sbdg = isOverdue ? badge('Overdue','br') : isDueToday ? badge('Due Today','by') : badge('Open','bg');
-        return '<tr><td><strong>' + (a.title||'--') + '</strong></td><td>' + (a.batch_name||'--') + '</td><td>' + (a.due_date||'--') + '</td><td>' + (a.submission_count||0) + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td><td><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal(\'' + (a.title||'').replace(/'/g,"\\'") + '\')">Submissions</button></td></tr>';
+        const nFiles = Number(a.attachment_count) || 0;
+        const filesBtn = '<button class="btn btn-outline btn-sm" title="Attached material" onclick="openAssessmentFiles(' + a.id + ',\'' + (a.title||'').replace(/'/g,"\\'") + '\')">&#128206; Files' + (nFiles ? ' (' + nFiles + ')' : '') + '</button>';
+        return '<tr><td><strong>' + (a.title||'--') + '</strong></td><td>' + (a.batch_name||'--') + '</td><td>' + (a.due_date||'--') + '</td><td>' + (a.submission_count||0) + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal(\'' + (a.title||'').replace(/'/g,"\\'") + '\')">Submissions</button>' + filesBtn + '</div></td></tr>';
       }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">No assessments</td></tr>';
     }
 
@@ -15074,6 +15336,7 @@ async function openCreateAssignmentModal() {
     const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
     dueEl.value = tomorrow.toISOString().split('T')[0];
   }
+  caResetFiles();   // don't carry last assignment's attachments into this one
   openModal('modal-create-assignment');
 }
 
@@ -15085,13 +15348,222 @@ async function createAssignmentAPI() {
   if(!title) { toast('Please enter a title', 'error'); return; }
   if(!batchId) { toast('Please select a batch', 'error'); return; }
   if(!dueDate) { toast('Please set a due date', 'error'); return; }
+  const btn = document.getElementById('ca-submit-btn');
+  const btnLabel = btn ? btn.textContent : '';
   try {
-    await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type: 'assignment', due_date: dueDate, total_marks: marks });
+    if (btn) { btn.disabled = true; btn.textContent = 'Creating\u2026'; }
+    const created = await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type: 'assignment', due_date: dueDate, total_marks: marks });
+    // The assignment exists now. Files go up second because they need its id — so
+    // a failed upload leaves a usable assignment, and we say exactly that rather
+    // than reporting the whole thing as failed.
+    if (_caFiles.length) {
+      try {
+        await caUploadFiles(created.id, _caFiles, pct => {
+          if (btn) btn.textContent = 'Uploading files\u2026 ' + pct + '%';
+        });
+      } catch (upErr) {
+        closeModal('modal-create-assignment');
+        caResetFiles();
+        document.getElementById('ca-title').value = '';
+        toast('Assignment created, but the files did not upload: ' + upErr.message, 'warning');
+        loadAssessments();
+        return;
+      }
+    }
     closeModal('modal-create-assignment');
+    caResetFiles();
     document.getElementById('ca-title').value = '';
     toast('Assignment created successfully', 'success');
     loadAssessments();
   } catch(e) { toast('Error: ' + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = btnLabel || 'Create Assignment'; } }
+}
+
+// ===================================================
+// ASSESSMENT ATTACHMENTS
+// ===================================================
+// Reference material for an assignment/quiz: question papers, briefs, images and
+// recorded walkthroughs. Any file type is allowed — the limits are size and count.
+// Kept in step with backend/routes/assessments.js (ATTACH_MAX_BYTES / _FILES); the
+// checks here exist only so the user finds out before waiting through a 25MB upload.
+const ASSESS_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const ASSESS_MAX_FILES = 5;
+
+function assessFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+// Authenticated URL for one stored file. The S3 bucket is private, so this points
+// at the server's proxy route; the token rides as a query param because <img>,
+// <video> and window.open cannot send an Authorization header.
+function assessFileUrl(fileId) {
+  return API + '/assessments/files/' + fileId + '?token=' + encodeURIComponent(token || '');
+}
+
+// The paperclip shown in a table row. Renders a dash when there is no material, so
+// the column stays quiet for assignments that don't have any.
+function assessFilesCell(row) {
+  const n = Number(row.attachment_count) || 0;
+  if (!n) return '<span style="color:var(--gray-400)">--</span>';
+  const t = (row.title || '').replace(/'/g, "\\'");
+  return '<a href="#" onclick="openAssessmentFiles(' + row.id + ',\'' + t + '\');return false" '
+    + 'style="text-decoration:none;color:var(--primary)" title="' + n + ' attached file' + (n === 1 ? '' : 's') + '">&#128206; ' + n + '</a>';
+}
+
+// ── Files chosen in the Create Assignment modal, before the assignment exists ──
+let _caFiles = [];
+
+function caResetFiles() {
+  _caFiles = [];
+  const inp = document.getElementById('ca-files');
+  if (inp) inp.value = '';
+  caRenderFiles();
+}
+
+function caPickFiles(input) {
+  const picked = Array.from((input && input.files) || []);
+  if (input) input.value = '';   // so re-picking the same file fires change again
+  for (const f of picked) {
+    if (f.size > ASSESS_MAX_FILE_BYTES) { toast('"' + f.name + '" is ' + assessFileSize(f.size) + ' — the limit is 25MB per file', 'error'); continue; }
+    if (_caFiles.length >= ASSESS_MAX_FILES) { toast('You can attach at most ' + ASSESS_MAX_FILES + ' files', 'error'); break; }
+    if (_caFiles.some(x => x.name === f.name && x.size === f.size)) continue;   // same file picked twice
+    _caFiles.push(f);
+  }
+  caRenderFiles();
+}
+
+function caRemoveFile(i) { _caFiles.splice(i, 1); caRenderFiles(); }
+
+function caRenderFiles() {
+  const box = document.getElementById('ca-file-list');
+  if (!box) return;
+  box.innerHTML = _caFiles.map((f, i) =>
+    '<div style="display:flex;align-items:center;gap:8px;background:var(--gray-100,#f3f4f6);border-radius:6px;padding:6px 10px;font-size:12px">'
+    + '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.name) + '</span>'
+    + '<span style="color:var(--gray-500)">' + assessFileSize(f.size) + '</span>'
+    + '<a href="#" onclick="caRemoveFile(' + i + ');return false" title="Remove" style="color:var(--danger,#dc2626);text-decoration:none;font-weight:600">&times;</a>'
+    + '</div>').join('');
+}
+
+// XHR rather than fetch, purely so a 25MB video can report progress — with fetch
+// the button would sit on "Creating…" for a minute with no sign of life.
+function caUploadFiles(assessmentId, files, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API + '/assessments/' + assessmentId + '/files');
+    if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.round(e.loaded * 100 / e.total)); };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { try { resolve(JSON.parse(xhr.responseText)); } catch (e) { resolve({}); } return; }
+      let msg = 'Upload failed (' + xhr.status + ')';
+      try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed — check your connection'));
+    xhr.send(fd);
+  });
+}
+
+// ── The viewer / manager modal ────────────────────────────────────────────────
+let _afAssessment = null;   // { id, title }
+
+async function openAssessmentFiles(assessmentId, title) {
+  _afAssessment = { id: assessmentId, title: title || '' };
+  document.getElementById('af-title').textContent = 'Attachments' + (title ? ' \u2014 ' + title : '');
+  document.getElementById('af-body').innerHTML = '<div style="color:var(--gray-400);padding:16px;text-align:center">Loading\u2026</div>';
+  document.getElementById('af-add-wrap').style.display = 'none';
+  document.getElementById('af-add-status').textContent = '';
+  openModal('modal-assessment-files');
+  await afRefresh();
+}
+
+async function afRefresh() {
+  if (!_afAssessment) return;
+  const box = document.getElementById('af-body');
+  try {
+    const data = await api('GET', '/assessments/' + _afAssessment.id + '/files');
+    const files = data.files || [];
+    // can_edit comes from the server, which knows the trainer's batch scope —
+    // don't second-guess it here.
+    document.getElementById('af-add-wrap').style.display = data.can_edit ? '' : 'none';
+    if (!files.length) {
+      box.innerHTML = '<div style="color:var(--gray-400);padding:16px;text-align:center">No files attached'
+        + (data.can_edit ? ' yet.' : ' to this assessment.') + '</div>';
+      return;
+    }
+    box.innerHTML = files.map(f => {
+      const url = assessFileUrl(f.id);
+      const name = esc(f.file_name || 'file');
+      const meta = assessFileSize(f.size_bytes)
+        + (f.uploaded_by_name ? ' \u00b7 ' + esc(f.uploaded_by_name) : '')
+        + (f.uploaded_at ? ' \u00b7 ' + String(f.uploaded_at).slice(0, 10) : '');
+      const del = data.can_edit
+        ? '<a href="#" onclick="afDeleteFile(' + f.id + ',\'' + (f.file_name || '').replace(/'/g, "\\'") + '\');return false" title="Remove" style="color:var(--danger,#dc2626);text-decoration:none;font-weight:600;padding:0 4px">&times;</a>'
+        : '';
+      return '<div style="display:flex;align-items:center;gap:10px;border:1px solid var(--gray-200,#e5e7eb);border-radius:6px;padding:8px 10px">'
+        + '<span style="font-size:18px">' + assessFileIcon(f) + '</span>'
+        + '<div style="flex:1;min-width:0">'
+        +   '<div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + name + '</div>'
+        +   '<div style="font-size:11px;color:var(--gray-500)">' + meta + '</div>'
+        + '</div>'
+        + '<a href="#" onclick="openFilePreview(\'' + url.replace(/'/g, "\\'") + '\',\'' + (f.file_name || 'file').replace(/'/g, "\\'") + '\');return false" class="btn btn-outline btn-sm" style="text-decoration:none">View</a>'
+        + '<a href="' + url + '" download="' + name + '" class="btn btn-outline btn-sm" style="text-decoration:none">Download</a>'
+        + del
+        + '</div>';
+    }).join('');
+  } catch (e) {
+    box.innerHTML = '<div style="padding:16px;text-align:center;color:var(--danger)">' + esc(e.message || 'Could not load files') + '</div>';
+  }
+}
+
+function assessFileIcon(f) {
+  const ct = String(f.content_type || '');
+  const ext = String(f.file_name || '').split('.').pop().toLowerCase();
+  if (ct.indexOf('image/') === 0) return '&#128247;';
+  if (ct.indexOf('video/') === 0 || ['mp4','mov','avi','mkv','webm'].includes(ext)) return '&#127909;';
+  if (ct.indexOf('audio/') === 0) return '&#127925;';
+  if (ext === 'pdf') return '&#128209;';
+  if (['xls','xlsx','csv'].includes(ext)) return '&#128202;';
+  if (['ppt','pptx'].includes(ext)) return '&#128200;';
+  return '&#128196;';
+}
+
+async function afUploadMore(input) {
+  const picked = Array.from((input && input.files) || []);
+  if (input) input.value = '';
+  if (!picked.length || !_afAssessment) return;
+  const tooBig = picked.filter(f => f.size > ASSESS_MAX_FILE_BYTES);
+  if (tooBig.length) { toast('"' + tooBig[0].name + '" is over the 25MB limit', 'error'); return; }
+  if (picked.length > ASSESS_MAX_FILES) { toast('You can add at most ' + ASSESS_MAX_FILES + ' files at a time', 'error'); return; }
+  const status = document.getElementById('af-add-status');
+  try {
+    await caUploadFiles(_afAssessment.id, picked, pct => { if (status) status.textContent = 'Uploading\u2026 ' + pct + '%'; });
+    if (status) status.textContent = '';
+    toast(picked.length === 1 ? 'File added' : picked.length + ' files added', 'success');
+    await afRefresh();
+    loadAssessments();
+  } catch (e) {
+    if (status) status.textContent = '';
+    toast(e.message || 'Upload failed', 'error');
+  }
+}
+
+async function afDeleteFile(fileId, name) {
+  const ok = await uiConfirm('Remove "' + (name || 'this file') + '" from this assessment? Students will no longer see it.', { title: 'Remove file', okText: 'Remove', danger: true });
+  if (!ok) return;
+  try {
+    await api('DELETE', '/assessments/files/' + fileId);
+    toast('File removed', 'success');
+    await afRefresh();
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not remove the file', 'error'); }
 }
 
 // ===================================================
