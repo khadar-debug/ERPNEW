@@ -1010,23 +1010,30 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
           sessionsMoved += moved;
           // Audit trail: mirrors transfer-sessions' trainer_change_log entry, but
           // scoped to this one module (module_id set) rather than the whole batch.
-          if (moved > 0) {
-            try {
-              const [oldTr, newTr] = await Promise.all([
-                db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(oldT),
-                db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(row.trainer_id),
-              ]);
-              const eff = await db.prepare("SELECT MIN(date) d FROM sessions WHERE batch_id=? AND module_id=? AND trainer_id=? AND status='scheduled'")
-                .get(req.params.id, row.module_id, row.trainer_id);
-              await db.prepare(`INSERT INTO trainer_change_log
-                (batch_id, module_id, old_trainer_id, old_trainer_name, new_trainer_id, new_trainer_name, effective_from, sessions_moved, reason, changed_by, changed_by_name)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-                .run(req.params.id, row.module_id, oldT, oldTr ? oldTr.name : null, row.trainer_id, newTr ? newTr.name : null,
-                  eff && eff.d ? eff.d : null, moved, 'Module-trainer reassignment', req.user.id, req.user.name || null);
+          // Logged EVEN when zero sessions moved: swapping the trainer on a module
+          // whose classes are all taught changes who the batch says taught it, and
+          // that quiet rewrite is exactly what the faculty-change record exists to
+          // catch (Batch 14's Phase 4/5 mess was made of edits like this). Only
+          // the student notification stays tied to classes actually moving.
+          try {
+            const [oldTr, newTr] = await Promise.all([
+              db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(oldT),
+              db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(row.trainer_id),
+            ]);
+            const eff = await db.prepare("SELECT MIN(date) d FROM sessions WHERE batch_id=? AND module_id=? AND trainer_id=? AND status='scheduled'")
+              .get(req.params.id, row.module_id, row.trainer_id);
+            await db.prepare(`INSERT INTO trainer_change_log
+              (batch_id, module_id, old_trainer_id, old_trainer_name, new_trainer_id, new_trainer_name, effective_from, sessions_moved, reason, changed_by, changed_by_name)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(req.params.id, row.module_id, oldT, oldTr ? oldTr.name : null, row.trainer_id, newTr ? newTr.name : null,
+                eff && eff.d ? eff.d : null, moved,
+                moved > 0 ? 'Module-trainer reassignment' : 'Module-trainer reassignment (no upcoming classes — conducted classes keep their original trainer)',
+                req.user.id, req.user.name || null);
+            if (moved > 0) {
               const mod = await db.prepare('SELECT title FROM syllabus_modules WHERE id=?').get(row.module_id);
               trainerChangeNotifications.push({ moduleTitle: mod ? mod.title : null, newTrainerName: newTr ? newTr.name : null, effectiveFrom: eff && eff.d ? eff.d : null });
-            } catch (e) { /* the reassignment already succeeded — never fail it over audit logging */ }
-          }
+            }
+          } catch (e) { /* the reassignment already succeeded — never fail it over audit logging */ }
         }
         // A module that previously had NO trainer leaves its sessions unassigned
         // (trainer_id NULL). Now that it has one, that trainer claims those
