@@ -63,11 +63,21 @@ router.get('/dashboard', async (req, res) => {
       const attStats = await getAttendanceStats(en.student_id, en.batch_id);
       const attPct = attStats.present_pct;
       const completion = Math.min(100, totalSess > 0 ? Math.round((completedSess / totalSess) * 100) : 0);
+      // The certificate is for finishing the COURSE, so eligibility follows the explicit
+      // module completions (batch window → "mark complete"), not the session ratio: a
+      // reschedule can shrink total_sessions and push the ratio to 100% mid-course.
+      // Flat batches (no modules) have nothing to mark, so they keep the session ratio.
+      const mods = await db.prepare(
+        "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='completed') AS done FROM batch_modules WHERE batch_id=?"
+      ).get(en.batch_id);
+      const courseComplete = Number(mods.total) > 0
+        ? Number(mods.done) === Number(mods.total)
+        : completion >= 100;
 
       let certStatus = 'not_eligible';
       if (cert && cert.status === 'issued') certStatus = 'issued';
-      else if (completion >= 100 && attPct >= 75 && feesDue === 0) certStatus = 'eligible';
-      else if (completion < 100) certStatus = 'pending_completion';
+      else if (courseComplete && attPct >= 75 && feesDue === 0) certStatus = 'eligible';
+      else if (!courseComplete) certStatus = 'pending_completion';
       else if (attPct < 75) certStatus = 'pending_attendance';
       else if (feesDue > 0) certStatus = 'pending_fees';
 
@@ -114,7 +124,15 @@ router.get('/eligible', async (req, res) => {
       const attPct = attStats.present_pct;
       const feesDue = Number((await db.prepare("SELECT COUNT(*) as c FROM installments WHERE student_id=? AND status IN ('pending','overdue')").get(en.student_id)).c);
       const completion = en.total_sessions > 0 ? Math.round((completedSess / en.total_sessions) * 100) : 0;
-      if (attPct >= 75 && feesDue === 0 && completion >= 100) {
+      // Same course-completion rule as /dashboard: all modules explicitly completed, or —
+      // for flat batches with no modules — every planned session taught.
+      const mods = await db.prepare(
+        "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='completed') AS done FROM batch_modules WHERE batch_id=?"
+      ).get(en.batch_id);
+      const courseComplete = Number(mods.total) > 0
+        ? Number(mods.done) === Number(mods.total)
+        : completion >= 100;
+      if (attPct >= 75 && feesDue === 0 && courseComplete) {
         withPct.push({ id: en.student_id, batch_id: en.batch_id, name: en.name, email: en.email,
           batch_name: en.batch_name, course_name: en.course_name, attendance_pct: attPct });
       }
