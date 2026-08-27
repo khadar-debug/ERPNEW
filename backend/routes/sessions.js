@@ -5,10 +5,12 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const router = express.Router();
 const SECRET = require('../lib/secret');
 const { todayIST } = require('../lib/ist');
+const notify = require('../notifications');
 router.use(authenticate);
 
 router.get('/', async (req, res) => {
   try {
+    await sweepNoShows();
     const { batch_id, date, trainer_id, module_id } = req.query;
     let q = `SELECT s.*, b.name as batch_name, sm.title as module_title,
       COALESCE(u.name, ub.name) as trainer_name,
@@ -158,12 +160,32 @@ function nextClassDay(dateStr, cal) {
   return dateStr; // unreachable in practice — guard against a broken calendar
 }
 
+// Renumber a batch's live (non-suspended) sessions. Each batch_module_id gets its
+// own #1..#N sequence — two modules running in parallel each have their own
+// numbering, not one shared count across the batch — while flat/no-module (Mode B)
+// sessions (batch_module_id IS NULL) keep a single whole-batch sequence, exactly as
+// before. Suspended rows keep their old number as part of the historical record.
+async function renumberLiveSessions(batchId) {
+  const live = await db.prepare(
+    `SELECT id, batch_module_id FROM sessions WHERE batch_id=? AND status<>'suspended'
+     ORDER BY COALESCE(batch_module_id,0), date, start_time, id`
+  ).all(batchId);
+  let n = 0, curScope;
+  for (const s of live) {
+    if (s.batch_module_id !== curScope) { curScope = s.batch_module_id; n = 0; }
+    await db.prepare('UPDATE sessions SET session_number=? WHERE id=?').run(++n, s.id);
+  }
+  return live.length;
+}
+
 // Suspend the given SCHEDULED sessions of ONE batch and cascade their tracks.
 // Returns { suspended, moved } counts. Caller has already verified status.
 // blockedDates (optional Set of YYYY-MM-DD): extra closed days for THIS operation —
 // when a whole range is suspended, no replacement or cascaded session may land on
 // any day of that range, so they are treated exactly like holidays.
-async function suspendAndShift(batch, toSuspend, reason, blockedDates, cancelType) {
+// opts.notify (default true): set false to suppress the WhatsApp alert below, e.g.
+// when the caller's own UI already has a "notify students" checkbox unticked.
+async function suspendAndShift(batch, toSuspend, reason, blockedDates, cancelType, opts = {}) {
   const cal = await classCalendar(batch);
   if (blockedDates && blockedDates.size) for (const d of blockedDates) cal.holidaySet.add(d);
   const parallel = batch.schedule_mode === 'parallel';
@@ -200,15 +222,119 @@ async function suspendAndShift(batch, toSuspend, reason, blockedDates, cancelTyp
       prev = nd; moved++;
     }
   }
-  // Re-number live sessions by date (suspended rows keep their old number as part
-  // of the record) and sync the batch's total/end-date to the live schedule.
-  const live = await db.prepare(`SELECT id FROM sessions WHERE batch_id=? AND status<>'suspended' ORDER BY date, start_time, id`).all(batch.id);
-  let n = 0;
-  for (const s of live) await db.prepare('UPDATE sessions SET session_number=? WHERE id=?').run(++n, s.id);
+  // Renumber live sessions (per module — see renumberLiveSessions) and sync the
+  // batch's total/end-date to the live schedule.
+  const liveCount = await renumberLiveSessions(batch.id);
   const maxDate = (await db.prepare(`SELECT MAX(date) d FROM sessions WHERE batch_id=? AND status<>'suspended'`).get(batch.id)).d;
   const newEnd = (batch.end_date && maxDate && batch.end_date >= maxDate) ? batch.end_date : (maxDate || batch.end_date);
-  await db.prepare('UPDATE batches SET total_sessions=?, end_date=? WHERE id=?').run(live.length, newEnd, batch.id);
+  await db.prepare('UPDATE batches SET total_sessions=?, end_date=? WHERE id=?').run(liveCount, newEnd, batch.id);
+
+  // Fire-and-forget WhatsApp: every path that shifts a class funnels through here
+  // (manual cancel-date, holiday cascade, no-show sweep, admin suspend-day), so
+  // notifying from one place covers all of them instead of each caller remembering
+  // to. Never blocks the response — a notify failure must never fail the shift.
+  if (opts.notify !== false) {
+    if (suspended > 0) {
+      notify.notifyBatchWide(batch.id, notify.notifySessionCancelled, {
+        batchName: batch.name, date: [...list].map(s => s.date).join(', '), reason,
+      }).catch(() => {});
+    }
+    if (newEnd && batch.end_date && newEnd > batch.end_date) {
+      notify.notifyBatchWide(batch.id, notify.notifyBatchEndDateChanged, {
+        batchName: batch.name, oldEndDate: batch.end_date, newEndDate: newEnd,
+      }).catch(() => {});
+    }
+  }
   return { suspended, moved };
+}
+
+// Every batch with a scheduled class on `date`, grouped, kept only where that
+// batch's OWN calendar (its centre's state) actually treats the date as a
+// holiday — a holiday filed for one state must not suspend a batch in another
+// state that happens to have an unrelated session that day. opts.dryRun computes
+// the impact without writing anything, for an "are you sure" preview before save.
+async function cascadeDateToBatches(date, reason, opts = {}) {
+  const sessions = await db.prepare(`SELECT * FROM sessions WHERE date=? AND status='scheduled'`).all(date);
+  const byBatch = {};
+  for (const s of sessions) (byBatch[s.batch_id] = byBatch[s.batch_id] || []).push(s);
+  const impact = { batchCount: 0, sessionCount: 0, suspended: 0, moved: 0, batches: [] };
+  for (const bid of Object.keys(byBatch)) {
+    const batch = await db.prepare('SELECT * FROM batches WHERE id=?').get(bid);
+    if (!batch) continue;
+    const cal = await classCalendar(batch);
+    if (!cal.holidaySet.has(date)) continue;
+    impact.batches.push({ id: batch.id, name: batch.name, sessions: byBatch[bid].length });
+    impact.sessionCount += byBatch[bid].length;
+    if (!opts.dryRun) {
+      const r = await suspendAndShift(batch, byBatch[bid], reason, new Set([date]), 'unplanned_holiday');
+      impact.suspended += r.suspended; impact.moved += r.moved;
+    }
+  }
+  impact.batchCount = impact.batches.length;
+  return impact;
+}
+
+// "Lazy sweep on read" — same convention as runEscalationSweep() in tickets.js
+// (called at the top of GET /api/tickets rather than from a cron job; this
+// codebase deliberately has no scheduler). Finds sessions whose scheduled time has
+// passed with no attendance recorded and no approved trainer leave covering that
+// day, auto-cancels+shifts them through the same engine as a manual cancel-date,
+// and raises a ticket on the trainer escalation ladder for a coordinator to chase.
+const NOSHOW_GRACE_MIN = 60; // real slack for a trainer to submit attendance before being flagged
+let _lastNoShowSweep = 0;
+async function sweepNoShows() {
+  if (Date.now() - _lastNoShowSweep < 60000) return; // throttle: GET /sessions fires on every filter change
+  _lastNoShowSweep = Date.now();
+
+  let overdue;
+  try {
+    overdue = await db.prepare(`
+      SELECT s.* FROM sessions s
+      WHERE s.status='scheduled'
+        AND (s.date < to_char(CURRENT_DATE,'YYYY-MM-DD')
+             OR (s.date = to_char(CURRENT_DATE,'YYYY-MM-DD') AND s.end_time IS NOT NULL
+                 AND now()::time > (s.end_time::time + (${NOSHOW_GRACE_MIN} || ' minutes')::interval)))
+        AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.session_id = s.id)
+    `).all();
+  } catch (e) { return; }
+
+  for (const sess of overdue) {
+    if (sess.trainer_id) {
+      const onLeave = await db.prepare(`
+        SELECT 1 FROM leaves l JOIN trainers t ON t.user_id = l.applicant_id
+        WHERE t.id=? AND l.applicant_type='trainer' AND l.status='approved'
+          AND l.start_date <= ? AND l.end_date >= ?`).get(sess.trainer_id, sess.date, sess.date);
+      if (onLeave) continue;
+    }
+    const batch = await db.prepare('SELECT * FROM batches WHERE id=?').get(sess.batch_id);
+    if (!batch) continue;
+
+    let result;
+    await db.exec('BEGIN');
+    try {
+      // Re-verify status inside the transaction, right before acting: ordinary
+      // page traffic (not one deliberate click) triggers this sweep, so two
+      // concurrent requests could otherwise both act on the same session and
+      // create a duplicate replacement class + duplicate ticket.
+      const still = await db.prepare(`SELECT id FROM sessions WHERE id=? AND status='scheduled'`).get(sess.id);
+      if (!still) { await db.exec('ROLLBACK'); continue; }
+      result = await suspendAndShift(batch, [sess], 'Trainer no-show — auto-detected', new Set(), 'trainer_unavailable');
+      await db.exec('COMMIT');
+    } catch (e) { await db.exec('ROLLBACK'); continue; }
+    if (!result) continue;
+
+    try {
+      const { startRole, computeDueAt } = require('../middleware/ticket-ladder');
+      const assignedRole = startRole('trainer'); // trainer -> center_manager -> coordinator -> admin ladder
+      const dueAt = await computeDueAt('trainer', 'hot');
+      await db.prepare(`INSERT INTO tickets
+        (subject, description, priority, status, raised_by, raised_by_email, raised_by_role, center_id, assigned_role, level, due_at)
+        VALUES (?,?,?, 'open', NULL, 'system@rooman.erp', 'trainer', ?, ?, 1, ?)`)
+        .run(`Trainer no-show — ${batch.name}`,
+          `Session #${sess.session_number} on ${sess.date} had no attendance recorded and was auto-cancelled.`,
+          'hot', batch.center_id || null, assignedRole, dueAt);
+    } catch (e) { /* the auto-cancel already succeeded — never fail it over ticket creation */ }
+  }
 }
 
 // POST /sessions/suspend-day — unplanned closure. ADMIN ONLY: this shifts the
@@ -401,3 +527,6 @@ router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, r
 module.exports = router;
 // The shift-forward engine is reused by the per-module cancel-date API in batches.js.
 module.exports.suspendAndShift = suspendAndShift;
+module.exports.renumberLiveSessions = renumberLiveSessions;
+module.exports.cascadeDateToBatches = cascadeDateToBatches;
+module.exports.sweepNoShows = sweepNoShows;
