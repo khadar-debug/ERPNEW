@@ -163,7 +163,7 @@ function nextClassDay(dateStr, cal) {
 // blockedDates (optional Set of YYYY-MM-DD): extra closed days for THIS operation —
 // when a whole range is suspended, no replacement or cascaded session may land on
 // any day of that range, so they are treated exactly like holidays.
-async function suspendAndShift(batch, toSuspend, reason, blockedDates) {
+async function suspendAndShift(batch, toSuspend, reason, blockedDates, cancelType) {
   const cal = await classCalendar(batch);
   if (blockedDates && blockedDates.size) for (const d of blockedDates) cal.holidaySet.add(d);
   const parallel = batch.schedule_mode === 'parallel';
@@ -179,14 +179,14 @@ async function suspendAndShift(batch, toSuspend, reason, blockedDates) {
     if (parallel) args.push(Number(sus.module_id) || 0);
     const future = await db.prepare(q).all(...args);
 
-    await db.prepare(`UPDATE sessions SET status='suspended', suspended_reason=? WHERE id=? AND status='scheduled'`).run(reason, sus.id);
+    await db.prepare(`UPDATE sessions SET status='suspended', suspended_reason=?, cancel_type=? WHERE id=? AND status='scheduled'`).run(reason, cancelType || null, sus.id);
     suspended++;
 
     // Replacement clone on the next class day; keeps topic/slot/trainer/module.
     const repl = nextClassDay(sus.date, cal);
-    await db.prepare(`INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, planned_topic, start_time, end_time, room, meet_link)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
-      batch.id, sus.session_number, repl, 'scheduled', sus.trainer_id || null, sus.module_id || null,
+    await db.prepare(`INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, batch_module_id, planned_topic, start_time, end_time, room, meet_link)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      batch.id, sus.session_number, repl, 'scheduled', sus.trainer_id || null, sus.module_id || null, sus.batch_module_id || null,
       sus.planned_topic || null, sus.start_time || null, sus.end_time || null, sus.room || null, sus.meet_link || null);
     moved++;
 
@@ -399,3 +399,5 @@ router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, r
 });
 
 module.exports = router;
+// The shift-forward engine is reused by the per-module cancel-date API in batches.js.
+module.exports.suspendAndShift = suspendAndShift;
