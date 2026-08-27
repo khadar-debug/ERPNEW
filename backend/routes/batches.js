@@ -159,8 +159,15 @@ async function saveBatchModules(batchId, moduleIds) {
 // Only modules that actually have a batch_modules row can carry one, dates before
 // the batch start are ignored (generation never walks backwards anyway), and a
 // module that already has attendance is frozen — its schedule already happened.
+//
+// Setting a date also MOVES the module's not-yet-taught classes onto it. Before, this
+// wrote the column and stopped, so the Edit Batch card showed the admin's date while the
+// classes stayed where generation first put them — batch 14's Phase 5 read 2026-08-24
+// with a first class of 2026-08-28. Returns the human-readable outcome of each move so
+// the save can report it; a move that cannot be placed is reported, never forced.
 async function applyModuleStartOverrides(batchId, moduleStarts, batchStart) {
-  if (!moduleStarts || typeof moduleStarts !== 'object' || Array.isArray(moduleStarts)) return;
+  const notes = [];
+  if (!moduleStarts || typeof moduleStarts !== 'object' || Array.isArray(moduleStarts)) return notes;
   for (const [midRaw, d] of Object.entries(moduleStarts)) {
     const mid = parseInt(midRaw);
     if (!Number.isInteger(mid) || mid <= 0) continue;
@@ -173,7 +180,164 @@ async function applyModuleStartOverrides(batchId, moduleStarts, batchStart) {
     if (taught) continue;
     await db.prepare('UPDATE batch_modules SET start_date_override=? WHERE batch_id=? AND module_id=?')
       .run(clear ? null : d, batchId, mid);
+    // Clearing an override means "schedule it automatically" — that is a statement about
+    // future generation, not a reason to shuffle classes that already have dates.
+    if (clear) continue;
+    const moved = await rescheduleModuleToStartDate(batchId, mid, String(d));
+    if (moved && moved.note) notes.push(moved.note);
   }
+  return notes;
+}
+
+// Move a module's not-yet-taught classes so they actually begin on the date the admin
+// gave it, keeping the class COUNT identical — only the dates (and the time of day) move.
+//
+// What never moves: anything completed, conducted, cancelled, suspended, or carrying
+// attendance. That is teaching history. If taught classes already run past the new date
+// the remaining ones are re-walked from the day after the last of them, so the module
+// stays in one unbroken run.
+//
+// The time of day comes from the module's own batch_module_trainers row, which is what
+// the Edit Batch card shows and lets an admin edit. The sessions' stored times can be a
+// stale copy of the batch-wide window — batch 14's Phase 5 carried 10:00-14:00 while its
+// assignment said 12:00-14:00 — and that stale 4-hour width is what made the free-day
+// search reject 08-24 to 08-27 as clashing with Phase 1's 10:00-12:00. Placing the module
+// in the slot it is actually assigned to removes a clash that was never real.
+//
+// Returns { moved, from, to, note } or { moved: 0, note } — a start-date edit must never
+// fail the whole batch save, and must never delete classes it cannot put back.
+async function rescheduleModuleToStartDate(batchId, moduleId, newStart) {
+  const label = async () => {
+    const m = await db.prepare('SELECT title FROM syllabus_modules WHERE id=?').get(moduleId);
+    return (m && m.title) || 'Module ' + moduleId;
+  };
+  const batch = await db.prepare('SELECT * FROM batches WHERE id=?').get(batchId);
+  if (!batch) return { moved: 0 };
+  const bm = await db.prepare('SELECT * FROM batch_modules WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+  if (!bm) return { moved: 0 };
+  if (bm.status === 'completed') return { moved: 0 };
+
+  // Movable = planned and untouched. Ordered so the run keeps its topic sequence when
+  // the dates underneath it change.
+  const movable = await db.prepare(`SELECT id, date FROM sessions
+    WHERE batch_id=? AND module_id=? AND status='scheduled'
+      AND id NOT IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL)
+    ORDER BY date, session_number, id`).all(batchId, moduleId);
+  if (!movable.length) return { moved: 0 };
+
+  const oldFirst = movable[0].date;
+
+  // History pins the module: never re-walk on or before a class that already happened.
+  const taught = await db.prepare(`SELECT MAX(date) d FROM sessions
+    WHERE batch_id=? AND module_id=? AND (status IN ('completed','conducted')
+      OR id IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL))`)
+    .get(batchId, moduleId);
+  let floor = newStart;
+  if (taught && taught.d && taught.d >= floor) {
+    const d = new Date(taught.d + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1);
+    floor = d.toISOString().slice(0, 10);
+  }
+  if (batch.start_date && floor < batch.start_date) floor = batch.start_date;
+
+  const assignment = await db.prepare('SELECT time_slot FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+  const current = await db.prepare(`SELECT start_time, end_time FROM sessions
+    WHERE batch_id=? AND module_id=? AND start_time IS NOT NULL AND end_time IS NOT NULL
+    ORDER BY date, id LIMIT 1`).get(batchId, moduleId);
+  const currentSlot = current ? (current.start_time.slice(0, 5) + '-' + current.end_time.slice(0, 5)) : null;
+  const timeSlot = (assignment && assignment.time_slot) || currentSlot || batch.time_slot || null;
+  const [newSt, newEt] = (timeSlot && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(timeSlot)) ? timeSlot.split('-') : [null, null];
+
+  // Everything else already on the calendar. This module's own movable classes are about
+  // to be re-dated, so they must not count as busy against themselves.
+  const busy = await db.prepare(`SELECT date, module_id, start_time, end_time FROM sessions
+    WHERE batch_id=? AND status<>'suspended'
+      AND NOT (module_id=? AND status='scheduled'
+        AND id NOT IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL))`)
+    .all(batchId, moduleId);
+  const byDate = {};
+  for (const s of busy) {
+    const slot = (s.start_time && s.end_time) ? (s.start_time.slice(0, 5) + '-' + s.end_time.slice(0, 5)) : null;
+    (byDate[s.date] = byDate[s.date] || []).push({ moduleId: s.module_id, slot });
+  }
+
+  const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
+  const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
+  const holidays = await holidaysForBatch(batch);
+  const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+
+  const days = [];
+  {
+    const d = new Date(floor + 'T00:00:00Z');
+    for (let guard = 0; guard < 730 && days.length < movable.length; guard++, d.setUTCDate(d.getUTCDate() + 1)) {
+      const ds = d.toISOString().slice(0, 10);
+      if (!targetDows.includes(d.getUTCDay())) continue;
+      if (holidays.includes(ds)) continue;
+      const onThatDay = byDate[ds] || [];
+      if (timeSlot && onThatDay.some(x => x.slot && slotsOverlap(x.slot, timeSlot) && x.slot !== timeSlot)) continue;
+      if (timeSlot && onThatDay.some(x => x.slot === timeSlot)) continue;
+      if (new Set(onThatDay.map(x => x.moduleId)).size >= cap) continue;
+      days.push(ds);
+    }
+  }
+  // Partial placement would strand the tail of the module with no date at all, so the
+  // whole move is refused and the existing dates are left standing.
+  if (days.length < movable.length) {
+    return { moved: 0, note: `"${await label()}" was left on ${oldFirst} — only ${days.length} of its ${movable.length} class day(s) are free from ${floor}` + (timeSlot ? ` in ${timeSlot}` : '') + '.' };
+  }
+  // Nothing to do when the classes already land where they should, in the slot they
+  // should. Saving the batch form re-sends every module's date, so without this an
+  // untouched module would be rewritten (and reported) on every save.
+  const datesUnchanged = days.every((d, i) => d === movable[i].date);
+  const timesUnchanged = !newSt || currentSlot === timeSlot;
+  if (datesUnchanged && timesUnchanged) return { moved: 0 };
+
+  for (let i = 0; i < movable.length; i++) {
+    if (newSt && newEt) {
+      await db.prepare('UPDATE sessions SET date=?, start_time=?, end_time=? WHERE id=?').run(days[i], newSt, newEt, movable[i].id);
+    } else {
+      await db.prepare('UPDATE sessions SET date=? WHERE id=?').run(days[i], movable[i].id);
+    }
+  }
+
+  // The module's own planned dates and the batch's end date are both derived from the
+  // real calendar, so both are re-read rather than guessed.
+  const span = await db.prepare(`SELECT MIN(date) a, MAX(date) b FROM sessions
+    WHERE batch_id=? AND module_id=? AND status<>'suspended'`).get(batchId, moduleId);
+  if (span && span.a) {
+    await db.prepare('UPDATE batch_modules SET start_date=?, end_date=? WHERE id=?').run(span.a, span.b, bm.id);
+  }
+  const maxDate = (await db.prepare(`SELECT MAX(date) d FROM sessions
+    WHERE batch_id=? AND status NOT IN ('suspended','cancelled')`).get(batchId)).d;
+  if (maxDate && maxDate !== batch.end_date) {
+    await db.prepare('UPDATE batches SET end_date=? WHERE id=?').run(maxDate, batchId);
+  }
+  try {
+    const { renumberLiveSessions } = require('./sessions');
+    await renumberLiveSessions(batchId);
+  } catch (e) { /* numbering is cosmetic; the dates are what matter */ }
+
+  // A module whose slot is contended gets its days wherever they are free, which can
+  // leave holes mid-run. That is the same rule Add Module and Edit Hours follow, but it
+  // is not obvious from the dates alone, so say it plainly: the admin may want to free
+  // the slot (or move the other module) rather than accept a broken run.
+  let workingDaysInSpan = 0;
+  {
+    const d = new Date(days[0] + 'T00:00:00Z');
+    const last = days[days.length - 1];
+    for (let guard = 0; guard < 730; guard++, d.setUTCDate(d.getUTCDate() + 1)) {
+      const ds = d.toISOString().slice(0, 10);
+      if (ds > last) break;
+      if (targetDows.includes(d.getUTCDay()) && !holidays.includes(ds)) workingDaysInSpan++;
+    }
+  }
+  const gapped = workingDaysInSpan > days.length;
+
+  return {
+    moved: movable.length, from: oldFirst, to: days[0], gapped,
+    note: `"${await label()}" moved: ${movable.length} class(es) now run ${days[0]} → ${days[days.length - 1]}`
+      + (timeSlot ? ` at ${timeSlot}` : '') + ` (was from ${oldFirst}).`
+      + (gapped ? ` Note: the run has gaps — ${timeSlot || 'that slot'} is already taken on some days in between.` : ''),
+  };
 }
 
 // Number of class-days (sessions) for a set of syllabus modules. Each module's
@@ -300,10 +464,14 @@ router.get('/:id', async (req, res) => {
       ? await db.prepare(`SELECT id, title, module_number FROM syllabus_modules
           WHERE course_id = ? AND id IN (${coveredModuleIds.map(() => '?').join(',')}) ORDER BY module_number, id`).all(b.course_id, ...coveredModuleIds)
       : await db.prepare('SELECT id, title, module_number FROM syllabus_modules WHERE course_id = ? ORDER BY module_number, id').all(b.course_id);
-    const sessionCounts = await db.prepare(`SELECT module_id, COUNT(*) AS total, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS done
+    // MIN/MAX date double as a fallback for the module's start/end: batches whose
+    // schedule was generated before batch_modules carried its own dates have NULL
+    // there, but the session rows always knew when the module actually runs.
+    const sessionCounts = await db.prepare(`SELECT module_id, COUNT(*) AS total, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS done,
+      MIN(date) AS first_date, MAX(date) AS last_date
       FROM sessions WHERE batch_id = ? AND status <> 'suspended' GROUP BY module_id`).all(b.id);
     const countByModule = {};
-    for (const c of sessionCounts) countByModule[c.module_id] = { total: Number(c.total) || 0, done: Number(c.done) || 0 };
+    for (const c of sessionCounts) countByModule[c.module_id] = { total: Number(c.total) || 0, done: Number(c.done) || 0, first: c.first_date || null, last: c.last_date || null };
     const trainerByModule = {};
     for (const mt of moduleTrainers) trainerByModule[mt.module_id] = mt.trainer_name;
     const moduleProgress = progressModules.map(m => {
@@ -338,8 +506,9 @@ router.get('/:id', async (req, res) => {
       m.module_status = st ? (st.status || 'active') : 'active';
       m.actual_end_date = st ? (st.actual_end_date || null) : null;
       m.batch_module_uid = st ? (st.batch_module_uid || null) : null;
-      m.module_start_date = st ? (st.start_date || null) : null;
-      m.module_end_date = st ? (st.end_date || null) : null;
+      const sc = countByModule[m.module_id] || {};
+      m.module_start_date = (st && st.start_date) || sc.first || null;
+      m.module_end_date = (st && st.end_date) || sc.last || null;
       m.module_start_override = st ? (st.start_date_override || null) : null;
       m.removable = coveredModuleIds.length > 1 && m.conducted_count === 0 && m.module_status !== 'completed';
       m.completable = !!st && m.module_status !== 'completed';
@@ -1217,7 +1386,10 @@ router.put('/:id', async (req, res) => {
         !(await db.prepare('SELECT 1 FROM batch_modules WHERE batch_id=? LIMIT 1').get(req.params.id)))) {
       await saveBatchModules(req.params.id, coverIds);
     }
-    await applyModuleStartOverrides(req.params.id, req.body.module_starts, effStart);
+    // Setting a Module Start Date also moves that module's untaught classes onto it.
+    // The outcome is reported back so a move the calendar could not accommodate is
+    // visible on screen rather than silently leaving the old dates in place.
+    const moduleStartNotes = await applyModuleStartOverrides(req.params.id, req.body.module_starts, effStart);
 
     // parallel_group_size is updated separately because it has to be clearable, and the
     // statement above is all COALESCE(?, col) — which can never write a NULL. Switching a
@@ -1258,7 +1430,14 @@ router.put('/:id', async (req, res) => {
       } catch (e) { /* non-fatal: session re-sync is best-effort */ }
     }
 
-    res.json({ message: 'Updated', end_date: finalEnd });
+    // Re-read the end date: moving a module's classes can push it out past the value
+    // computed from the session count, and the form must show what was actually stored.
+    const saved = await db.prepare('SELECT end_date FROM batches WHERE id=?').get(req.params.id);
+    res.json({
+      message: 'Updated',
+      end_date: (saved && saved.end_date) || finalEnd,
+      module_start_notes: moduleStartNotes,
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1271,6 +1450,16 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
     const force = req.query.force === 'true' || req.body.force === true;
     if (existing > 0 && !force) return res.status(400).json({ error: 'Sessions already exist. Use force=true to regenerate.' });
     if (existing > 0 && force) {
+      // A rebuild deletes every session and its attendance. Once anything has been
+      // taught (a completed/conducted class or any attendance on record) that is
+      // teaching history, not a plan — refuse to erase it. New modules are added
+      // additively via POST /:id/modules, which never touches existing classes.
+      const taught = await db.prepare(`SELECT 1 AS x FROM sessions
+        WHERE batch_id=? AND (status IN ('completed','conducted')
+          OR id IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL)) LIMIT 1`).get(req.params.id);
+      if (taught) {
+        return res.status(400).json({ error: 'This batch already has conducted classes or attendance records, so its sessions cannot be rebuilt — that would delete teaching history. Add new modules with "+ Schedule Now" instead; existing classes stay untouched.' });
+      }
       await db.prepare('DELETE FROM attendance WHERE session_id IN (SELECT id FROM sessions WHERE batch_id=?)').run(req.params.id);
       await db.prepare('DELETE FROM sessions WHERE batch_id=?').run(req.params.id);
     }
@@ -1614,3 +1803,6 @@ router.delete('/:id', requirePerm('delete_batches'), async (req, res) => {
 });
 
 module.exports = router;
+// Exported so the module-start re-walk can be exercised on its own (same pattern as
+// sessions.js exporting suspendAndShift).
+module.exports.rescheduleModuleToStartDate = rescheduleModuleToStartDate;
