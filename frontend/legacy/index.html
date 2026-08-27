@@ -3332,6 +3332,10 @@
         <div style="font-size:13px;font-weight:600;margin-bottom:8px">Module Change History</div>
         <div id="bv-history-list"></div>
       </div>
+      <div id="bv-trainer-changes-section" style="margin-bottom:14px;display:none">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">Trainer Changes</div>
+        <div id="bv-trainer-changes-list"></div>
+      </div>
       <div style="font-size:13px;font-weight:600;margin-bottom:8px">Student List (sample)</div>
       <div id="bv-student-list" style="font-size:13px;color:var(--gray-600);line-height:2"></div>
     </div>
@@ -11194,13 +11198,36 @@ async function openBatchModalAPI(id) {
             ? m.sessions_done + '/' + m.sessions_count + ' (' + pct + '%)'
             : '<span style="color:var(--gray-400)">not scheduled yet</span>';
           const who = m.trainer_name ? ' <span style="color:var(--gray-400);font-size:11px">· ' + esc(m.trainer_name) + '</span>' : '';
+          // Immutable per-batch module UID + this module's own planned dates.
+          const uid = m.batch_module_uid
+            ? ' <span style="background:var(--gray-100,#f3f4f6);color:var(--gray-500,#6b7280);font-size:10px;font-weight:600;border-radius:4px;padding:1px 5px;margin-left:6px" title="Module UID — fixed at creation">' + esc(m.batch_module_uid) + '</span>'
+            : '';
+          const dates = (m.module_start_date || m.module_end_date)
+            ? ' <span style="color:var(--gray-400);font-size:10px;margin-left:6px">' + esc(m.module_start_date || '?') + ' → ' + esc(m.module_end_date || '?') + '</span>'
+            : '';
           // Only modules with nothing taught can be dropped — the backend enforces it too.
           // Showing the link only where it would work saves a click that ends in a refusal.
           const rm = (mayManage && m.removable)
             ? ' <a href="#" onclick="removeBatchModule(event,' + m.module_id + ')" title="Remove this module from the batch"'
               + ' style="color:var(--danger);font-size:11px;text-decoration:none;margin-left:6px">remove</a>'
             : '';
-          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + who + rm + '</span><span>' + right + '</span></div>'
+          // Completing a module is an explicit admin action: remaining untaught classes
+          // are cancelled and the slot is freed. Done modules show a badge instead.
+          const done = m.module_status === 'completed';
+          const doneBadge = done
+            ? ' <span style="background:#d1fae5;color:#065f46;font-size:10px;font-weight:600;border-radius:4px;padding:1px 6px;margin-left:6px">✓ Completed' + (m.actual_end_date ? ' ' + esc(m.actual_end_date) : '') + '</span>'
+            : '';
+          const completeLink = (mayManage && m.completable && !done)
+            ? ' <a href="#" onclick="completeBatchModule(event,' + m.module_id + ')" title="Mark this module complete — remaining untaught classes are cancelled and its slot is freed"'
+              + ' style="color:var(--success,#059669);font-size:11px;text-decoration:none;margin-left:6px">mark complete</a>'
+            : '';
+          // Losing one class day (trainer sick, venue issue): the day is blocked and the
+          // module's remaining classes shift forward — never dumped at the schedule's end.
+          const cancelDayLink = (mayManage && !done && m.sessions_count > 0)
+            ? ' <a href="#" onclick="cancelBatchModuleDay(event,' + m.module_id + ')" title="Cancel one class day of this module — remaining classes shift forward"'
+              + ' style="color:var(--warning,#d97706);font-size:11px;text-decoration:none;margin-left:6px">cancel a day</a>'
+            : '';
+          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + uid + dates + who + doneBadge + rm + completeLink + cancelDayLink + '</span><span>' + right + '</span></div>'
             + '<div class="progress-bar"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div></div>';
         }).join('')
         + (anySessions ? '' : '<div style="font-size:11px;color:var(--gray-400);margin-top:4px">No sessions generated for this batch yet.</div>');
@@ -11247,6 +11274,38 @@ async function openBatchModalAPI(id) {
         }).join('');
       }
     }
+
+    // Trainer Changes — mid-batch handovers. Classes with attendance never move, so
+    // this shows who took over, from which date, and how many classes transferred.
+    try {
+      const tcSection = document.getElementById('bv-trainer-changes-section');
+      const tcList = document.getElementById('bv-trainer-changes-list');
+      if (tcList) {
+        const tcs = await api('GET', '/batches/' + b.id + '/trainer-changes');
+        if (!tcs || !tcs.length) {
+          if (tcSection) tcSection.style.display = 'none';
+        } else {
+          if (tcSection) tcSection.style.display = '';
+          tcList.innerHTML = tcs.map(t => {
+            const when = String(t.created_at || '').replace('T', ' ').slice(0, 16);
+            const from = t.effective_from ? String(t.effective_from).slice(0, 10) : '';
+            return '<div style="border-left:3px solid var(--info,#2563eb);background:var(--gray-50);border-radius:0 6px 6px 0;padding:8px 12px;margin-bottom:6px;font-size:12px">'
+              + '<div style="font-weight:600;color:var(--gray-700)">'
+              +   esc(t.old_trainer_name || '(unassigned)') + ' → ' + esc(t.new_trainer_name || '?')
+              + '</div>'
+              + '<div style="color:var(--gray-500);margin-top:2px">'
+              +   (from ? 'Effective from ' + esc(from) + ' &nbsp;•&nbsp; ' : '')
+              +   (t.sessions_moved || 0) + ' class' + (Number(t.sessions_moved) !== 1 ? 'es' : '') + ' transferred'
+              +   (t.reason ? ' &nbsp;•&nbsp; ' + esc(t.reason) : '')
+              + '</div>'
+              + '<div style="color:var(--gray-400);margin-top:2px">'
+              +   (t.changed_by_name ? 'by ' + esc(t.changed_by_name) : 'by system') + (when ? ' · ' + esc(when) : '')
+              + '</div>'
+              + '</div>';
+          }).join('');
+        }
+      }
+    } catch (e) { /* the log is informational — never block the batch window on it */ }
 
     // Module Assignments — one card per trainer (grouped like the edit form)
     const mtSection = document.getElementById('bv-mt-section');
@@ -11493,6 +11552,43 @@ async function removeBatchModule(ev, moduleId) {
   try {
     const r = await api('DELETE', '/batches/' + batchId + '/modules/' + moduleId);
     toast(r.message || 'Module removed', 'success');
+    await openBatchModalAPI(batchId);
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+}
+
+// Mark one module of a batch as complete. Deliberate and explicit — nothing ever
+// auto-completes. Conducted classes and attendance are untouched; only remaining
+// untaught classes are cancelled, and the batch end date re-sizes to what is left.
+async function completeBatchModule(ev, moduleId) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const batchId = _bvCurrentBatchId;
+  if (!batchId || !moduleId) return;
+  if (!(await uiConfirm('Mark this module complete? Its remaining untaught classes are cancelled (classes with attendance are never touched), its daily slot is freed, and the batch end date re-sizes to the classes that remain.',
+    { title: 'Mark module complete', okText: 'Mark Complete' }))) return;
+  try {
+    const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/complete');
+    toast(r.message || 'Module marked complete', 'success');
+    await openBatchModalAPI(batchId);
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+}
+
+// Cancel one class day of one module (trainer sick, venue issue, unplanned holiday).
+// The day becomes a blocked day and the module's remaining classes shift forward one
+// working day each — they are never moved to the end of the schedule. The module and
+// batch end dates extend automatically.
+async function cancelBatchModuleDay(ev, moduleId) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const batchId = _bvCurrentBatchId;
+  if (!batchId || !moduleId) return;
+  const date = prompt('Which date should be cancelled? (YYYY-MM-DD)\n\nThat day is blocked and the remaining classes of this module shift forward — nothing is deleted.');
+  if (!date) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) { toast('The date must look like 2026-09-01', 'error'); return; }
+  const note = prompt('Reason (shown on the cancelled class):', 'Trainer unavailable') || '';
+  try {
+    const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/cancel-date', { date: date.trim(), reason: 'other', note: note.trim() });
+    toast(r.message || 'Day cancelled — remaining classes shifted forward', 'success');
     await openBatchModalAPI(batchId);
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }

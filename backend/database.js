@@ -640,6 +640,61 @@ async function initDb() {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`,
     "CREATE INDEX IF NOT EXISTS ix_batch_module_history_batch ON batch_module_history(batch_id)",
+    // Audit trail of mid-batch trainer changes (Transfer Sessions). Sessions that
+    // already have attendance never move — this records who took over, from when,
+    // and how many sessions actually transferred. Names are snapshots on purpose,
+    // so the log still reads correctly after a trainer leaves.
+    `CREATE TABLE IF NOT EXISTS trainer_change_log (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
+      module_id INTEGER,
+      old_trainer_id INTEGER,
+      old_trainer_name TEXT,
+      new_trainer_id INTEGER,
+      new_trainer_name TEXT,
+      effective_from DATE,
+      sessions_moved INTEGER DEFAULT 0,
+      reason TEXT,
+      changed_by INTEGER,
+      changed_by_name TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )`,
+    "CREATE INDEX IF NOT EXISTS ix_trainer_change_log_batch ON trainer_change_log(batch_id)",
+    // Per-module lifecycle on a batch: 'active' until an admin marks it complete.
+    // actual_end_date records when it was completed (vs the planned end date).
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active'",
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS actual_end_date TEXT",
+    // Redesign foundation (additive, backfilled below): every module a batch delivers
+    // gets an immutable UID ({batch name}-M{n}), a frozen name snapshot, and its own
+    // start/end dates derived from its real sessions. Backfills are IS NULL-guarded so
+    // they are idempotent — safe to run on every boot.
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS batch_module_uid TEXT",
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS module_name_snap TEXT",
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS start_date TEXT",
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS end_date TEXT",
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS sequence_order INTEGER DEFAULT 0",
+    `UPDATE batch_modules bm SET batch_module_uid = sub.uid FROM (
+       SELECT bm2.id, b.name || '-M' || ROW_NUMBER() OVER (PARTITION BY bm2.batch_id ORDER BY bm2.id) AS uid
+       FROM batch_modules bm2 JOIN batches b ON b.id = bm2.batch_id
+     ) sub WHERE sub.id = bm.id AND bm.batch_module_uid IS NULL`,
+    `UPDATE batch_modules bm SET module_name_snap = sm.title FROM syllabus_modules sm
+     WHERE sm.id = bm.module_id AND bm.module_name_snap IS NULL`,
+    `UPDATE batch_modules bm SET start_date = s.mn, end_date = s.mx FROM (
+       SELECT batch_id, module_id, MIN(date) mn, MAX(date) mx FROM sessions
+       WHERE status NOT IN ('suspended','cancelled') GROUP BY batch_id, module_id
+     ) s WHERE s.batch_id = bm.batch_id AND s.module_id = bm.module_id AND bm.start_date IS NULL`,
+    "CREATE INDEX IF NOT EXISTS ix_batch_modules_uid ON batch_modules(batch_module_uid)",
+    // Sessions point at the exact batch_modules row (nullable: NULL = flat/no-module
+    // batch, Mode B). module_id is kept — batch_module_id is the redesign's join key.
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS batch_module_id INTEGER REFERENCES batch_modules(id)",
+    "ALTER TABLE sessions ADD COLUMN IF NOT EXISTS cancel_type TEXT",
+    `UPDATE sessions s SET batch_module_id = bm.id FROM batch_modules bm
+     WHERE bm.batch_id = s.batch_id AND bm.module_id = s.module_id
+       AND s.batch_module_id IS NULL AND s.module_id IS NOT NULL`,
+    "CREATE INDEX IF NOT EXISTS ix_sessions_batch_module ON sessions(batch_module_id)",
+    // Mode B (flat) batches: total planned hours at batch level; slot/trainer/hpd
+    // already exist on batches (time_slot, trainer_id, hours_per_day).
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS total_hours INTEGER",
     `CREATE TABLE IF NOT EXISTS enrollments (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       student_id INTEGER REFERENCES students(id),
