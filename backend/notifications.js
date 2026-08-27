@@ -246,6 +246,63 @@ async function notifyAbsent({ studentName, parentPhone, batchName, date }) {
 }
 
 /**
+ * Every currently-enrolled student of a batch with a parent phone on file.
+ * Covers both the legacy students.batch_id column and the enrollments table
+ * (a student can be enrolled via either depending on when they joined).
+ */
+async function getBatchParents(batchId) {
+  return db.prepare(`
+    SELECT DISTINCT s.id AS student_id, u.name AS student_name, s.parent_phone
+    FROM students s JOIN users u ON u.id = s.user_id
+    WHERE s.parent_phone IS NOT NULL AND s.parent_phone <> ''
+      AND (s.batch_id = ? OR s.id IN (SELECT student_id FROM enrollments WHERE batch_id=? AND status='active'))
+  `).all(batchId, batchId);
+}
+
+/**
+ * Fan a batch-wide alert out to every enrolled student's parent. Fire-and-forget
+ * per recipient, same convention as every other notify.* helper — a failure to
+ * reach one parent must never stop the others or bubble up to the caller.
+ */
+async function notifyBatchWide(batchId, notifyFn, extraVars) {
+  let parents;
+  try { parents = await getBatchParents(batchId); } catch (e) { return; }
+  for (const p of parents) {
+    notifyFn({ studentName: p.student_name, parentPhone: p.parent_phone, ...extraVars }).catch(() => {});
+  }
+}
+
+/**
+ * A scheduled class was cancelled (manual cancel-date, holiday cascade, trainer
+ * no-show, or an admin's institute-wide suspend-day) — remaining classes shift
+ * forward automatically, this just informs the family.
+ */
+async function notifySessionCancelled({ studentName, parentPhone, batchName, moduleTitle, date, reason }) {
+  return sendWhatsApp(parentPhone, 'session_cancelled_alert', [studentName, batchName, moduleTitle || '', date, reason || '']);
+}
+
+/**
+ * A module's (or the whole batch's) trainer was handed over mid-course.
+ */
+async function notifyTrainerChanged({ studentName, parentPhone, batchName, moduleTitle, newTrainerName, effectiveFrom }) {
+  return sendWhatsApp(parentPhone, 'trainer_changed_alert', [studentName, batchName, moduleTitle || '', newTrainerName, effectiveFrom || '']);
+}
+
+/**
+ * A module was marked complete ahead of/at its planned end.
+ */
+async function notifyModuleCompleted({ studentName, parentPhone, batchName, moduleTitle }) {
+  return sendWhatsApp(parentPhone, 'module_completed_alert', [studentName, batchName, moduleTitle]);
+}
+
+/**
+ * The batch's overall end date moved out (a module was added, or classes shifted).
+ */
+async function notifyBatchEndDateChanged({ studentName, parentPhone, batchName, oldEndDate, newEndDate }) {
+  return sendWhatsApp(parentPhone, 'batch_end_date_changed', [studentName, batchName, oldEndDate || '', newEndDate]);
+}
+
+/**
  * Per-session attendance marked Present — emailed to the student directly (not the parent).
  */
 async function notifySessionPresent({ studentName, studentEmail, batchName, sessionNumber, date }) {
@@ -485,6 +542,12 @@ module.exports = {
   renderTemplate,
   sendTemplatedEmail,
   notifyAbsent,
+  getBatchParents,
+  notifyBatchWide,
+  notifySessionCancelled,
+  notifyTrainerChanged,
+  notifyModuleCompleted,
+  notifyBatchEndDateChanged,
   notifySessionPresent,
   notifySessionAbsent,
   notifyLowAttendance,

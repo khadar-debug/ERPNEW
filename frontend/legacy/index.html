@@ -2340,13 +2340,19 @@
           </div>
           <div>
             <label class="form-label">Date *</label>
-            <input class="form-input" type="date" id="holiday-date">
+            <input class="form-input" type="date" id="holiday-date" onchange="previewHolidayCascadeImpact()">
           </div>
           <div>
             <label class="form-label">State *</label>
             <select class="form-input" id="holiday-state-select">
               <option value="">-- Select State --</option>
             </select>
+          </div>
+          <div id="holiday-cascade-row">
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400">
+              <input type="checkbox" id="holiday-cascade" style="width:auto" onchange="previewHolidayCascadeImpact()"> Shift affected batches' schedules automatically
+            </label>
+            <div id="holiday-cascade-impact" style="font-size:11px;color:var(--gray-400);margin-top:4px"></div>
           </div>
         </div>
         <div class="modal-footer">
@@ -3398,6 +3404,69 @@
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-add-batch-module')">Cancel</button>
       <button class="btn btn-primary" id="abm-save" onclick="submitAddBatchModule()">Add Module</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cancel a Class Day Modal — one lost class (trainer sick, venue issue, unplanned
+     holiday). The day is blocked and the module's remaining classes shift forward
+     one working day each; nothing is deleted and the batch/module end dates extend
+     automatically. Replaces the old prompt()-based flow. -->
+<div class="modal-overlay" id="modal-cancel-session-day">
+  <div class="modal-box" style="max-width:480px">
+    <div class="modal-header"><h3>Cancel a Class Day</h3><button class="modal-close" onclick="closeModal('modal-cancel-session-day')">×</button></div>
+    <div class="modal-body">
+      <div id="csd-info-line" style="font-size:12px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">Date to cancel *</label>
+        <input type="date" class="form-control" id="csd-date">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Reason *</label>
+        <select class="form-control" id="csd-reason">
+          <option value="trainer_unavailable">Trainer unavailable</option>
+          <option value="unplanned_holiday">Unplanned holiday</option>
+          <option value="venue_issue">Venue / infrastructure issue</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Note (shown on the cancelled class)</label>
+        <input type="text" class="form-control" id="csd-note" placeholder="Optional details">
+      </div>
+      <div class="form-group">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400">
+          <input type="checkbox" id="csd-notify" checked style="width:auto"> Notify students' parents by WhatsApp
+        </label>
+      </div>
+      <div id="csd-impact" style="font-size:12px;color:var(--gray-600);background:var(--gray-50);border:1px solid var(--gray-200);border-radius:6px;padding:10px 12px">
+        Remaining classes of this module shift forward one working day; nothing is deleted.
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-cancel-session-day')">Cancel</button>
+      <button class="btn btn-primary" id="csd-save" onclick="submitCancelSessionDay()">Cancel Class</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Module Hours Modal — changes an existing module's daily pace. Attended
+     classes are untouched; only its remaining not-yet-taught classes are
+     re-walked at the new hours/day. -->
+<div class="modal-overlay" id="modal-edit-module-hours">
+  <div class="modal-box" style="max-width:420px">
+    <div class="modal-header"><h3>Edit Module Pace</h3><button class="modal-close" onclick="closeModal('modal-edit-module-hours')">×</button></div>
+    <div class="modal-body">
+      <div id="emh-info-line" style="font-size:12px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">Hours per Day *</label>
+        <input type="number" class="form-control" id="emh-hours" min="0.5" max="12" step="0.5">
+        <div style="font-size:11px;color:var(--gray-400);margin-top:4px">Days already taught are never touched — only the remaining schedule is re-paced.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-edit-module-hours')">Cancel</button>
+      <button class="btn btn-primary" id="emh-save" onclick="submitEditModuleHours()">Save Pace</button>
     </div>
   </div>
 </div>
@@ -11101,6 +11170,10 @@ function openAddHolidayModal() {
   if (sel) {
     sel.innerHTML = stateOptions(_selectedHolidayState || '');
   }
+  const cascadeRow = document.getElementById('holiday-cascade-row');
+  if (cascadeRow) cascadeRow.style.display = '';
+  document.getElementById('holiday-cascade').checked = false;
+  document.getElementById('holiday-cascade-impact').textContent = '';
   openModal('modal-holiday');
 }
 
@@ -11114,7 +11187,35 @@ function editHoliday(id, name, date, state) {
     sel.innerHTML = stateOptions('');
     if (state) sel.value = state;
   }
+  // Cascade only applies to declaring a NEW holiday, not to editing one already on
+  // the calendar (the backend's cascade support lives on POST only).
+  const cascadeRow = document.getElementById('holiday-cascade-row');
+  if (cascadeRow) cascadeRow.style.display = 'none';
   openModal('modal-holiday');
+}
+
+// Impact preview: how many batches/classes would shift if this date is saved with
+// cascade on. Dry run only — no writes. Debounced by being tied to onchange, not
+// oninput, since it's a real network call.
+let _holidayImpactReqGen = 0;
+async function previewHolidayCascadeImpact() {
+  const impactEl = document.getElementById('holiday-cascade-impact');
+  if (!impactEl) return;
+  const cascadeOn = document.getElementById('holiday-cascade').checked;
+  const date = document.getElementById('holiday-date').value;
+  if (!cascadeOn || !date) { impactEl.textContent = ''; return; }
+  const myGen = ++_holidayImpactReqGen;
+  impactEl.textContent = 'Checking affected batches…';
+  try {
+    const impact = await api('GET', '/holidays/preview-impact?date=' + encodeURIComponent(date));
+    if (myGen !== _holidayImpactReqGen) return;
+    impactEl.textContent = impact.batchCount
+      ? impact.sessionCount + ' class(es) across ' + impact.batchCount + ' batch(es) would shift forward.'
+      : 'No scheduled classes fall on this date for any batch — nothing would shift.';
+  } catch (e) {
+    if (myGen !== _holidayImpactReqGen) return;
+    impactEl.textContent = '';
+  }
 }
 
 async function submitHolidayForm() {
@@ -11130,8 +11231,9 @@ async function submitHolidayForm() {
       await api('PUT', '/holidays/' + id, { name, date, state });
       toast('Holiday updated', 'success');
     } else {
-      await api('POST', '/holidays', { name, date, state });
-      toast('Holiday added', 'success');
+      const cascade = document.getElementById('holiday-cascade').checked;
+      const r = await api('POST', '/holidays', { name, date, state, cascade });
+      toast(r.message || 'Holiday added', 'success');
     }
     const newYear = parseInt(date.slice(0,4));
     if (newYear !== _holidayYear) {
@@ -11237,10 +11339,14 @@ async function openBatchModalAPI(id) {
           // Losing one class day (trainer sick, venue issue): the day is blocked and the
           // module's remaining classes shift forward — never dumped at the schedule's end.
           const cancelDayLink = (mayManage && !done && m.sessions_count > 0)
-            ? ' <a href="#" onclick="cancelBatchModuleDay(event,' + m.module_id + ')" title="Cancel one class day of this module — remaining classes shift forward"'
+            ? ' <a href="#" onclick="openCancelSessionDayModal(' + _bvCurrentBatchId + ',' + m.module_id + ',\'' + esc(m.title).replace(/'/g,"\\'") + '\')" title="Cancel one class day of this module — remaining classes shift forward"'
               + ' style="color:var(--warning,#d97706);font-size:11px;text-decoration:none;margin-left:6px">cancel a day</a>'
             : '';
-          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + uid + dates + who + doneBadge + rm + completeLink + cancelDayLink + '</span><span>' + right + '</span></div>'
+          const editHoursLink = (mayManage && !done)
+            ? ' <a href="#" onclick="openEditModuleHoursModal(event,' + m.module_id + ',\'' + esc(m.title).replace(/'/g,"\\'") + '\')" title="Change this module\'s daily pace — not-yet-taught classes are rescheduled"'
+              + ' style="color:var(--primary);font-size:11px;text-decoration:none;margin-left:6px">edit hours</a>'
+            : '';
+          return '<div class="progress-wrap"><div class="progress-label"><span>' + esc(m.title) + uid + dates + who + doneBadge + rm + completeLink + cancelDayLink + editHoursLink + '</span><span>' + right + '</span></div>'
             + '<div class="progress-bar"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div></div>';
         }).join('')
         + (anySessions ? '' : '<div style="font-size:11px;color:var(--gray-400);margin-top:4px">No sessions generated for this batch yet.</div>');
@@ -11591,20 +11697,73 @@ async function completeBatchModule(ev, moduleId) {
 // The day becomes a blocked day and the module's remaining classes shift forward one
 // working day each — they are never moved to the end of the schedule. The module and
 // batch end dates extend automatically.
-async function cancelBatchModuleDay(ev, moduleId) {
+//
+// date is optional: opened from the module-progress "cancel a day" link the admin
+// picks the date; opened from a 🚫 button on a specific session row (renderSessionRows)
+// it arrives pre-filled and locked to that row's date.
+let _csdState = { batchId: null, moduleId: null };
+function openCancelSessionDayModal(batchId, moduleId, moduleTitle, date) {
+  if (!batchId || !moduleId) return;
+  _csdState = { batchId, moduleId };
+  document.getElementById('csd-info-line').textContent = (moduleTitle || 'Module') + (date ? ' — ' + date : '');
+  const dateInput = document.getElementById('csd-date');
+  dateInput.value = date || '';
+  dateInput.readOnly = !!date;
+  document.getElementById('csd-reason').value = 'trainer_unavailable';
+  document.getElementById('csd-note').value = '';
+  document.getElementById('csd-notify').checked = true;
+  openModal('modal-cancel-session-day');
+}
+
+async function submitCancelSessionDay() {
+  const btn = document.getElementById('csd-save');
+  const date = document.getElementById('csd-date').value;
+  if (!date) { toast('Pick a date', 'error'); return; }
+  const payload = {
+    date,
+    reason: document.getElementById('csd-reason').value,
+    note: document.getElementById('csd-note').value.trim(),
+    notify: document.getElementById('csd-notify').checked,
+  };
+  if (btn) { btn.disabled = true; btn.textContent = 'Cancelling…'; }
+  try {
+    const r = await api('POST', '/batches/' + _csdState.batchId + '/modules/' + _csdState.moduleId + '/cancel-date', payload);
+    toast(r.message || 'Day cancelled — remaining classes shifted forward', 'success');
+    closeModal('modal-cancel-session-day');
+    if (typeof openBatchModalAPI === 'function' && _bvCurrentBatchId) await openBatchModalAPI(_bvCurrentBatchId).catch(() => {});
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+    if (typeof applySessionFilters === 'function') applySessionFilters().catch(() => {});
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Cancel Class'; } }
+}
+
+// Change an existing module's daily pace. Attended classes are never touched — only
+// its remaining not-yet-taught classes are deleted and re-walked at the new hpd.
+let _emhState = { batchId: null, moduleId: null };
+function openEditModuleHoursModal(ev, moduleId, moduleTitle) {
   if (ev && ev.preventDefault) ev.preventDefault();
   const batchId = _bvCurrentBatchId;
   if (!batchId || !moduleId) return;
-  const date = prompt('Which date should be cancelled? (YYYY-MM-DD)\n\nThat day is blocked and the remaining classes of this module shift forward — nothing is deleted.');
-  if (!date) return;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) { toast('The date must look like 2026-09-01', 'error'); return; }
-  const note = prompt('Reason (shown on the cancelled class):', 'Trainer unavailable') || '';
+  _emhState = { batchId, moduleId };
+  document.getElementById('emh-info-line').textContent = moduleTitle || 'Module';
+  document.getElementById('emh-hours').value = '';
+  openModal('modal-edit-module-hours');
+}
+
+async function submitEditModuleHours() {
+  const btn = document.getElementById('emh-save');
+  const hours = parseFloat(document.getElementById('emh-hours').value);
+  if (!(hours > 0)) { toast('Enter a valid hours/day', 'error'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
-    const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/cancel-date', { date: date.trim(), reason: 'other', note: note.trim() });
-    toast(r.message || 'Day cancelled — remaining classes shifted forward', 'success');
-    await openBatchModalAPI(batchId);
+    const r = await api('PUT', '/batches/' + _emhState.batchId + '/modules/' + _emhState.moduleId + '/hours', { hours_per_day: hours });
+    toast(r.message || 'Module pace updated', 'success');
+    closeModal('modal-edit-module-hours');
+    await openBatchModalAPI(_emhState.batchId);
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+    if (typeof applySessionFilters === 'function') applySessionFilters().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Save Pace'; } }
 }
 
 // ===================================================
@@ -11749,7 +11908,23 @@ async function loadAttendance() {
 // ===================================================
 let _sessReqGen = 0; // incremented each time we start a new sessions fetch
 
-function renderSessionRows(sessions) {
+// Find the trainer-change log entry (if any) responsible for THIS row's current
+// trainer — matched by new_trainer_id so a badge never survives a later, different
+// handover — checked against both this session's own module and the whole-batch
+// bucket (transfer-sessions logs module_id=NULL since it moves every module at once).
+function findTrainerChangeFor(trainerChangeMap, s) {
+  const candidates = [].concat(trainerChangeMap[s.module_id] || [], trainerChangeMap['__batch__'] || []);
+  let best = null;
+  for (const t of candidates) {
+    if (String(t.new_trainer_id) !== String(s.trainer_id)) continue;
+    if (t.effective_from && s.date && t.effective_from > s.date) continue;
+    if (!best || (t.effective_from || '') >= (best.effective_from || '')) best = t;
+  }
+  return best;
+}
+
+function renderSessionRows(sessions, trainerChangeMap) {
+  trainerChangeMap = trainerChangeMap || {};
   const tbody = document.getElementById('sessions-tbody');
   if(!tbody) return;
   // "Today" in IST (UTC+5:30) — QR can only be generated on the session's date.
@@ -11768,6 +11943,16 @@ function renderSessionRows(sessions) {
       }
       const deleteBtn = s.status !== 'completed'
         ? '<button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5" onclick="deleteSessionAPI(' + s.id + ',' + (s.session_number||0) + ',\'' + (s.date||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\')">Delete</button>'
+        : '';
+      // A module-linked, unattended, still-scheduled class can be cancelled — the
+      // module's remaining classes shift forward one working day (cancel-date
+      // engine); flat/no-module sessions and already-attended ones stay out of scope.
+      const cancelBtn = (s.status === 'scheduled' && Number(s.attendance_total || 0) === 0 && s.module_id)
+        ? '<button class="btn btn-sm" title="Cancel this class day" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a" onclick="openCancelSessionDayModal(' + s.batch_id + ',' + s.module_id + ',\'' + (s.module_title||'').replace(/'/g,"\\'") + '\',\'' + (s.date||'') + '\')">🚫</button>'
+        : '';
+      const trainerChange = findTrainerChangeFor(trainerChangeMap, s);
+      const trainerChangedBadge = trainerChange
+        ? '<div style="font-size:10px;color:var(--gray-400)">↳ from ' + ((trainerChange.old_trainer_name || '—').replace(/</g,'&lt;')) + '</div>'
         : '';
       // QR is available only on the session's own date (IST). Past/future rows
       // stay clickable but show a popup explaining why QR isn't available yet.
@@ -11792,7 +11977,7 @@ function renderSessionRows(sessions) {
         const why = (s.suspended_reason || '').replace(/"/g,'&quot;');
         return '<tr style="opacity:.55"><td>' + (s.session_number||'--') + '</td><td style="text-decoration:line-through">' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td><span style="font-size:11px;color:#dc2626" title="' + why + '">' + (why || 'Suspended') + '</span></td><td>--</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td>--</td></tr>';
       }
-      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + deleteBtn + '</td></tr>';
+      return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + trainerChangedBadge + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + cancelBtn + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
 }
 
@@ -11938,7 +12123,21 @@ async function applySessionFilters() {
   try {
     const sessions = await api('GET', '/sessions' + (params.length ? '?' + params.join('&') : ''));
     if(myGen !== _sessReqGen) return; // a newer request superseded this one
-    renderSessionRows(sessions);
+    // The "↳ from [old trainer]" badge needs the trainer-change log, which is
+    // inherently batch-scoped — only fetched (and only rendered) when a single
+    // batch is selected, not across "All Batches".
+    let trainerChangeMap = {};
+    if (batchId) {
+      try {
+        const tcs = await api('GET', '/batches/' + batchId + '/trainer-changes');
+        if(myGen !== _sessReqGen) return;
+        for (const t of tcs) {
+          const key = t.module_id != null ? t.module_id : '__batch__';
+          (trainerChangeMap[key] = trainerChangeMap[key] || []).push(t);
+        }
+      } catch (e) { trainerChangeMap = {}; }
+    }
+    renderSessionRows(sessions, trainerChangeMap);
   } catch(e) {
     if(myGen !== _sessReqGen) return;
     toast('Sessions: ' + e.message, 'error');
