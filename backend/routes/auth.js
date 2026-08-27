@@ -142,7 +142,23 @@ router.get('/me', authenticate, async (req, res) => {
   for (const p of PERMS) {
     perms[p.key] = user.role === 'admin' ? true : !!(matrix[p.key] && matrix[p.key][user.role]);
   }
-  res.json({ ...user, perms });
+  // Is this user named as the owner of any enquiry form? An owner may open
+  // their own form read-only WITHOUT the view_forms tick (see the ownership
+  // block in routes/forms.js), so the sidebar needs to know to show them the
+  // Forms tab — perms.view_forms alone would hide it and leave them with a
+  // form they own and no way to reach it. Only asked when the tick is missing,
+  // and `forms` is a handful of rows.
+  let owns_forms = false;
+  if (!perms.view_forms) {
+    try {
+      const rows = await db.prepare('SELECT settings FROM forms').all();
+      owns_forms = rows.some(r => {
+        try { return Number(JSON.parse(r.settings || '{}').owner_id) === user.id; }
+        catch (e) { return false; }
+      });
+    } catch (e) { /* table missing on an old DB — no ownership, tab stays hidden */ }
+  }
+  res.json({ ...user, perms, owns_forms });
 });
 
 // ── Profile photo (self-service) ──────────────────────────────────────────────

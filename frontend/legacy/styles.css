@@ -485,6 +485,17 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
   gap: 16px; align-items: start;
 }
 .fb-palette, .fb-props { position: sticky; top: calc(var(--topbar-h) + 16px); padding: 14px; }
+/* Read-only builder. Building a form is CEO-only; everyone else who can reach a
+   form — including the user named as its owner in Form settings — opens it to
+   LOOK at it. The palette and the properties panel are the two editing surfaces,
+   so they are removed outright rather than greyed out: a 232px column that never
+   becomes usable is just a dead gutter, and the canvas reads better at full
+   width. Field tools (move/duplicate/delete) go with them. */
+.fb-grid.fb-readonly { grid-template-columns: minmax(0, 1fr); }
+.fb-grid.fb-readonly .fb-palette,
+.fb-grid.fb-readonly .fb-props,
+.fb-grid.fb-readonly .fb-field-tools { display: none; }
+.fb-grid.fb-readonly .fb-field { cursor: default; }
 .fb-canvas { padding: 26px 28px; min-height: 420px; }
 .fb-side-title {
   font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
