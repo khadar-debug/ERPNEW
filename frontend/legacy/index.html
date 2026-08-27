@@ -676,6 +676,13 @@
 <!-- ========== PAGE: CERTIFICATES ========== -->
 <div id="page-certificates" class="page">
   <div class="section-hdr"><h2>Certificates</h2></div>
+  <div class="search-bar">
+    <!-- Options are filled from the loaded rows in loadCertificates(); filtering also
+         re-scopes the KPI cards so the numbers describe the chosen batch. -->
+    <select class="form-control" id="cert-batch-filter" style="width:220px" onchange="filterCertRows()">
+      <option value="">All Batches</option>
+    </select>
+  </div>
   <div class="kpi-row kpi-4">
     <div class="kpi-card success"><div class="kpi-label">Eligible Now</div><div class="kpi-value">2</div><div class="kpi-sub">Ready to issue</div></div>
     <div class="kpi-card primary"><div class="kpi-label">Issued This Month</div><div class="kpi-value">4</div><div class="kpi-sub">Jun 2026</div></div>
@@ -1765,6 +1772,12 @@
   <div class="section-hdr">
     <h2>📅 Batch Schedule</h2>
     <div style="display:flex;gap:8px;align-items:center">
+      <!-- Pick a date to see what actually ran that day (from the sessions record);
+           leave it empty for the live view of current batch slots. -->
+      <button class="btn btn-outline btn-sm" onclick="tsShiftDate(-1)" title="Previous day" style="padding:6px 10px">‹</button>
+      <input type="date" id="ts-date" class="form-control" style="width:150px" onchange="onTSDateChange()" title="Show the schedule as it was on this date">
+      <button class="btn btn-outline btn-sm" onclick="tsShiftDate(1)" title="Next day" style="padding:6px 10px">›</button>
+      <button class="btn btn-outline btn-sm" id="ts-live-btn" onclick="tsClearDate()" title="Back to the live view of current batch slots" style="white-space:nowrap">Live</button>
       <select id="ts-centre-filter" class="form-control" style="width:200px" onchange="renderBatchScheduleTS()">
         <option value="">All Centres</option>
       </select>
@@ -14702,7 +14715,10 @@ async function loadCertificates() {
       const certNum = s.cert_number || '--';
 
       const attClick = 'openAttendanceBreakdown(' + s.id + ',' + (s.batch_id||0) + ',\'' + s.name.replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\')';
-      return '<tr id="cert-api-' + s.id + '-' + (s.batch_id||0) + '">' +
+      return '<tr id="cert-api-' + s.id + '-' + (s.batch_id||0) + '"'
+        + ' data-batch="' + (s.batch_name||'').replace(/"/g,'&quot;') + '"'
+        + ' data-status="' + (s.cert_status||'') + '"'
+        + ' data-issued="' + (s.issued_date||'') + '">' +
         '<td><strong>' + s.name + '</strong></td>' +
         '<td>' + (s.batch_name||'--') + '</td>' +
         '<td>' + (s.course_name||'--') + '</td>' +
@@ -14716,9 +14732,44 @@ async function loadCertificates() {
         '<td>' + action + '</td>' +
         '</tr>';
     }).join('');
+    // Batch filter options come from the rows themselves, so the list always matches
+    // what's on screen. The current selection survives a reload of the page data.
+    const bf = document.getElementById('cert-batch-filter');
+    if (bf) {
+      const prev = bf.value;
+      const names = [...new Set(students.map(s => s.batch_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      bf.innerHTML = '<option value="">All Batches</option>'
+        + names.map(n => '<option value="' + n.replace(/"/g, '&quot;') + '">' + n + '</option>').join('');
+      if (names.includes(prev)) bf.value = prev;
+      filterCertRows();
+    }
     // Wire up dynamically rendered cert buttons via event delegation (once only)
     loadCertificatesBindButtons();
   } catch(e) { toast('Certificates: ' + e.message, 'error'); }
+}
+
+// Batch filter for the certificates table. Hides non-matching rows and re-scopes the
+// four KPI cards to the visible set, so "Eligible Now" etc. read batch-wise when a
+// batch is chosen and revert to the full totals on "All Batches".
+function filterCertRows() {
+  const sel = (document.getElementById('cert-batch-filter') || {}).value || '';
+  const rows = document.querySelectorAll('#page-certificates tbody tr[data-batch]');
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  let elig = 0, issued = 0, issuedMonth = 0, pending = 0;
+  rows.forEach(r => {
+    const show = !sel || r.getAttribute('data-batch') === sel;
+    r.style.display = show ? '' : 'none';
+    if (!show) return;
+    const st = r.getAttribute('data-status') || '';
+    if (st === 'eligible') elig++;
+    else if (st === 'issued') { issued++; if ((r.getAttribute('data-issued') || '').startsWith(thisMonth)) issuedMonth++; }
+    else pending++;
+  });
+  const kpis = document.querySelectorAll('#page-certificates .kpi-row .kpi-card');
+  if (kpis[0]) kpis[0].querySelector('.kpi-value').textContent = elig;
+  if (kpis[1]) kpis[1].querySelector('.kpi-value').textContent = issuedMonth;
+  if (kpis[2]) kpis[2].querySelector('.kpi-value').textContent = pending;
+  if (kpis[3]) kpis[3].querySelector('.kpi-value').textContent = issued;
 }
 
 function loadCertificatesBindButtons() {
@@ -24022,11 +24073,58 @@ async function loadTrainerSchedule(){
   }
 }
 
+// ── Date view for the Batch Schedule grid ────────────────────────────────────
+// The live grid shows current batch time-slots; picking a date swaps the data
+// source to the sessions table for that day — the permanent record — so any past
+// (or future) day renders exactly as it was scheduled/taught.
+var _tsDateSessions=null; // sessions of the picked date; null = live slot view
+
+async function onTSDateChange(){
+  var d=(document.getElementById('ts-date')||{}).value||'';
+  if(!d){_tsDateSessions=null;renderBatchScheduleTS();return;}
+  try{_tsDateSessions=await api('GET','/sessions?date='+d);}
+  catch(e){_tsDateSessions=[];toast('Could not load sessions for '+d+': '+e.message,'error');}
+  renderBatchScheduleTS();
+}
+
+function tsShiftDate(days){
+  var el=document.getElementById('ts-date'); if(!el) return;
+  var base=el.value?new Date(el.value+'T00:00:00'):new Date();
+  base.setDate(base.getDate()+days);
+  el.value=base.getFullYear()+'-'+String(base.getMonth()+1).padStart(2,'0')+'-'+String(base.getDate()).padStart(2,'0');
+  onTSDateChange();
+}
+
+function tsClearDate(){
+  var el=document.getElementById('ts-date'); if(el) el.value='';
+  onTSDateChange();
+}
+
 function renderBatchScheduleTS(){
   var grid=document.getElementById('ts-batch-schedule-grid'); if(!grid||!_tsData) return;
   var centreFilter=(document.getElementById('ts-centre-filter')||{}).value||'';
+  var dateVal=(document.getElementById('ts-date')||{}).value||'';
+  // In date view every trainer's blocks come from that day's sessions instead of
+  // the batches' standing time-slots. Suspended/cancelled ones are kept — the point
+  // of looking back at a date is seeing what happened, including what didn't run.
+  var byTrainer=null;
+  if(dateVal&&_tsDateSessions){
+    byTrainer={};
+    _tsDateSessions.forEach(function(s){
+      if(!s.trainer_id||!s.start_time||!s.end_time) return;
+      var key=String(s.trainer_id);
+      (byTrainer[key]=byTrainer[key]||[]).push({
+        id:s.batch_id, name:s.batch_name||('Batch '+s.batch_id),
+        course_name:s.module_title||s.display_topic||'',
+        time_slot:String(s.start_time).slice(0,5)+'-'+String(s.end_time).slice(0,5),
+        status:s.status||''
+      });
+    });
+  }
+  var tsBlocksFor=function(t){return byTrainer?(byTrainer[String(t.trainer_id)]||[]):(t.batches||[]);};
   var hint=document.getElementById('ts-bs-filter-hint');
-  if(hint) hint.textContent=centreFilter?'Filtered: '+centreFilter:'';
+  if(hint) hint.textContent=(dateVal?'Showing sessions on '+dateVal+(byTrainer&&!Object.keys(byTrainer).length?' — no sessions that day':''):'')
+    +(centreFilter?(dateVal?' · ':'')+'Filtered: '+centreFilter:'');
   var trainers=_tsData.filter(function(t){
     return !centreFilter||(t.center_name||'').includes(centreFilter)||
            (t.batches||[]).some(function(b){return (b.center_name||'').includes(centreFilter);});
@@ -24037,7 +24135,7 @@ function renderBatchScheduleTS(){
 
   // Find hour range across all batches
   var minH=7,maxH=21;
-  trainers.forEach(function(t){(t.batches||[]).forEach(function(b){
+  trainers.forEach(function(t){tsBlocksFor(t).forEach(function(b){
     if(!b.time_slot) return;
     var p=b.time_slot.split('-'); if(p.length<2) return;
     var s=toH(p[0]),e=toH(p[1]);
@@ -24057,7 +24155,7 @@ function renderBatchScheduleTS(){
     {bg:'#e0f2fe',br:'#7dd3fc',tx:'#075985'},
   ];
   var bColor={},ci=0;
-  trainers.forEach(function(t){(t.batches||[]).forEach(function(b){
+  trainers.forEach(function(t){tsBlocksFor(t).forEach(function(b){
     if(b.id&&!bColor[b.id]){bColor[b.id]=COLORS[ci%COLORS.length];ci++;}
   });});
 
@@ -24093,7 +24191,7 @@ function renderBatchScheduleTS(){
       while(i<hours.length){
         var hh=hours[i];
         var batch=null;
-        (t.batches||[]).forEach(function(b){
+        tsBlocksFor(t).forEach(function(b){
           if(!b.time_slot) return;
           var p=b.time_slot.split('-'); if(p.length<2) return;
           if(toH(p[0])===hh) batch=b;
@@ -24102,10 +24200,18 @@ function renderBatchScheduleTS(){
           var p=batch.time_slot.split('-');
           var span=Math.min(Math.max(1,toH(p[1])-hh), hours.length-i);
           var cl=bColor[batch.id]||COLORS[0];
-          html+='<td data-type="occupied" class="ts-bs-cell" colspan="'+span+'" style="padding:6px 8px;border:1px solid '+cl.br+';background:'+cl.bg+';text-align:center;cursor:default" title="'+batch.name+'">'
-            +'<div style="font-size:11px;font-weight:700;color:'+cl.tx+'">'+( batch.name||'').substring(0,14)+'</div>'
-            +'<div style="font-size:9px;color:'+cl.tx+';opacity:0.8">'+( batch.course_name||'')+'</div>'
-            +'<div style="font-size:9px;color:'+cl.tx+';opacity:0.7">'+batch.time_slot+'</div>'
+          // Date view carries the session's outcome: not-run sessions grey out so a
+          // look back at a day distinguishes taught from suspended/cancelled.
+          var notRun=dateVal&&(batch.status==='suspended'||batch.status==='cancelled');
+          var statusLine=dateVal&&batch.status
+            ?'<div style="font-size:9px;font-weight:700;color:'+(notRun?'#991b1b':(batch.status==='completed'?'#166534':cl.tx))+'">'
+              +(batch.status==='completed'?'✓ completed':batch.status)+'</div>'
+            :'';
+          html+='<td data-type="occupied" class="ts-bs-cell" colspan="'+span+'" style="padding:6px 8px;border:1px solid '+(notRun?'#e5e7eb':cl.br)+';background:'+(notRun?'#f3f4f6':cl.bg)+';text-align:center;cursor:default'+(notRun?';opacity:0.7':'')+'" title="'+batch.name+(dateVal&&batch.status?' — '+batch.status:'')+'">'
+            +'<div style="font-size:11px;font-weight:700;color:'+(notRun?'#6b7280':cl.tx)+(notRun?';text-decoration:line-through':'')+'">'+( batch.name||'').substring(0,14)+'</div>'
+            +'<div style="font-size:9px;color:'+(notRun?'#9ca3af':cl.tx)+';opacity:0.8">'+( batch.course_name||'')+'</div>'
+            +'<div style="font-size:9px;color:'+(notRun?'#9ca3af':cl.tx)+';opacity:0.7">'+batch.time_slot+'</div>'
+            +statusLine
             +'</td>';
           i+=span;
         } else {
