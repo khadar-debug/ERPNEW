@@ -9,6 +9,7 @@ const { inClause } = require('../middleware/trainer-scope');
 const { resolveCode } = require('../codegen');
 const { getRoleSettings, createApprovalRequest } = require('../middleware/role-settings');
 const { todayIST } = require('../lib/ist');
+const notify = require('../notifications');
 const router = express.Router();
 
 // days_per_week -> which JS getDay() weekdays a batch runs on
@@ -499,6 +500,12 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
       throw e;
     }
 
+    if (newEndDate !== oldEndDate) {
+      notify.notifyBatchWide(batchId, notify.notifyBatchEndDateChanged, {
+        batchName: batch.name, oldEndDate, newEndDate,
+      }).catch(() => {});
+    }
+
     res.json({
       message: `"${mod.title}" added — ${created} class${created !== 1 ? 'es' : ''} scheduled from ${days[0]} to ${lastDay}.`,
       module_id: moduleId, module_title: mod.title, sessions_created: created,
@@ -605,6 +612,10 @@ router.post('/:id/modules/:moduleId/complete', requirePerm('manage_batches'), as
       await db.exec('COMMIT');
     } catch (e) { await db.exec('ROLLBACK'); throw e; }
 
+    if (mod) {
+      notify.notifyBatchWide(batchId, notify.notifyModuleCompleted, { batchName: batch.name, moduleTitle: mod.title }).catch(() => {});
+    }
+
     res.json({
       message: `"${mod ? mod.title : 'Module'}" marked complete — ${cancelled} remaining class${cancelled !== 1 ? 'es' : ''} cancelled.`
         + (freedSlot ? ` Slot ${freedSlot} is now free.` : ''),
@@ -643,10 +654,11 @@ router.post('/:id/modules/:moduleId/cancel-date', requirePerm('manage_batches'),
     if (Number(attended.c) > 0) return res.status(409).json({ error: 'Attendance is already recorded for this class — a taught day cannot be cancelled.' });
 
     const { suspendAndShift } = require('./sessions');
+    const notifyStudents = req.body.notify !== false;
     let result;
     await db.exec('BEGIN');
     try {
-      result = await suspendAndShift(batch, toSuspend, reason, new Set([date]), cancelType);
+      result = await suspendAndShift(batch, toSuspend, reason, new Set([date]), cancelType, { notify: notifyStudents });
       // Module planned end follows its real (live) schedule.
       if (bm) {
         const mx = await db.prepare(`SELECT MAX(date) d FROM sessions WHERE batch_id=? AND module_id=? AND status NOT IN ('suspended','cancelled')`).get(batchId, moduleId);
@@ -662,6 +674,138 @@ router.post('/:id/modules/:moduleId/cancel-date', requirePerm('manage_batches'),
       cancelled_date: date,
       sessions_shifted: result.moved,
       module_end_date_new: newBm ? newBm.end_date : null,
+      batch_end_date_new: newBatch ? newBatch.end_date : null,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /:id/modules/:moduleId/hours — change an existing module's daily pace.
+// Attended classes are the record of what was already taught and are never
+// touched; only this module's not-yet-attended scheduled classes are re-walked
+// at the new hours/day, using the same free-working-day logic as adding a module.
+// Body: { hours_per_day: number }
+router.put('/:id/modules/:moduleId/hours', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const batchId = parseInt(req.params.id);
+    const moduleId = parseInt(req.params.moduleId);
+    const newHoursPerDay = Number(req.body.hours_per_day);
+    if (!(newHoursPerDay > 0)) return res.status(400).json({ error: 'hours_per_day must be a positive number.' });
+
+    const batch = await db.prepare('SELECT * FROM batches WHERE id=?').get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    const bm = await db.prepare('SELECT * FROM batch_modules WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+    if (!bm) return res.status(400).json({ error: 'This batch is not scoped to specific modules, so a single module\'s pace cannot be edited on it.' });
+    if (bm.status === 'completed') return res.status(409).json({ error: 'This module is marked complete — its schedule can no longer change.' });
+    const mod = await db.prepare('SELECT id, title, no_of_sessions, hours_per_session FROM syllabus_modules WHERE id=?').get(moduleId);
+    if (!mod) return res.status(404).json({ error: 'Module not found' });
+
+    const attended = await db.prepare(`SELECT COUNT(*) c, MAX(date) d FROM sessions
+      WHERE batch_id=? AND module_id=? AND id IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL)`)
+      .get(batchId, moduleId);
+    const attendedCount = Number(attended.c) || 0;
+
+    const topics = (await db.prepare('SELECT title FROM syllabus_topics WHERE module_id=? ORDER BY topic_number, id').all(moduleId)).map(t => t.title);
+    const contentHours = (Number(mod.no_of_sessions) || topics.length || 1) * (Number(mod.hours_per_session) || 1);
+    const newNeededDays = Math.max(1, Math.ceil(contentHours / newHoursPerDay));
+    if (newNeededDays <= attendedCount) {
+      return res.status(400).json({ error: `At ${newHoursPerDay}h/day this module needs only ${newNeededDays} day(s), but ${attendedCount} have already been taught. Pick a higher hours/day.` });
+    }
+    const remainingDaysNeeded = newNeededDays - attendedCount;
+
+    // Preserve this module's existing trainer/room/mode; only the slot's end time
+    // moves (always start + hours, never entered manually).
+    const assignment = await db.prepare('SELECT * FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+    const slotStart = assignment && assignment.time_slot ? assignment.time_slot.split('-')[0] : null;
+    let newTimeSlot = null;
+    if (slotStart) {
+      const [sh, sm] = slotStart.split(':').map(Number);
+      const endMins = sh * 60 + sm + Math.round(newHoursPerDay * 60);
+      if (endMins > 24 * 60) {
+        return res.status(400).json({ error: `${newHoursPerDay}h/day from ${slotStart} would run past midnight — pick a lower hours/day or an earlier start.` });
+      }
+      const eh = Math.floor(endMins / 60), em = endMins % 60;
+      newTimeSlot = `${slotStart}-${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+    }
+    const [newSt, newEt] = newTimeSlot ? newTimeSlot.split('-') : [null, null];
+
+    // Anchor: the day after the last attended class, or (nothing attended yet)
+    // this module's own planned start — never before today.
+    const today = todayIST();
+    let floor;
+    if (attendedCount > 0 && attended.d) {
+      const d = new Date(attended.d + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1);
+      floor = d.toISOString().slice(0, 10);
+    } else {
+      floor = (bm.start_date && bm.start_date > today) ? bm.start_date : today;
+    }
+
+    const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
+    const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
+    const holidays = await holidaysForBatch(batch);
+    const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+    // Everything else already on the calendar (this module's own not-yet-attended
+    // sessions are about to be deleted and re-walked, so they must not count as
+    // "busy" against themselves).
+    const busy = await db.prepare("SELECT date, module_id, start_time, end_time FROM sessions WHERE batch_id=? AND status<>'suspended' AND NOT (module_id=? AND id NOT IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL))")
+      .all(batchId, moduleId);
+    const byDate = {};
+    for (const s of busy) {
+      const slot = (s.start_time && s.end_time) ? (s.start_time.slice(0, 5) + '-' + s.end_time.slice(0, 5)) : null;
+      (byDate[s.date] = byDate[s.date] || []).push({ moduleId: s.module_id, slot });
+    }
+
+    const days = [];
+    {
+      const d = new Date(floor + 'T00:00:00Z');
+      for (let guard = 0; guard < 730 && days.length < remainingDaysNeeded; guard++, d.setUTCDate(d.getUTCDate() + 1)) {
+        const ds = d.toISOString().slice(0, 10);
+        if (!targetDows.includes(d.getUTCDay())) continue;
+        if (holidays.includes(ds)) continue;
+        const onThatDay = byDate[ds] || [];
+        if (newTimeSlot && onThatDay.some(x => x.slot && slotsOverlap(x.slot, newTimeSlot) && x.slot !== newTimeSlot)) continue;
+        if (newTimeSlot && onThatDay.some(x => x.slot === newTimeSlot)) continue;
+        if (new Set(onThatDay.map(x => x.moduleId)).size >= cap) continue;
+        days.push(ds);
+      }
+    }
+    if (!days.length) return res.status(400).json({ error: 'No free working day was found for the remaining classes from ' + floor + ' onwards. Free up its time slot or try a different pace.' });
+
+    let regenerated = 0;
+    await db.exec('BEGIN');
+    try {
+      await db.prepare(`DELETE FROM sessions WHERE batch_id=? AND module_id=? AND status='scheduled'
+        AND id NOT IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL)`).run(batchId, moduleId);
+
+      const maxNo = (await db.prepare('SELECT COALESCE(MAX(session_number), 0) AS n FROM sessions WHERE batch_id=?').get(batchId)).n;
+      const room = assignment ? assignment.room : batch.room;
+      const trainerId = assignment ? assignment.trainer_id : null;
+      const insert = db.prepare('INSERT INTO sessions (batch_id, session_number, date, status, trainer_id, module_id, batch_module_id, planned_topic, start_time, end_time, room) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+      for (let i = 0; i < days.length; i++) {
+        const dayIdx = attendedCount + i;
+        await insert.run(batchId, Number(maxNo) + i + 1, days[i], 'scheduled', trainerId, moduleId, bm.id,
+          topicsForTeachingDay(topics, dayIdx, newNeededDays), newSt, newEt, room);
+        regenerated++;
+      }
+      if (newTimeSlot && assignment) {
+        await db.prepare('UPDATE batch_module_trainers SET time_slot=? WHERE batch_id=? AND module_id=?').run(newTimeSlot, batchId, moduleId);
+      }
+
+      const { renumberLiveSessions } = require('./sessions');
+      const liveCount = await renumberLiveSessions(batchId);
+
+      const moduleEnd = days[days.length - 1];
+      await db.prepare('UPDATE batch_modules SET end_date=? WHERE id=?').run(moduleEnd, bm.id);
+      const maxDate = (await db.prepare(`SELECT MAX(date) d FROM sessions WHERE batch_id=? AND status NOT IN ('suspended','cancelled')`).get(batchId)).d;
+      await db.prepare('UPDATE batches SET total_sessions=?, end_date=? WHERE id=?').run(liveCount, maxDate || batch.end_date, batchId);
+
+      await db.exec('COMMIT');
+    } catch (e) { await db.exec('ROLLBACK'); throw e; }
+
+    const newBatch = await db.prepare('SELECT end_date FROM batches WHERE id=?').get(batchId);
+    res.json({
+      message: `"${mod.title}" re-paced to ${newHoursPerDay}h/day — ${attendedCount} day(s) already taught, ${regenerated} remaining day(s) rescheduled.`,
+      sessions_regenerated: regenerated,
+      module_end_date_new: (await db.prepare('SELECT end_date FROM batch_modules WHERE id=?').get(bm.id)).end_date,
       batch_end_date_new: newBatch ? newBatch.end_date : null,
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -795,6 +939,7 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
     for (const r of oldRows) oldTrainerByModule[r.module_id] = r.trainer_id;
 
     let sessionsMoved = 0;
+    const trainerChangeNotifications = [];
     await db.exec('BEGIN');
     try {
       await db.prepare('DELETE FROM batch_module_trainers WHERE batch_id=?').run(req.params.id);
@@ -804,20 +949,46 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
         await db.prepare('UPDATE batches SET schedule_mode=? WHERE id=?').run(req.body.schedule_mode, req.params.id);
       }
       // Mid-batch faculty change: when a module's trainer was replaced, move only
-      // that module's NOT-YET-CONDUCTED (status='scheduled') sessions from the old
-      // trainer to the new one. Completed sessions keep the trainer who taught
-      // them, and sessions manually given to a substitute are left alone.
+      // that module's NOT-YET-CONDUCTED sessions from the old trainer to the new
+      // one. A session can still be status='scheduled' after attendance has been
+      // recorded on it (completion is always a separate explicit action — see
+      // transfer-sessions below), so status alone is not a safe guard: exclude
+      // any session with an attendance row the same way transfer-sessions does.
+      // Sessions manually given to a substitute are left alone.
+      const ATTENDANCE_GUARD = "AND id NOT IN (SELECT DISTINCT session_id FROM attendance WHERE session_id IS NOT NULL)";
       for (const row of flatRows) {
         const oldT = oldTrainerByModule[row.module_id];
         if (oldT && Number(oldT) !== Number(row.trainer_id)) {
-          const r = await db.prepare("UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id=?")
+          const r = await db.prepare(`UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id=? ${ATTENDANCE_GUARD}`)
             .run(row.trainer_id, req.params.id, row.module_id, oldT);
-          sessionsMoved += (r && r.changes) || 0;
+          const moved = (r && r.changes) || 0;
+          sessionsMoved += moved;
+          // Audit trail: mirrors transfer-sessions' trainer_change_log entry, but
+          // scoped to this one module (module_id set) rather than the whole batch.
+          if (moved > 0) {
+            try {
+              const [oldTr, newTr] = await Promise.all([
+                db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(oldT),
+                db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(row.trainer_id),
+              ]);
+              const eff = await db.prepare("SELECT MIN(date) d FROM sessions WHERE batch_id=? AND module_id=? AND trainer_id=? AND status='scheduled'")
+                .get(req.params.id, row.module_id, row.trainer_id);
+              await db.prepare(`INSERT INTO trainer_change_log
+                (batch_id, module_id, old_trainer_id, old_trainer_name, new_trainer_id, new_trainer_name, effective_from, sessions_moved, reason, changed_by, changed_by_name)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+                .run(req.params.id, row.module_id, oldT, oldTr ? oldTr.name : null, row.trainer_id, newTr ? newTr.name : null,
+                  eff && eff.d ? eff.d : null, moved, 'Module-trainer reassignment', req.user.id, req.user.name || null);
+              const mod = await db.prepare('SELECT title FROM syllabus_modules WHERE id=?').get(row.module_id);
+              trainerChangeNotifications.push({ moduleTitle: mod ? mod.title : null, newTrainerName: newTr ? newTr.name : null, effectiveFrom: eff && eff.d ? eff.d : null });
+            } catch (e) { /* the reassignment already succeeded — never fail it over audit logging */ }
+          }
         }
         // A module that previously had NO trainer leaves its sessions unassigned
         // (trainer_id NULL). Now that it has one, that trainer claims those
         // orphaned upcoming sessions so they stop showing without a trainer.
-        const r2 = await db.prepare("UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id IS NULL")
+        // (An unassigned session cannot have attendance recorded against it, so
+        // the attendance guard is not needed here — kept for defense-in-depth.)
+        const r2 = await db.prepare(`UPDATE sessions SET trainer_id=? WHERE batch_id=? AND module_id=? AND status='scheduled' AND trainer_id IS NULL ${ATTENDANCE_GUARD}`)
           .run(row.trainer_id, req.params.id, row.module_id);
         sessionsMoved += (r2 && r2.changes) || 0;
       }
@@ -825,6 +996,13 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
     } catch (e) {
       await db.exec('ROLLBACK');
       throw e;
+    }
+
+    if (trainerChangeNotifications.length) {
+      const batchName = (await db.prepare('SELECT name FROM batches WHERE id=?').get(req.params.id) || {}).name;
+      for (const tc of trainerChangeNotifications) {
+        notify.notifyBatchWide(req.params.id, notify.notifyTrainerChanged, { batchName, ...tc }).catch(() => {});
+      }
     }
 
     res.json({ message: 'Module-trainer assignments saved', count: flatRows.length, sessions_moved: sessionsMoved });
@@ -873,6 +1051,9 @@ router.post('/:id/transfer-sessions', requirePerm('manage_batches'), async (req,
           req.params.id, oldT ? oldT.id : null, oldT ? oldT.name : (from_trainer_id === 'none' ? '(unassigned)' : null),
           to_trainer_id, t.name || null, eff && eff.d ? eff.d : null, n,
           (req.body && req.body.reason || '').trim() || null, req.user.id, req.user.name || null);
+        notify.notifyBatchWide(req.params.id, notify.notifyTrainerChanged, {
+          batchName: batch.name, newTrainerName: t.name, effectiveFrom: eff && eff.d ? eff.d : null,
+        }).catch(() => {});
       } catch (e) { /* the transfer itself succeeded — never fail it over logging */ }
     }
     res.json({ transferred: n, trainer_name: t.name || ('trainer #' + to_trainer_id),

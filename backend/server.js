@@ -93,6 +93,7 @@ app.use('/api/sessions',     require('./routes/sessions'));
 app.use('/api/attendance',   require('./routes/attendance'));
 app.use('/api/fees',         require('./routes/fees'));
 app.use('/api/leaves',       require('./routes/leaves'));
+app.use('/api/holidays',     require('./routes/holidays'));
 app.use('/api/assessments',  require('./routes/assessments'));
 app.use('/api/certificates', require('./routes/certificates'));
 app.use('/api/enquiry',      require('./routes/enquiry')); // public website enquiry form (no auth)
@@ -110,76 +111,6 @@ app.use('/api/tickets',      require('./routes/tickets'));
 app.use('/api/external-tickets', require('./routes/external-tickets')); // public API-key submit + admin view/email
 app.use('/api/email-templates', require('./routes/email-templates'));
 app.use('/api/sent-emails',  require('./routes/sent-emails')); // admin "Sent Mails" log (admin-only, enforced in the router)
-
-// ── HOLIDAYS ─────────────────────────────────────────────────────────────────
-(function() {
-  const { authenticate, requireRole } = require('./middleware/auth');
-  const hRouter = express.Router();
-  hRouter.use(authenticate);
-  const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-
-  hRouter.get('/', async (req, res) => {
-    try {
-      const year = parseInt(req.query.year) || new Date().getFullYear();
-      const state = req.query.state || null;
-      const rows = state
-        ? await db.prepare('SELECT * FROM holidays WHERE year=? AND state=? ORDER BY date').all(year, state)
-        : await db.prepare('SELECT * FROM holidays WHERE year=? ORDER BY state, date').all(year);
-      res.json(rows.map(h => ({ ...h, day: DAYS[new Date(h.date + 'T00:00:00').getDay()] })));
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  hRouter.get('/dates', async (req, res) => {
-    try {
-      const year = parseInt(req.query.year) || new Date().getFullYear();
-      const state = req.query.state || null;
-      const rows = state
-        ? await db.prepare('SELECT date FROM holidays WHERE year=? AND state=?').all(year, state)
-        : await db.prepare('SELECT date FROM holidays WHERE year=?').all(year);
-      res.json(rows.map(r => r.date));
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  hRouter.get('/years', async (req, res) => {
-    try {
-      res.json((await db.prepare('SELECT DISTINCT year FROM holidays ORDER BY year DESC').all()).map(r => r.year));
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  hRouter.post('/', requireRole('admin', 'coordinator'), async (req, res) => {
-    try {
-      const { name, date, state } = req.body;
-      if (!name || !date) return res.status(400).json({ error: 'name and date are required' });
-      if (!state || !state.trim()) return res.status(400).json({ error: 'state is required' });
-      const year = parseInt(date.slice(0, 4));
-      const r = await db.prepare('INSERT INTO holidays (name,date,year,state) VALUES (?,?,?,?)').run(name.trim(), date, year, state.trim());
-      res.status(201).json({ id: r.lastInsertRowid, message: 'Holiday added' });
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  hRouter.put('/:id', requireRole('admin', 'coordinator'), async (req, res) => {
-    try {
-      const { name, date, state } = req.body;
-      const year = date ? parseInt(date.slice(0, 4)) : null;
-      const stateVal = (state && state.trim()) ? state.trim() : null;
-      const r = await db.prepare('UPDATE holidays SET name=COALESCE(?,name), date=COALESCE(?,date), year=COALESCE(?,year), state=COALESCE(?,state) WHERE id=?')
-        .run(name||null, date||null, year, stateVal, req.params.id);
-      if (r.changes === 0) return res.status(404).json({ error: 'Holiday not found' });
-      res.json({ message: 'Holiday updated' });
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  hRouter.delete('/:id', requireRole('admin'), async (req, res) => {
-    try {
-      const r = await db.prepare('DELETE FROM holidays WHERE id=?').run(req.params.id);
-      if (r.changes === 0) return res.status(404).json({ error: 'Holiday not found' });
-      res.json({ message: 'Holiday deleted' });
-    } catch(e) { res.status(500).json({ error: e.message }); }
-  });
-
-  app.use('/api/holidays', hRouter);
-})();
-// ── END HOLIDAYS ─────────────────────────────────────────────────────────────
 
 // ── Static roots ─────────────────────────────────────────────────────────────
 // The frontend lives outside backend/, so every static path is resolved from
