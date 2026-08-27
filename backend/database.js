@@ -673,6 +673,11 @@ async function initDb() {
     "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS start_date TEXT",
     "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS end_date TEXT",
     "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS sequence_order INTEGER DEFAULT 0",
+    // Admin-chosen earliest start for a module, set on the New Batch form. Kept apart
+    // from start_date (the planned/actual date derived from real sessions) so the
+    // post-generation date sync never erases the admin's intent — regenerating the
+    // schedule keeps honouring the same override.
+    "ALTER TABLE batch_modules ADD COLUMN IF NOT EXISTS start_date_override TEXT",
     `UPDATE batch_modules bm SET batch_module_uid = sub.uid FROM (
        SELECT bm2.id, b.name || '-M' || ROW_NUMBER() OVER (PARTITION BY bm2.batch_id ORDER BY bm2.id) AS uid
        FROM batch_modules bm2 JOIN batches b ON b.id = bm2.batch_id
