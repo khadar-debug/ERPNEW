@@ -1506,6 +1506,16 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
     const overrideByModule = {};
     for (const o of overrides) overrideByModule[o.module_id] = o;
 
+    // Modules are scheduled only when they are ready — i.e. the admin has assigned a
+    // trainer to them. When the batch has per-module trainer assignments, any covered
+    // module WITHOUT one stays out of the schedule entirely (it keeps null dates and
+    // shows in the Not Yet Scheduled list, to be added later via "+ Schedule Now").
+    // Previously every covered module was auto-queued after the assigned ones, at the
+    // full batch window, with no trainer — phantom classes nobody planned.
+    // A batch with no assignments at all (flat Mode B / legacy) keeps the old
+    // behaviour: everything covered is scheduled with the batch-level defaults.
+    const readyModules = overrides.length ? modules.filter(m => overrideByModule[m.id]) : modules;
+
     // Admin-chosen "start no earlier than" dates from the New Batch form. Both modes
     // honour them: parallel keeps the module out of a lane until its date, sequential
     // leaves gap days before it. Stored apart from batch_modules.start_date so the
@@ -1558,7 +1568,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       return slice.join(' | ');
     };
 
-    if (scheduleMode === 'parallel' && modules.length > 0) {
+    if (scheduleMode === 'parallel' && readyModules.length > 0) {
       // Parallel: every assigned module runs each working day in its own time slot, so a
       // day can have several sessions (one per module). Each module's day count comes from
       // its own content hours divided by its daily slot hours — NOT from splitting the
@@ -1574,10 +1584,10 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       };
       // How many modules may run side by side. Unset means the old behaviour — every
       // covered module at once — which needs one free slot per module.
-      const groupSize = Math.max(2, Number(batch.parallel_group_size) || modules.length);
-      const concurrency = Math.min(groupSize, modules.length);
+      const groupSize = Math.max(2, Number(batch.parallel_group_size) || readyModules.length);
+      const concurrency = Math.min(groupSize, readyModules.length);
 
-      const tracks = modules.map(m => {
+      const tracks = readyModules.map(m => {
         const o = overrideByModule[m.id];
         // With a concurrency cap the batch's daily hours are shared between the modules
         // running *at the same time*, not between every module it covers.
@@ -1639,7 +1649,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
           if (created >= 600) break outer;
         }
       }
-    } else if (modules.some(m => startOverrides[m.id])) {
+    } else if (readyModules.some(m => startOverrides[m.id])) {
       // Sequential with admin-set module start dates: the proportional topic split
       // below has no notion of "module X begins on date D", so this path chains the
       // modules day-exactly instead — each module gets ceil(content hours ÷ hours/day)
@@ -1650,7 +1660,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       let sn = 1, idx = 0;
       const shortChanged = [];
       outerSeq:
-      for (const m of modules) {
+      for (const m of readyModules) {
         const content = (Number(m.no_of_sessions) || m.topics.length || 1) * (Number(m.hours_per_session) || 1);
         const days = Math.max(1, Math.ceil(content / hpd));
         const nb = startOverrides[m.id];
@@ -1675,7 +1685,7 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
       // syllabus order; each session carries its module's own slot and trainer.
       const count = Math.min(totalSessions || workingDays.length, workingDays.length, 600);
       const topicRows = []; // { title, module_id }
-      for (const m of modules) for (const t of m.topics) topicRows.push({ title: t, module_id: m.id });
+      for (const m of readyModules) for (const t of m.topics) topicRows.push({ title: t, module_id: m.id });
       const T = topicRows.length;
       for (let i = 0; i < count; i++) {
         let slice = [], contd = false;

@@ -10,7 +10,11 @@ router.use(authenticate);
 
 router.get('/', async (req, res) => {
   try {
-    await sweepNoShows();
+    // Auto-suspend sweep disabled (2026-08-28, Khadar): past sessions with no
+    // attendance logged were being suspended and shifted automatically, which is
+    // wrong — a trainer forgetting to log content is not a no-show. Suspension is
+    // an explicit human action only, same rule as session completion.
+    // await sweepNoShows();
     const { batch_id, date, trainer_id, module_id } = req.query;
     let q = `SELECT s.*, b.name as batch_name, sm.title as module_title,
       COALESCE(u.name, ub.name) as trainer_name,

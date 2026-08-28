@@ -112,7 +112,19 @@ router.get('/availability', async (req, res) => {
         LEFT JOIN courses c ON c.id = b.course_id
         LEFT JOIN centers ct ON ct.id = b.center_id
         LEFT JOIN students s ON s.batch_id = b.id
-        LEFT JOIN (SELECT batch_id, MIN(time_slot) AS slot FROM batch_module_trainers WHERE trainer_id = ? GROUP BY batch_id) bt ON bt.batch_id = b.id
+        -- The trainer's CURRENT daily slot: only modules still being taught count.
+        -- A module whose sessions are all done (completed/cancelled/suspended) is
+        -- history, and letting its slot win via MIN showed a trainer at their old
+        -- time next to the colleague who really holds it now. A module with no
+        -- sessions yet is still a live assignment and keeps counting.
+        LEFT JOIN (SELECT bmt.batch_id, MIN(bmt.time_slot) AS slot FROM batch_module_trainers bmt
+          WHERE bmt.trainer_id = ?
+            AND NOT (
+              EXISTS (SELECT 1 FROM sessions s1 WHERE s1.batch_id = bmt.batch_id AND s1.module_id = bmt.module_id)
+              AND NOT EXISTS (SELECT 1 FROM sessions s2 WHERE s2.batch_id = bmt.batch_id AND s2.module_id = bmt.module_id
+                                AND s2.status NOT IN ('completed','cancelled','suspended'))
+            )
+          GROUP BY bmt.batch_id) bt ON bt.batch_id = b.id
         WHERE (b.trainer_id = ? OR bt.batch_id IS NOT NULL) AND b.status = 'active'
           -- Same "still committed" test as the load query above, so the listed batches
           -- always agree with the batch count and the hours bar. Keep question marks out
