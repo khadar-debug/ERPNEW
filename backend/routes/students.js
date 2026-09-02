@@ -1606,6 +1606,20 @@ router.post('/invoice/:invoiceNumber/reissue', requireRole('admin'), async (req,
       fb.centerDisc, fb.manualDisc, reissueReason.reason, reissueReason.note,
       fb.discTotal, fb.taxable, fb.gstApplied, fb.gstAmt, fb.total,
       newPlan, today, newDue, orig.id);
+    // Re-link the live schedule to the corrected invoice row. The reinstate above
+    // restored the rows /cancel had just voided, but they still carried the OLD
+    // invoice row's id — on a fresh-number reissue that document is dead paper, so
+    // the profile grouped the entire schedule (paid receipts included) under the
+    // cancelled invoice and the new one showed "No installments on this invoice
+    // yet". Paid rows move too: their receipts carry forward to the corrected
+    // invoice, and the audit link survives through cancels_invoice_id. Matching on
+    // the ORIGINAL number catches every superseded revision of it; excluding the
+    // fresh row id keeps this a no-op for rows already pointing at the new invoice.
+    await db.prepare(
+      `UPDATE installments SET invoice_id=?
+        WHERE student_id=? AND COALESCE(is_cancelled,0)=0
+          AND invoice_id IN (SELECT id FROM invoices WHERE invoice_number=? AND id<>?)`
+    ).run(row.id, orig.student_id, orig.invoice_number, row.id);
     // Reconcile the installment schedule when an edited one was supplied. Existing rows
     // are updated in place (index-aligned) so already-paid rows keep their receipt,
     // paid_date and status; extra rows are inserted; surplus UNPAID rows are removed.

@@ -99,9 +99,6 @@
     <div class="nav-item" data-page="mis" onclick="showPage('mis',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span> MIS Reports</div>
     <div class="nav-item" data-page="tickets" onclick="showPage('tickets',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9V7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></span> Support Tickets</div>
     <div class="nav-item" data-page="settings" onclick="showPage('settings',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></span> Settings</div>
-    <!-- Shortcut into Settings → Academic Calendar. data-page="settings" on purpose:
-         it inherits the exact same role visibility as Settings (CEO/admin only). -->
-    <div class="nav-item" data-page="settings" onclick="openAcademicCalendar(this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg></span> Academic Calendar</div>
     <div class="nav-item" data-page="sentmails" onclick="showPage('sentmails',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg></span> Sent Mails</div>
     <div class="nav-item" data-page="qr" onclick="showPage('qr',this)"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg></span> QR Check-in</div>
   </div>
@@ -497,6 +494,7 @@
         </tbody>
       </table>
     </div>
+    <div id="sessions-pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px"></div>
   </div>
 
   <!-- WEEK SCHEDULE VIEW (hidden by default) -->
@@ -732,6 +730,7 @@
         </tbody>
       </table>
     </div>
+    <div id="students-pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px"></div>
   </div>
 </div>
 
@@ -1489,6 +1488,7 @@
         </tbody>
       </table>
     </div>
+    <div id="admissions-pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px"></div>
   </div>
 </div>
 
@@ -2948,6 +2948,7 @@
         </tbody>
       </table>
     </div>
+    <div id="tickets-pagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px"></div>
   </div>
 </div>
 
@@ -8186,35 +8187,32 @@ function ticketDueLabel(t) {
     + (overdue ? 'Overdue' : 'Due') + ' ' + t.due_at.slice(0,16) + '</span>';
 }
 
+var _tktFullList = [];
+var _tktPage = 1;
+var _tktPageSize = 20;
+var _tktLastFilterSig = null;
+
 async function loadTickets() {
   const tbody = document.getElementById('tickets-tbody');
   if (!tbody) return;
   const status = document.getElementById('ticket-filter-status').value;
   const priority = document.getElementById('ticket-filter-priority').value;
   const mine = document.getElementById('ticket-filter-mine').checked;
+  // Changing a filter starts back at page 1; a plain refresh keeps the page.
+  const filterSig = status + '|' + priority + '|' + (mine ? 1 : 0);
+  if (filterSig !== _tktLastFilterSig) { _tktPage = 1; _tktLastFilterSig = filterSig; }
   const qs = [];
   if (status) qs.push('status=' + encodeURIComponent(status));
   if (priority) qs.push('priority=' + encodeURIComponent(priority));
   if (mine) qs.push('mine=1');
   try {
     const data = await api('GET', '/tickets' + (qs.length ? '?' + qs.join('&') : ''));
-    const rows = data.rows || [];
-    if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:24px">No tickets found.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = rows.map(t =>
-      '<tr style="cursor:pointer" onclick="openTicketDetail(' + t.id + ')">'
-      + '<td>#' + t.id + '</td>'
-      + '<td>' + esc(t.subject) + '</td>'
-      + '<td>' + ticketPriorityBadge(t.priority) + '</td>'
-      + '<td>' + ticketStatusBadge(t.status) + '</td>'
-      + '<td style="font-size:12px">' + ticketRoleLabel(t.assigned_role) + ' <span style="color:var(--gray-400)">(L' + (t.level||1) + ')</span></td>'
-      + '<td style="font-size:12px">' + esc(t.raised_by_email || '') + '<br><span style="color:var(--gray-400)">' + ticketRoleLabel(t.raised_by_role) + '</span></td>'
-      + '<td>' + ticketDueLabel(t) + '</td>'
-      + '</tr>'
-    ).join('');
+    _tktFullList = data.rows || [];
+    renderTicketRows();
   } catch (e) {
+    _tktFullList = [];
+    const pgBox = document.getElementById('tickets-pagination');
+    if (pgBox) pgBox.innerHTML = '';
     // A role without "view tickets" simply has nothing to show — surfacing the
     // raw 403 reads as a system fault to the user and they can't act on it
     // anyway. Show the normal empty state; keep real failures (5xx, network) red.
@@ -8224,6 +8222,71 @@ async function loadTickets() {
     }
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#b91c1c;padding:24px">' + esc(e.message || 'Failed to load tickets') + '</td></tr>';
   }
+}
+
+function renderTicketRows() {
+  const tbody = document.getElementById('tickets-tbody');
+  if (!tbody) return;
+  const rows = _tktFullList;
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:24px">No tickets found.</td></tr>';
+    renderTicketsPagination();
+    return;
+  }
+  const totalPages = Math.max(1, Math.ceil(rows.length / _tktPageSize));
+  if (_tktPage > totalPages) _tktPage = totalPages;
+  if (_tktPage < 1) _tktPage = 1;
+  const pageRows = rows.slice((_tktPage - 1) * _tktPageSize, _tktPage * _tktPageSize);
+  tbody.innerHTML = pageRows.map(t =>
+    '<tr style="cursor:pointer" onclick="openTicketDetail(' + t.id + ')">'
+    + '<td>#' + t.id + '</td>'
+    + '<td>' + esc(t.subject) + '</td>'
+    + '<td>' + ticketPriorityBadge(t.priority) + '</td>'
+    + '<td>' + ticketStatusBadge(t.status) + '</td>'
+    + '<td style="font-size:12px">' + ticketRoleLabel(t.assigned_role) + ' <span style="color:var(--gray-400)">(L' + (t.level||1) + ')</span></td>'
+    + '<td style="font-size:12px">' + esc(t.raised_by_email || '') + '<br><span style="color:var(--gray-400)">' + ticketRoleLabel(t.raised_by_role) + '</span></td>'
+    + '<td>' + ticketDueLabel(t) + '</td>'
+    + '</tr>'
+  ).join('');
+  renderTicketsPagination();
+}
+
+function renderTicketsPagination() {
+  const box = document.getElementById('tickets-pagination');
+  if (!box) return;
+  const total = _tktFullList.length;
+  if (total <= _tktPageSize) { box.innerHTML = ''; return; }
+  const totalPages = Math.ceil(total / _tktPageSize);
+  const start = (_tktPage - 1) * _tktPageSize + 1;
+  const end = Math.min(_tktPage * _tktPageSize, total);
+  let btns = '';
+  const addBtn = (n) => {
+    btns += '<button class="btn btn-sm ' + (n === _tktPage ? 'btn-primary' : 'btn-outline') + '" style="min-width:34px" onclick="goToTicketsPage(' + n + ')">' + n + '</button>';
+  };
+  const addDots = () => { btns += '<span style="color:var(--gray-400);padding:0 2px">…</span>'; };
+  let last = 0;
+  for (let n = 1; n <= totalPages; n++) {
+    if (n === 1 || n === totalPages || Math.abs(n - _tktPage) <= 2) {
+      if (n - last > 1) addDots();
+      addBtn(n);
+      last = n;
+    }
+  }
+  box.innerHTML =
+    '<div style="font-size:13px;color:var(--gray-500)">Showing ' + start + '–' + end + ' of ' + total + ' tickets</div>'
+    + '<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">'
+    + '<button class="btn btn-outline btn-sm" ' + (_tktPage <= 1 ? 'disabled' : '') + ' onclick="goToTicketsPage(' + (_tktPage - 1) + ')">&laquo; Prev</button>'
+    + btns
+    + '<button class="btn btn-outline btn-sm" ' + (_tktPage >= totalPages ? 'disabled' : '') + ' onclick="goToTicketsPage(' + (_tktPage + 1) + ')">Next &raquo;</button>'
+    + '</div>';
+}
+
+function goToTicketsPage(n) {
+  const totalPages = Math.max(1, Math.ceil(_tktFullList.length / _tktPageSize));
+  _tktPage = Math.min(Math.max(1, n), totalPages);
+  renderTicketRows();
+  const tbl = document.getElementById('tickets-table');
+  if (tbl && tbl.scrollIntoView) tbl.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function openTicketForm() {
@@ -12724,13 +12787,28 @@ function findTrainerChangeFor(trainerChangeMap, s) {
   return best;
 }
 
+// Sessions-table pagination (same pattern as the All Leads table): the API still
+// returns the full filtered list, the page is cut client-side. Re-renders after an
+// action (log content, delete, attendance) keep the current page; a FILTER change
+// resets to page 1 via applySessionFilters' signature check.
+var _sessFullList = [];        // full (post-filter) list across all pages
+var _sessTrainerChangeMap = {}; // kept so page flips can re-render without refetching
+var _sessPage = 1;             // current page (1-based)
+var _sessPageSize = 20;        // sessions shown per page
+
 function renderSessionRows(sessions, trainerChangeMap) {
   trainerChangeMap = trainerChangeMap || {};
+  _sessFullList = sessions || [];
+  _sessTrainerChangeMap = trainerChangeMap;
   const tbody = document.getElementById('sessions-tbody');
   if(!tbody) return;
+  const totalPages = Math.max(1, Math.ceil(_sessFullList.length / _sessPageSize));
+  if(_sessPage > totalPages) _sessPage = totalPages;
+  if(_sessPage < 1) _sessPage = 1;
+  const pageRows = _sessFullList.slice((_sessPage - 1) * _sessPageSize, _sessPage * _sessPageSize);
   // "Today" in IST (UTC+5:30) — QR can only be generated on the session's date.
   const todayStr = new Date(Date.now() + 5.5*3600*1000).toISOString().slice(0,10);
-  tbody.innerHTML = sessions.map(s => {
+  tbody.innerHTML = pageRows.map(s => {
       const recBadge = s.recording_url ? badge('Available','bg') : badge('Not Available','bgr');
       const planned = (s.planned_topic || '').replace(/"/g,'&quot;');
       const covered = (s.topic_covered || '').replace(/"/g,'&quot;');
@@ -12792,6 +12870,51 @@ function renderSessionRows(sessions, trainerChangeMap) {
       }
       return '<tr><td>' + (s.session_number||'--') + '</td><td>' + (s.date||'--') + '</td><td>' + (s.batch_name||'--') + '</td><td>' + modDisplay + '</td><td>' + (s.trainer_name||'--') + trainerChangedBadge + '</td><td>' + topicDisplay + '</td><td>' + attDisplay + '</td><td>' + recBadge + '</td><td>' + statusBadge(s.status) + '</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openLogContentAPI(' + s.id + ',\'' + (s.topic_covered||'').replace(/'/g,"\\'") + '\',\'' + (s.batch_name||'').replace(/'/g,"\\'") + '\',\'' + (s.planned_topic||'').replace(/'/g,"\\'") + '\',\'' + (s.trainer_notes||'').replace(/'/g,"\\'") + '\')">Log Content</button>' + qrBtn + (s.recording_url ? '<button class="btn btn-outline btn-sm" onclick="window.open(\'' + s.recording_url + '\',\'_blank\')">Recording</button>' : '') + cancelBtn + deleteBtn + '</td></tr>';
     }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--gray-400);padding:20px">No sessions found</td></tr>';
+  renderSessionsPagination();
+}
+
+// "Showing X–Y of Z" + Prev/Next + numbered page buttons, same as the leads table.
+function renderSessionsPagination() {
+  var box = document.getElementById('sessions-pagination'); if(!box) return;
+  var total = _sessFullList.length;
+  var totalPages = Math.max(1, Math.ceil(total / _sessPageSize));
+  if(total <= _sessPageSize) { box.innerHTML = ''; return; }
+  var start = (_sessPage - 1) * _sessPageSize;
+  var from = start + 1;
+  var to = Math.min(start + _sessPageSize, total);
+
+  // Compact page-number window: first, last, and neighbours of the current page.
+  var pages = [];
+  for(var p = 1; p <= totalPages; p++) {
+    if(p === 1 || p === totalPages || (p >= _sessPage - 2 && p <= _sessPage + 2)) pages.push(p);
+    else if(pages[pages.length - 1] !== '…') pages.push('…');
+  }
+  var btns = pages.map(function(p) {
+    if(p === '…') return '<span style="padding:0 4px;color:var(--gray-400)">&#8230;</span>';
+    var active = p === _sessPage;
+    return '<button class="btn btn-sm ' + (active ? 'btn-primary' : 'btn-outline') + '" '
+      + (active ? 'disabled ' : '') + 'onclick="goToSessionsPage(' + p + ')" style="min-width:34px">' + p + '</button>';
+  }).join('');
+
+  var prevDis = _sessPage <= 1 ? 'disabled ' : '';
+  var nextDis = _sessPage >= totalPages ? 'disabled ' : '';
+  box.innerHTML =
+    '<div style="color:var(--gray-500);font-size:13px">Showing <strong>' + from + '</strong>&#8211;<strong>' + to + '</strong> of <strong>' + total + '</strong> sessions</div>'
+    + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+      + '<button class="btn btn-sm btn-outline" ' + prevDis + 'onclick="goToSessionsPage(' + (_sessPage - 1) + ')">&#8249; Prev</button>'
+      + btns
+      + '<button class="btn btn-sm btn-outline" ' + nextDis + 'onclick="goToSessionsPage(' + (_sessPage + 1) + ')">Next &#8250;</button>'
+    + '</div>';
+}
+
+// Flip to a page and re-render from the already-fetched list — no refetch.
+function goToSessionsPage(n) {
+  var totalPages = Math.max(1, Math.ceil(_sessFullList.length / _sessPageSize));
+  if(n < 1) n = 1; if(n > totalPages) n = totalPages;
+  _sessPage = n;
+  renderSessionRows(_sessFullList, _sessTrainerChangeMap);
+  var tbl = document.getElementById('sessions-tbody');
+  if(tbl && tbl.scrollIntoView) tbl.scrollIntoView({behavior:'smooth', block:'nearest'});
 }
 
 // Clicking the present/total figure in the Sessions table opens a card listing
@@ -12914,12 +13037,18 @@ async function onSessionBatchChange() {
   applySessionFilters();
 }
 
+var _sessLastFilterSig = null; // detects a real filter change vs a same-filter refresh
+
 async function applySessionFilters() {
   const myGen = ++_sessReqGen;
   const batchId   = (document.getElementById('sess-batch-filter')   || {}).value || '';
   const date      = (document.getElementById('sess-date-filter')    || {}).value || '';
   const trainerId = (document.getElementById('sess-trainer-filter') || {}).value || '';
   const moduleId  = (document.getElementById('sess-module-filter')  || {}).value || '';
+  // Changing a filter starts back at page 1; a refresh with the same filters
+  // (after logging content, deleting, marking attendance) keeps the current page.
+  const filterSig = batchId + '|' + date + '|' + trainerId + '|' + moduleId;
+  if(filterSig !== _sessLastFilterSig) { _sessPage = 1; _sessLastFilterSig = filterSig; }
   // Regenerate button: only when a specific batch is selected AND none of its
   // sessions have been logged yet. Hidden until that check completes so a
   // batch with logs never briefly exposes the destructive action.
@@ -18157,6 +18286,8 @@ async function loadStudents() {
     if(saWrap) saWrap.style.display = canDeleteStu ? '' : 'none';
     if(!students.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No students found</td></tr>';
+      var stuPg = document.getElementById('students-pagination');
+      if(stuPg) stuPg.innerHTML = ''; // this early return skips the filter pass that would clear it
       refreshBulkBar('students');
       return;
     }
@@ -18283,7 +18414,82 @@ function applyRowFilter(cfg) {
   ph.style.display = (visible === 0) ? '' : 'none';
 }
 
+// ── Shared DOM-row pagination ────────────────────────────────────────────────
+// ONE paginator behind every applyRowFilter-based list page (Students,
+// Admissions). Unlike Sessions (which slices a data array), these tables filter
+// by hiding/showing DOM rows, so pagination is a SECOND pass over the rows the
+// filter left visible: rows beyond the current page are hidden again. Every
+// filter run recomputes visibility from scratch, so the passes never fight.
+// To paginate a new page: add an entry here, a <div id="{kind}-pagination">
+// after its table, and call paginateTableRows(kind) after its applyRowFilter.
+var _tablePg = {
+  students:   { page: 1, size: 20, sig: null, rowSelector: '#students-table tr[data-name]',   tbodyId: 'students-table',   boxId: 'students-pagination',   label: 'students',
+                filterIds: ['student-search', 'student-batch-filter', 'student-status-filter'], refilter: function(){ filterStudents(); } },
+  admissions: { page: 1, size: 20, sig: null, rowSelector: '#admissions-table tr[data-name]', tbodyId: 'admissions-table', boxId: 'admissions-pagination', label: 'admissions',
+                filterIds: ['admission-search', 'admission-course-filter', 'admission-batch-filter'], refilter: function(){ filterAdmissions(); } }
+};
+
+// Changing a filter starts back at page 1; a same-filter refresh (after an
+// edit, delete, or reload) keeps the current page.
+function tablePgCheckFilters(kind) {
+  var pg = _tablePg[kind]; if(!pg) return;
+  var sig = pg.filterIds.map(function(id){ var el = document.getElementById(id); return el ? (el.value || '') : ''; }).join('|');
+  if(sig !== pg.sig) { pg.page = 1; pg.sig = sig; }
+}
+
+// Hide filter-passing rows that fall outside the current page, then draw the bar.
+function paginateTableRows(kind) {
+  var pg = _tablePg[kind]; if(!pg) return;
+  var rows = Array.prototype.filter.call(
+    document.querySelectorAll(pg.rowSelector),
+    function(r){ return r.style.display !== 'none'; });
+  var total = rows.length;
+  var totalPages = Math.max(1, Math.ceil(total / pg.size));
+  if(pg.page > totalPages) pg.page = totalPages;
+  if(pg.page < 1) pg.page = 1;
+  var start = (pg.page - 1) * pg.size;
+  rows.forEach(function(r, i){ if(i < start || i >= start + pg.size) r.style.display = 'none'; });
+
+  var box = document.getElementById(pg.boxId); if(!box) return;
+  if(total <= pg.size) { box.innerHTML = ''; return; }
+  var from = start + 1;
+  var to = Math.min(start + pg.size, total);
+
+  // Compact page-number window: first, last, and neighbours of the current page.
+  var pages = [];
+  for(var p = 1; p <= totalPages; p++) {
+    if(p === 1 || p === totalPages || (p >= pg.page - 2 && p <= pg.page + 2)) pages.push(p);
+    else if(pages[pages.length - 1] !== '…') pages.push('…');
+  }
+  var btns = pages.map(function(p) {
+    if(p === '…') return '<span style="padding:0 4px;color:var(--gray-400)">&#8230;</span>';
+    var active = p === pg.page;
+    return '<button class="btn btn-sm ' + (active ? 'btn-primary' : 'btn-outline') + '" '
+      + (active ? 'disabled ' : '') + 'onclick="goToTablePage(\'' + kind + '\',' + p + ')" style="min-width:34px">' + p + '</button>';
+  }).join('');
+
+  var prevDis = pg.page <= 1 ? 'disabled ' : '';
+  var nextDis = pg.page >= totalPages ? 'disabled ' : '';
+  box.innerHTML =
+    '<div style="color:var(--gray-500);font-size:13px">Showing <strong>' + from + '</strong>&#8211;<strong>' + to + '</strong> of <strong>' + total + '</strong> ' + pg.label + '</div>'
+    + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
+      + '<button class="btn btn-sm btn-outline" ' + prevDis + 'onclick="goToTablePage(\'' + kind + '\',' + (pg.page - 1) + ')">&#8249; Prev</button>'
+      + btns
+      + '<button class="btn btn-sm btn-outline" ' + nextDis + 'onclick="goToTablePage(\'' + kind + '\',' + (pg.page + 1) + ')">Next &#8250;</button>'
+    + '</div>';
+}
+
+// Flip to a page — re-runs the filter pass so visibility is computed fresh.
+function goToTablePage(kind, n) {
+  var pg = _tablePg[kind]; if(!pg) return;
+  pg.page = n;
+  pg.refilter();
+  var tbl = document.getElementById(pg.tbodyId);
+  if(tbl && tbl.scrollIntoView) tbl.scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+
 function filterStudents() {
+  tablePgCheckFilters('students');
   applyRowFilter({
     rowSelector: '#students-table tr[data-name]',
     tbodyId: 'students-table',
@@ -18296,6 +18502,7 @@ function filterStudents() {
       { el: 'student-status-filter', key: 'status' }
     ]
   });
+  paginateTableRows('students');
 }
 
 // ── Add/Edit Student — Centre → Course → Batch cascade ──────────────────────
@@ -23801,6 +24008,8 @@ async function loadAdmissions() {
     if(saWrap) saWrap.style.display = canDeleteStu ? '' : 'none';
     if(!students.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:20px">No admissions yet. Click "New Admission" to add one.</td></tr>';
+      var admPg = document.getElementById('admissions-pagination');
+      if(admPg) admPg.innerHTML = ''; // this early return skips the filter pass that would clear it
       refreshBulkBar('admissions');
       return;
     }
@@ -23858,8 +24067,10 @@ function fillFilterOptions(selectId, allLabel, values) {
   if(prev && names.indexOf(prev) !== -1) sel.value = prev;
 }
 
-// Admissions uses the same shared filter as Students - see applyRowFilter().
+// Admissions uses the same shared filter as Students - see applyRowFilter() -
+// and the same shared paginator - see paginateTableRows().
 function filterAdmissions() {
+  tablePgCheckFilters('admissions');
   applyRowFilter({
     rowSelector: '#admissions-table tr[data-name]',
     tbodyId: 'admissions-table',
@@ -23872,6 +24083,7 @@ function filterAdmissions() {
       { el: 'admission-batch-filter', key: 'batch' }
     ]
   });
+  paginateTableRows('admissions');
 }
 
 // ===================================================
