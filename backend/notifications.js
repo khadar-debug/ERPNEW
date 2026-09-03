@@ -478,13 +478,18 @@ async function getBatchStudentEmails(batchId) {
  * open the Assessments tab, so work quietly goes unsubmitted and the trainer's
  * "not submitted" list fills with people who were never told.
  */
-async function notifyAssignmentAssigned({ studentName, studentEmail, assessmentTitle, batchName, dueDate, totalMarks }) {
+async function notifyAssignmentAssigned({ studentName, studentEmail, assessmentTitle, batchName, dueDate, totalMarks, kind }) {
   const due = dueDate ? new Date(dueDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  // Quizzes are the same kind of record as assignments, so they come through here
+  // too; calling one "a new assignment" in the student's inbox would not match what
+  // they then see in the portal. The template name is unchanged so the row already
+  // in notification_templates keeps working — only the fallback wording varies.
+  const noun = String(kind || '').toLowerCase() === 'quiz' ? 'quiz' : 'assignment';
   return sendTemplatedEmail('Assignment Assigned', studentEmail,
-    { student_name: studentName, assessment_title: assessmentTitle, batch_name: batchName || '', due_date: due, total_marks: totalMarks || '' },
-    { subject: `📚 New assignment — ${assessmentTitle}`,
+    { student_name: studentName, assessment_title: assessmentTitle, batch_name: batchName || '', due_date: due, total_marks: totalMarks || '', type: noun },
+    { subject: `📚 New ${noun} — ${assessmentTitle}`,
       html: `<p>Dear ${studentName},</p>
-     <p>A new assignment has been set for <strong>${batchName || 'your batch'}</strong>.</p>
+     <p>A new ${noun} has been set for <strong>${batchName || 'your batch'}</strong>.</p>
      <p><strong>${assessmentTitle}</strong>${totalMarks ? ` — ${totalMarks} marks` : ''}</p>
      ${due ? `<p><strong>Due:</strong> ${due}</p>` : ''}
      <p>Open the Assessments tab in the ERP portal to read the brief, download any material and submit your work.</p>

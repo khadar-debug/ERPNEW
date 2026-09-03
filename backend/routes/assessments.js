@@ -144,6 +144,11 @@ router.get('/', async (req, res) => {
     // only ticked the work as In Progress.
     let q = `SELECT a.*, b.name as batch_name,
       (SELECT COUNT(*) FROM assessment_files af WHERE af.assessment_id=a.id) as attachment_count,
+      -- Drives the "Questions (n)" button and the warning on a quiz with no paper yet.
+      (SELECT COUNT(*) FROM quiz_questions qq WHERE qq.assessment_id=a.id) as question_count,
+      -- How much of the declared total has been given out to questions, so the list
+      -- can flag a quiz whose marks do not add up before a student meets it.
+      (SELECT COALESCE(SUM(qq.marks),0) FROM quiz_questions qq WHERE qq.assessment_id=a.id) as allocated_marks,
       SUM(CASE WHEN sub.submitted_at IS NOT NULL THEN 1 ELSE 0 END) as submission_count,
       SUM(CASE WHEN sub.score IS NOT NULL THEN 1 ELSE 0 END) as graded_count,
       (SELECT COUNT(*) FROM enrollments e WHERE e.batch_id=a.batch_id) as roster_count,
@@ -171,6 +176,10 @@ router.get('/my', async (req, res) => {
     if (!info.batchIds.length) return res.json([]);
     const rows = await db.prepare(`SELECT a.*, b.name as batch_name,
       (SELECT COUNT(*) FROM assessment_files af WHERE af.assessment_id=a.id) as attachment_count,
+      -- A quiz with no questions yet, or one whose questions do not yet add up to
+      -- its total, must not offer the student a Take Quiz button.
+      (SELECT COUNT(*) FROM quiz_questions qq WHERE qq.assessment_id=a.id) as question_count,
+      (SELECT COALESCE(SUM(qq.marks),0) FROM quiz_questions qq WHERE qq.assessment_id=a.id) as allocated_marks,
       sub.id as submission_id, sub.score, sub.grade, sub.feedback, sub.submitted_at,
       COALESCE(sub.status,'todo') as work_status, sub.content, sub.links,
       (SELECT COUNT(*) FROM submission_files sf WHERE sf.submission_id=sub.id) as my_file_count
@@ -178,15 +187,32 @@ router.get('/my', async (req, res) => {
       LEFT JOIN submissions sub ON sub.assessment_id=a.id AND sub.student_id=?
       WHERE a.batch_id IN (` + inClause(info.batchIds) + `)
       ORDER BY a.due_date DESC`).all(info.studentId);
-    res.json(rows);
+    res.json(rows.map(withheldForStudent));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// A quiz is auto-scored the moment it is handed in, so the marks exist long before
+// the trainer intends anyone to see them. Everything a student reads goes through
+// here: the score, grade and feedback are stripped until the quiz is released, and
+// `results_withheld` tells the UI to say so rather than show a blank score.
+// Assignments are untouched — they are only ever scored by a human deciding to.
+function withheldForStudent(row) {
+  const isQuiz = String(row.type || '').toLowerCase() === 'quiz';
+  if (!isQuiz || row.results_released) return { ...row, results_withheld: false };
+  return { ...row, score: null, grade: null, feedback: null, results_withheld: !!row.submitted_at };
+}
 
 router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
     const { batch_id, title, type, due_date, total_marks, description } = req.body;
     if (!batch_id) return res.status(400).json({ error: 'A batch is required' });
     if (!title || !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
+    // Same test PUT already makes, and matched to the CHECK constraint on
+    // assessments.type. The column decides which tab the row appears under, so an
+    // unrecognised value would create something that shows up in neither list.
+    if (type !== undefined && type !== null && type !== '' && !['assignment', 'quiz'].includes(type)) {
+      return res.status(400).json({ error: 'Type must be assignment or quiz' });
+    }
     // Trainers may only create assessments for the batches they actually teach.
     // Without this a trainer could target any batch_id via a crafted request.
     if (req.user.role === 'trainer') {
@@ -194,8 +220,9 @@ router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res
       const allowed = scope && scope.batchIds.includes(Number(batch_id));
       if (!allowed) return res.status(403).json({ error: 'You can only create assessments for your own batches' });
     }
+    const kind = type === 'quiz' ? 'quiz' : 'assignment';
     const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status,description,created_by) VALUES (?,?,?,?,?,?,?,?)')
-      .run(batch_id, String(title).trim(), type || 'assignment', due_date || null, total_marks || 100, 'open', description || null, req.user.id);
+      .run(batch_id, String(title).trim(), kind, due_date || null, total_marks || 100, 'open', description || null, req.user.id);
     // Tell the batch the work exists. Until now the only way a student found out was
     // by happening to open the Assessments tab, so work went unsubmitted by people
     // who were never told. Fire-and-forget: a mail outage must not fail the create
@@ -206,6 +233,7 @@ router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res
       batchName: batch ? batch.name : '',
       dueDate: due_date || null,
       totalMarks: total_marks || 100,
+      kind,   // so a quiz is not announced to students as a new assignment
     });
     res.status(201).json({ id: r.lastInsertRowid, message: 'Assessment created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -270,6 +298,13 @@ router.post('/:id/files', uploadFiles, async (req, res) => {
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'No files uploaded' });
     if (!s3.isConfigured()) return res.status(503).json({ error: 'File storage (S3) is not configured, so attachments cannot be saved.' });
+    // The cap is on the assessment as a whole, not per request — multer only limits
+    // one upload at a time, so without this a trainer could attach 5, reopen Edit and
+    // attach 5 more, which is not what "up to 5 files" on the form promises.
+    const have = Number((await db.prepare('SELECT COUNT(*) c FROM assessment_files WHERE assessment_id=?').get(a.id)).c) || 0;
+    if (have + files.length > ATTACH_MAX_FILES) {
+      return res.status(400).json({ error: `This assessment already has ${have} file(s); the limit is ${ATTACH_MAX_FILES}.` });
+    }
 
     const saved = [];
     for (const f of files) {
@@ -311,9 +346,14 @@ router.get('/:id/detail', async (req, res) => {
     if (req.user.role === 'student') {
       const info = await studentBatchIds(req.user.id);
       const mine = await db.prepare('SELECT * FROM submissions WHERE assessment_id=? AND student_id=?').get(a.id, info.studentId);
+      let shaped = mine ? await shapeSubmission(mine) : null;
+      // Same gate as GET /my — the detail screen is the other way a student could
+      // read a quiz score before it was meant to be visible.
+      const held = String(a.type || '').toLowerCase() === 'quiz' && !a.results_released;
+      if (shaped && held) shaped = { ...shaped, score: null, grade: null, feedback: null, results_withheld: !!shaped.submitted_at };
       return res.json({
         assessment: a, can_edit: false, attachments,
-        my_submission: mine ? await shapeSubmission(mine) : null,
+        my_submission: shaped,
       });
     }
 
@@ -374,6 +414,14 @@ router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, r
       const top = await db.prepare('SELECT MAX(score) m FROM submissions WHERE assessment_id=? AND score IS NOT NULL').get(a.id);
       if (top && top.m !== null && Number(top.m) > nextMarks) {
         return res.status(400).json({ error: `Total marks cannot be less than ${top.m} — a submission has already been graded at that score.` });
+      }
+      // A quiz's questions have to add up to its total, so the total cannot be
+      // pulled down under the marks already given out to questions.
+      if (String(a.type || '').toLowerCase() === 'quiz') {
+        const st = await quizMarksState(a.id);
+        if (st.allocated > nextMarks) {
+          return res.status(400).json({ error: `The questions on this quiz already carry ${st.allocated} marks, so the total cannot be less than that. Lower the question marks first.` });
+        }
       }
     }
 
@@ -494,6 +542,255 @@ router.post('/:id/copy', requireRole('admin', 'coordinator', 'trainer'), async (
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── Quiz questions ───────────────────────────────────────────────────────────
+// This is where a quiz stops being a kind of assignment. An assignment is a brief
+// that work is handed in against; a quiz is a paper the student answers in the
+// browser, question by question, and the objective questions mark themselves.
+const QUESTION_TYPES = ['mcq', 'truefalse', 'multiselect', 'description'];
+// Everything except 'description' can be scored without a human reading it.
+const OBJECTIVE_TYPES = ['mcq', 'truefalse', 'multiselect'];
+
+// A quiz's paper freezes the moment the first student hands it in. Editing a
+// question after that would leave earlier attempts marked against a paper that no
+// longer exists — the student answered one thing and is scored on another. The
+// title, due date, status and attachments stay editable; only the questions lock.
+async function quizAnswerCount(assessmentId) {
+  const r = await db.prepare('SELECT COUNT(*) c FROM submissions WHERE assessment_id=? AND submitted_at IS NOT NULL').get(assessmentId);
+  return Number(r.c) || 0;
+}
+
+// The trainer declares the quiz's total up front and then shares it out over the
+// questions, so the total is never rewritten from the questions — the questions are
+// measured against it. Over-allocating is refused at the point of saving, and a
+// paper that is still short of its total cannot be sat.
+async function quizMarksState(assessmentId) {
+  const a = await db.prepare('SELECT total_marks FROM assessments WHERE id=?').get(assessmentId);
+  const r = await db.prepare('SELECT COALESCE(SUM(marks),0) s, COUNT(*) c FROM quiz_questions WHERE assessment_id=?').get(assessmentId);
+  const total = Number(a && a.total_marks) || 0;
+  const allocated = Number(r.s) || 0;
+  const count = Number(r.c) || 0;
+  return { total, allocated, remaining: total - allocated, count, balanced: count > 0 && allocated === total };
+}
+
+// Returns an error message if this question's marks will not fit in what is left,
+// or null if they will. `replacing` is what the question being edited currently
+// carries; those marks go back in the pot first, so raising a question from 2 to 3
+// needs one spare mark, not three.
+function quizMarksFit(state, marks, replacing) {
+  const freed = Number(replacing) || 0;
+  const would = state.allocated - freed + marks;
+  if (would <= state.total) return null;
+  const left = state.total - (state.allocated - freed);
+  if (left <= 0) {
+    return `All ${state.total} marks are already given out. Lower another question's marks, or raise the quiz total, before adding this one.`;
+  }
+  return `That would come to ${would} marks out of ${state.total}. Only ${left} mark${left === 1 ? '' : 's'} ${left === 1 ? 'is' : 'are'} left to give out.`;
+}
+
+// One shape for the marks tally wherever it is returned, so the builder reads the
+// same four fields whether it just added, edited or removed a question.
+function quizMarksPayload(state) {
+  return {
+    total_marks: state.total,
+    allocated_marks: state.allocated,
+    remaining_marks: state.remaining,
+    marks_balanced: state.balanced,
+  };
+}
+
+// Validates and normalises one question's payload. Returns { error } or { value }.
+// Normalising here rather than at each call site means create and update cannot
+// drift apart on what counts as a valid question.
+function normalizeQuestion(body) {
+  const type = String(body.question_type || '').toLowerCase();
+  if (!QUESTION_TYPES.includes(type)) {
+    return { error: 'Choose a question type: multiple choice, true/false, multi-select or description' };
+  }
+  const text = String(body.question_text || '').trim();
+  if (!text) return { error: 'Enter the question' };
+  const marks = Number(body.marks);
+  if (!Number.isFinite(marks) || marks < 1) return { error: 'Marks must be at least 1' };
+
+  if (type === 'description') {
+    // No options by design — this is the type a human has to read and mark.
+    return { value: { type, text, marks: Math.round(marks), options: [] } };
+  }
+
+  let opts = Array.isArray(body.options) ? body.options : [];
+  opts = opts
+    .map(o => ({ option_text: String((o && o.option_text) || '').trim(), is_correct: !!(o && o.is_correct) }))
+    .filter(o => o.option_text);
+
+  if (type === 'truefalse') {
+    // The two options are supplied by the server rather than trusted from the
+    // client, so a true/false question cannot arrive with three choices or with
+    // both of them renamed.
+    const correctIsTrue = opts.length
+      ? !!(opts.find(o => o.is_correct) || {}).option_text.match(/^true$/i)
+      : !!body.correct_is_true;
+    if (opts.length && !opts.some(o => o.is_correct)) return { error: 'Mark either True or False as the correct answer' };
+    return { value: { type, text, marks: Math.round(marks), options: [
+      { option_text: 'True',  is_correct: correctIsTrue },
+      { option_text: 'False', is_correct: !correctIsTrue },
+    ] } };
+  }
+
+  if (opts.length < 2) return { error: 'Add at least two options' };
+  const nCorrect = opts.filter(o => o.is_correct).length;
+  if (type === 'mcq' && nCorrect !== 1) {
+    return { error: 'A multiple-choice question needs exactly one correct option — use multi-select for more than one' };
+  }
+  if (type === 'multiselect' && nCorrect < 1) return { error: 'Tick at least one correct option' };
+  return { value: { type, text, marks: Math.round(marks), options: opts } };
+}
+
+async function loadQuestions(assessmentId, includeAnswers) {
+  const qs = await db.prepare('SELECT * FROM quiz_questions WHERE assessment_id=? ORDER BY position, id').all(assessmentId);
+  if (!qs.length) return [];
+  const opts = await db.prepare(`SELECT o.* FROM quiz_options o
+    JOIN quiz_questions q ON q.id=o.question_id WHERE q.assessment_id=? ORDER BY o.position, o.id`).all(assessmentId);
+  return qs.map(q => ({
+    id: q.id, assessment_id: q.assessment_id, position: q.position,
+    question_type: q.question_type, question_text: q.question_text, marks: Number(q.marks) || 0,
+    options: opts.filter(o => Number(o.question_id) === Number(q.id)).map(o => ({
+      id: o.id, option_text: o.option_text,
+      // The answer key is stripped for students. Without this, "view source" on the
+      // quiz page is the answer sheet.
+      ...(includeAnswers ? { is_correct: !!o.is_correct } : {}),
+    })),
+  }));
+}
+
+// GET /assessments/:id/questions — the paper.
+// Staff who may edit get the answer key; everyone else (i.e. the student sitting
+// it) gets the questions only.
+router.get('/:id/questions', async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canSeeAssessment(req.user, a))) return res.status(403).json({ error: 'You do not have access to this quiz' });
+    const canEdit = await canEditAssessment(req.user, a);
+    const answered = await quizAnswerCount(a.id);
+    const marks = await quizMarksState(a.id);
+    res.json({
+      assessment: { id: a.id, title: a.title, type: a.type, total_marks: a.total_marks, status: a.status, due_date: a.due_date },
+      questions: await loadQuestions(a.id, canEdit),
+      can_edit: canEdit,
+      // The builder shows how much of the declared total is still to be given out,
+      // and refuses to call the paper finished until nothing is left over.
+      ...quizMarksPayload(marks),
+      // The UI disables the editor on this rather than guessing, so the reason a
+      // question cannot be changed is the same on both sides.
+      locked: answered > 0,
+      answered_count: answered,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /assessments/:id/questions — add one question to the paper.
+router.post('/:id/questions', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this quiz' });
+    if (String(a.type).toLowerCase() !== 'quiz') return res.status(400).json({ error: 'Questions can only be added to a quiz' });
+    if (await quizAnswerCount(a.id)) return res.status(400).json({ error: 'Students have already sat this quiz, so its questions can no longer be changed.' });
+    const norm = normalizeQuestion(req.body);
+    if (norm.error) return res.status(400).json({ error: norm.error });
+    const { type, text, marks, options } = norm.value;
+    const fit = quizMarksFit(await quizMarksState(a.id), marks, 0);
+    if (fit) return res.status(400).json({ error: fit });
+    const posRow = await db.prepare('SELECT COALESCE(MAX(position),0) p FROM quiz_questions WHERE assessment_id=?').get(a.id);
+    const q = await db.prepare(`INSERT INTO quiz_questions (assessment_id, position, question_type, question_text, marks, created_by)
+      VALUES (?,?,?,?,?,?) RETURNING id`).get(a.id, Number(posRow.p) + 1, type, text, marks, req.user.id);
+    for (let i = 0; i < options.length; i++) {
+      await db.prepare('INSERT INTO quiz_options (question_id, position, option_text, is_correct) VALUES (?,?,?,?)')
+        .run(q.id, i + 1, options[i].option_text, options[i].is_correct);
+    }
+    const after = await quizMarksState(a.id);
+    res.status(201).json({ id: q.id, message: 'Question added', ...quizMarksPayload(after) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /assessments/questions/:qid — replace one question, options and all.
+// The options are deleted and re-inserted rather than diffed: an option's id is
+// meaningless once its text changes, and no answer can reference them yet because
+// the paper is locked as soon as anyone submits.
+router.put('/questions/:qid', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const q = await db.prepare('SELECT * FROM quiz_questions WHERE id=?').get(req.params.qid);
+    if (!q) return res.status(404).json({ error: 'Question not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(q.assessment_id);
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this quiz' });
+    if (await quizAnswerCount(a.id)) return res.status(400).json({ error: 'Students have already sat this quiz, so its questions can no longer be changed.' });
+    const norm = normalizeQuestion(req.body);
+    if (norm.error) return res.status(400).json({ error: norm.error });
+    const { type, text, marks, options } = norm.value;
+    const fit = quizMarksFit(await quizMarksState(a.id), marks, q.marks);
+    if (fit) return res.status(400).json({ error: fit });
+    await db.prepare('UPDATE quiz_questions SET question_type=?, question_text=?, marks=? WHERE id=?').run(type, text, marks, q.id);
+    await db.prepare('DELETE FROM quiz_options WHERE question_id=?').run(q.id);
+    for (let i = 0; i < options.length; i++) {
+      await db.prepare('INSERT INTO quiz_options (question_id, position, option_text, is_correct) VALUES (?,?,?,?)')
+        .run(q.id, i + 1, options[i].option_text, options[i].is_correct);
+    }
+    res.json({ message: 'Question updated', ...quizMarksPayload(await quizMarksState(a.id)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// DELETE /assessments/questions/:qid
+router.delete('/questions/:qid', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const q = await db.prepare('SELECT * FROM quiz_questions WHERE id=?').get(req.params.qid);
+    if (!q) return res.status(404).json({ error: 'Question not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(q.assessment_id);
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this quiz' });
+    if (await quizAnswerCount(a.id)) return res.status(400).json({ error: 'Students have already sat this quiz, so its questions can no longer be changed.' });
+    await db.prepare('DELETE FROM quiz_questions WHERE id=?').run(q.id);   // options cascade
+    res.json({ message: 'Question removed', ...quizMarksPayload(await quizMarksState(a.id)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /assessments/questions/:qid/move — nudge one question up or down.
+// Swaps positions with its neighbour rather than renumbering the paper, so two
+// trainers reordering at once cannot interleave into a scrambled order.
+router.put('/questions/:qid/move', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const dir = String(req.body.direction || '').toLowerCase();
+    if (!['up', 'down'].includes(dir)) return res.status(400).json({ error: 'Direction must be up or down' });
+    const q = await db.prepare('SELECT * FROM quiz_questions WHERE id=?').get(req.params.qid);
+    if (!q) return res.status(404).json({ error: 'Question not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(q.assessment_id);
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this quiz' });
+    if (await quizAnswerCount(a.id)) return res.status(400).json({ error: 'Students have already sat this quiz, so its questions can no longer be changed.' });
+    const neighbour = await db.prepare(
+      dir === 'up'
+        ? 'SELECT * FROM quiz_questions WHERE assessment_id=? AND (position < ? OR (position = ? AND id < ?)) ORDER BY position DESC, id DESC LIMIT 1'
+        : 'SELECT * FROM quiz_questions WHERE assessment_id=? AND (position > ? OR (position = ? AND id > ?)) ORDER BY position ASC, id ASC LIMIT 1'
+    ).get(a.id, q.position, q.position, q.id);
+    if (!neighbour) return res.json({ message: 'Already at the end' });
+    await db.prepare('UPDATE quiz_questions SET position=? WHERE id=?').run(neighbour.position, q.id);
+    await db.prepare('UPDATE quiz_questions SET position=? WHERE id=?').run(q.position, neighbour.id);
+    res.json({ message: 'Moved' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /assessments/:id/release-results — show or re-hide a quiz's marks.
+// Deliberately a separate, explicit action rather than a side effect of marking:
+// a trainer part-way through marking a batch of papers should not be releasing
+// results one student at a time while the rest are still sitting the quiz.
+router.put('/:id/release-results', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this quiz' });
+    if (String(a.type).toLowerCase() !== 'quiz') return res.status(400).json({ error: 'Only quiz results are withheld; assignment marks are visible as soon as they are given.' });
+    const release = req.body.released === undefined ? true : !!req.body.released;
+    await db.prepare('UPDATE assessments SET results_released=? WHERE id=?').run(release, a.id);
+    res.json({ released: release, message: release ? 'Results released to students' : 'Results hidden from students' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── Student submission ───────────────────────────────────────────────────────
 // Finds or creates this student's single row for the assessment. Created with
 // submitted_at NULL on purpose: the row may exist only to hold a progress marker
@@ -607,6 +904,140 @@ router.post('/:id/submit', async (req, res) => {
       message: row.submitted_at ? 'Submission updated' : 'Submitted successfully',
       late: !!(r.assessment.due_date && saved.submitted_at && saved.submitted_at.slice(0, 10) > r.assessment.due_date),
       submission: await shapeSubmission(saved),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /assessments/:id/attempt — student sits the quiz ────────────────────
+// The quiz counterpart of /submit. It writes the same submissions row, so a quiz
+// attempt IS a submission: one grading queue, one score, one "did they hand it in"
+// test across the whole app.
+//
+// One attempt only. A quiz is a sitting, not a draft, and results are withheld
+// until the trainer releases them precisely so nobody can probe for the answers —
+// letting a student re-take it would undo that. Re-taking therefore needs the
+// trainer to clear the attempt, which is a deliberate act.
+router.post('/:id/attempt', async (req, res) => {
+  try {
+    const r = await requireRosteredStudent(req, req.params.id);
+    if (r.error) return res.status(r.error.code).json({ error: r.error.message });
+    const a = r.assessment;
+    if (String(a.type).toLowerCase() !== 'quiz') return res.status(400).json({ error: 'This is not a quiz' });
+    if (a.status === 'closed') return res.status(400).json({ error: 'This quiz has been closed and is no longer accepting attempts.' });
+
+    const questions = await loadQuestions(a.id, true);
+    if (!questions.length) return res.status(400).json({ error: 'This quiz has no questions yet.' });
+    // The paper is only ready once its questions add up to the total the trainer
+    // set. Sitting a half-built paper would score everyone out of a total the marks
+    // on screen cannot reach.
+    const marksState = await quizMarksState(a.id);
+    if (!marksState.balanced) {
+      return res.status(400).json({ error: 'This quiz is not ready yet — its questions do not add up to the total marks. Please check with your trainer.' });
+    }
+
+    const row = await ensureSubmissionRow(a.id, r.studentId);
+    if (row.submitted_at) return res.status(400).json({ error: 'You have already sat this quiz.' });
+
+    // Index the submitted answers by question so unanswered questions are scored as
+    // zero rather than skipped — leaving a question blank is an answer of sorts, and
+    // the marks have to add up to the paper's total either way.
+    const given = new Map();
+    for (const ans of (Array.isArray(req.body.answers) ? req.body.answers : [])) {
+      if (ans && ans.question_id != null) given.set(Number(ans.question_id), ans);
+    }
+
+    let autoAwarded = 0;
+    let needsHuman = false;
+    for (const q of questions) {
+      const ans = given.get(Number(q.id)) || {};
+      const isObjective = OBJECTIVE_TYPES.includes(q.question_type);
+      let selected = Array.isArray(ans.selected_option_ids) ? ans.selected_option_ids.map(Number).filter(Number.isFinite) : [];
+      // Only ids that actually belong to this question — otherwise a crafted request
+      // could score itself with an option id borrowed from another question.
+      const validIds = new Set(q.options.map(o => Number(o.id)));
+      selected = [...new Set(selected.filter(id => validIds.has(id)))];
+      const text = ans.answer_text != null ? String(ans.answer_text).trim() : null;
+
+      let awarded = null;
+      if (isObjective) {
+        const correct = q.options.filter(o => o.is_correct).map(o => Number(o.id)).sort((x, y) => x - y);
+        const picked = [...selected].sort((x, y) => x - y);
+        // All-or-nothing: every correct option and no incorrect one. Part marks for a
+        // partly-right multi-select would need a rule about how much a wrong tick
+        // costs, which is a marking policy rather than a default.
+        const right = correct.length === picked.length && correct.every((id, i) => id === picked[i]);
+        awarded = right ? Number(q.marks) || 0 : 0;
+        autoAwarded += awarded;
+      } else {
+        needsHuman = true;   // description — the trainer marks this one
+      }
+
+      await db.prepare(`INSERT INTO quiz_answers (submission_id, question_id, answer_text, selected_option_ids, awarded_marks, auto_scored)
+        VALUES (?,?,?,?,?,?)
+        ON CONFLICT (submission_id, question_id) DO UPDATE SET
+          answer_text=EXCLUDED.answer_text, selected_option_ids=EXCLUDED.selected_option_ids,
+          awarded_marks=EXCLUDED.awarded_marks, auto_scored=EXCLUDED.auto_scored`)
+        .run(row.id, q.id, isObjective ? null : text, JSON.stringify(selected), awarded, isObjective);
+    }
+
+    // A quiz made only of objective questions is finished the moment it is handed
+    // in, so it is scored and graded here and never reaches the grading queue. One
+    // description question is enough to send the whole paper to the trainer, with
+    // the objective marks already banked so they only mark what needs a human.
+    const total = Number(a.total_marks) || questions.reduce((s, q) => s + (Number(q.marks) || 0), 0) || 1;
+    if (needsHuman) {
+      await db.prepare(`UPDATE submissions SET status='done',
+          submitted_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS'),
+          updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?`).run(row.id);
+    } else {
+      await db.prepare(`UPDATE submissions SET status='done', score=?, grade=?,
+          submitted_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS'),
+          graded_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS'),
+          updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?`)
+        .run(autoAwarded, computeGrade(autoAwarded, total), row.id);
+    }
+
+    const saved = await db.prepare('SELECT * FROM submissions WHERE id=?').get(row.id);
+    // Deliberately no score in the response. Results stay hidden until the trainer
+    // releases them, so that students sitting the same quiz at different times
+    // cannot pass the answers along.
+    res.status(201).json({
+      id: row.id,
+      message: 'Quiz submitted',
+      awaiting_marking: needsHuman,
+      late: !!(a.due_date && saved.submitted_at && saved.submitted_at.slice(0, 10) > a.due_date),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /assessments/submissions/:id/answers — one student's paper ───────────
+// For the trainer marking it. Includes the answer key and what the student picked,
+// so a description answer can be marked next to the question it belongs to.
+router.get('/submissions/:id/answers', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Submission not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id);
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot view this submission' });
+    const questions = await loadQuestions(a.id, true);
+    const answers = await db.prepare('SELECT * FROM quiz_answers WHERE submission_id=?').all(sub.id);
+    const byQ = new Map(answers.map(x => [Number(x.question_id), x]));
+    res.json({
+      assessment: { id: a.id, title: a.title, total_marks: a.total_marks },
+      submission: { id: sub.id, score: sub.score, grade: sub.grade, submitted_at: sub.submitted_at },
+      questions: questions.map(q => {
+        const ans = byQ.get(Number(q.id));
+        let selected = [];
+        try { selected = ans && ans.selected_option_ids ? JSON.parse(ans.selected_option_ids) : []; } catch (e) { selected = []; }
+        return {
+          ...q,
+          answer_id: ans ? ans.id : null,
+          answer_text: ans ? ans.answer_text : null,
+          selected_option_ids: selected,
+          awarded_marks: ans && ans.awarded_marks != null ? Number(ans.awarded_marks) : null,
+          auto_scored: !!(ans && ans.auto_scored),
+        };
+      }),
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -734,6 +1165,9 @@ router.get('/grading-queue', requireRole('admin', 'coordinator', 'trainer'), asy
     // the new date instead of leaving stale flags behind.
     let q = `SELECT sub.*, u.name as student_name, a.title as assessment_title,
       a.total_marks, a.due_date, b.name as batch_name,
+      -- A quiz opens the per-question marking screen instead of the single-score
+      -- box, so the queue has to say which kind of work each row is.
+      a.type as assessment_type,
       (a.due_date IS NOT NULL AND substr(sub.submitted_at,1,10) > a.due_date) as late
       FROM submissions sub JOIN students s ON sub.student_id=s.id JOIN users u ON s.user_id=u.id
       JOIN assessments a ON sub.assessment_id=a.id JOIN batches b ON a.batch_id=b.id
@@ -753,7 +1187,9 @@ router.get('/grading-queue', requireRole('admin', 'coordinator', 'trainer'), asy
 
 router.put('/submissions/:id/grade', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
-    const { score, feedback } = req.body;
+    // `score` is reassigned below when a quiz is marked per question, so the total
+    // sent in the grade email is the one actually stored.
+    let { score, feedback } = req.body;
     const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(req.params.id);
     if (!sub) return res.status(404).json({ error: 'Submission not found' });
     const assessment = await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id);
@@ -764,11 +1200,33 @@ router.put('/submissions/:id/grade', requireRole('admin', 'coordinator', 'traine
     }
     // A row with no submitted_at is a progress marker, not handed-in work.
     if (!sub.submitted_at) return res.status(400).json({ error: 'This student has not submitted anything yet' });
-    const n = Number(score);
+
+    // Quizzes are marked per question: the objective answers already carry their
+    // auto-awarded marks, and the trainer only fills in the description ones. The
+    // total is then the sum, so the headline score can never disagree with the marks
+    // shown against each question.
+    let finalScore = Number(score);
+    const perQuestion = req.body.answer_marks;
+    if (perQuestion && typeof perQuestion === 'object') {
+      const answers = await db.prepare(`SELECT qa.*, q.marks AS max_marks FROM quiz_answers qa
+        JOIN quiz_questions q ON q.id=qa.question_id WHERE qa.submission_id=?`).all(sub.id);
+      for (const ans of answers) {
+        if (!(String(ans.id) in perQuestion)) continue;
+        const v = Number(perQuestion[String(ans.id)]);
+        if (!Number.isFinite(v) || v < 0) return res.status(400).json({ error: 'Every mark must be zero or more' });
+        if (v > Number(ans.max_marks)) return res.status(400).json({ error: `A question worth ${ans.max_marks} cannot be given ${v}` });
+        await db.prepare('UPDATE quiz_answers SET awarded_marks=? WHERE id=?').run(v, ans.id);
+      }
+      const sum = await db.prepare('SELECT COALESCE(SUM(awarded_marks),0) s FROM quiz_answers WHERE submission_id=?').get(sub.id);
+      finalScore = Number(sum.s) || 0;
+    }
+
+    const n = Number(finalScore);
     if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: 'Score must be zero or more' });
     if (n > assessment.total_marks) return res.status(400).json({ error: `Score cannot exceed the total of ${assessment.total_marks}` });
-    const grade = computeGrade(score, assessment.total_marks);
-    await db.prepare("UPDATE submissions SET score=?, grade=?, feedback=?, graded_by=?, graded_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(score, grade, feedback, req.user.id, req.params.id);
+    const grade = computeGrade(n, assessment.total_marks);
+    await db.prepare("UPDATE submissions SET score=?, grade=?, feedback=?, graded_by=?, graded_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(n, grade, feedback, req.user.id, req.params.id);
+    score = n;
     const stuInfo = await db.prepare('SELECT u.name, u.email FROM students s JOIN users u ON s.user_id=u.id WHERE s.id=?').get(sub.student_id);
     if (stuInfo && stuInfo.email) {
       notify.notifyAssignmentGraded({ studentName: stuInfo.name, studentEmail: stuInfo.email, assessmentTitle: assessment.title, score, grade, feedback }).catch(() => {});
