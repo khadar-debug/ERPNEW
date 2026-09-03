@@ -448,6 +448,63 @@ async function notifyAssignmentGraded({ studentName, studentEmail, assessmentTit
   );
 }
 
+/**
+ * Every student of a batch who has an email address on file.
+ *
+ * The sibling of getBatchParents, but for the student's own inbox rather than the
+ * parent's WhatsApp: an assignment is the student's business, and parents do not
+ * need a message every time a trainer sets homework.
+ *
+ * Deliberately limited to CURRENT students (active enrolment or the legacy
+ * students.batch_id), which is narrower than the assessment roster in
+ * routes/assessments.js. The roster answers "who owes this work" and includes
+ * people who have since left; this answers "who should be told about work set
+ * today", and someone who transferred out last month should not be chased about a
+ * new assignment in a batch they no longer attend.
+ */
+async function getBatchStudentEmails(batchId) {
+  return db.prepare(`
+    SELECT DISTINCT s.id AS student_id, u.name AS student_name, u.email AS student_email
+    FROM students s JOIN users u ON u.id = s.user_id
+    WHERE u.email IS NOT NULL AND u.email <> ''
+      AND (s.batch_id = ? OR s.id IN (SELECT student_id FROM enrollments WHERE batch_id=? AND status='active'))
+  `).all(batchId, batchId);
+}
+
+/**
+ * A new assessment was set for a batch — tell the students it exists.
+ *
+ * Without this the only way a student learns about an assignment is by happening to
+ * open the Assessments tab, so work quietly goes unsubmitted and the trainer's
+ * "not submitted" list fills with people who were never told.
+ */
+async function notifyAssignmentAssigned({ studentName, studentEmail, assessmentTitle, batchName, dueDate, totalMarks }) {
+  const due = dueDate ? new Date(dueDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return sendTemplatedEmail('Assignment Assigned', studentEmail,
+    { student_name: studentName, assessment_title: assessmentTitle, batch_name: batchName || '', due_date: due, total_marks: totalMarks || '' },
+    { subject: `📚 New assignment — ${assessmentTitle}`,
+      html: `<p>Dear ${studentName},</p>
+     <p>A new assignment has been set for <strong>${batchName || 'your batch'}</strong>.</p>
+     <p><strong>${assessmentTitle}</strong>${totalMarks ? ` — ${totalMarks} marks` : ''}</p>
+     ${due ? `<p><strong>Due:</strong> ${due}</p>` : ''}
+     <p>Open the Assessments tab in the ERP portal to read the brief, download any material and submit your work.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
+ * Fan the "new assignment" email out to a whole batch. Fire-and-forget per
+ * recipient, matching notifyBatchWide: one bad address must not stop the rest, and
+ * a mail failure must never fail the request that created the assessment.
+ */
+async function notifyBatchAssignmentAssigned(batchId, vars) {
+  let students;
+  try { students = await getBatchStudentEmails(batchId); } catch (e) { return; }
+  for (const s of students) {
+    notifyAssignmentAssigned({ studentName: s.student_name, studentEmail: s.student_email, ...vars }).catch(() => {});
+  }
+}
+
 
 // ─── SMS (generic provider) ───────────────────────────────────────────────────
 async function sendSMS(phone, message) {
@@ -558,5 +615,8 @@ module.exports = {
   notifyPaymentReceived,
   notifyCertificateIssued,
   notifyAssignmentGraded,
+  getBatchStudentEmails,
+  notifyAssignmentAssigned,
+  notifyBatchAssignmentAssigned,
   sendSMS
 };

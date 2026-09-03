@@ -615,7 +615,21 @@
   </div>
   <div id="assess-tabs">
     <div id="assess-assignments" class="tab-panel active">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="af-search" class="form-control" placeholder="Search title&hellip;" style="width:190px" oninput="renderAssessmentRows()">
+          <select id="af-batch" class="form-control" style="width:auto" onchange="renderAssessmentRows()"><option value="">All batches</option></select>
+          <select id="af-status" class="form-control" style="width:auto" onchange="renderAssessmentRows()">
+            <option value="">All statuses</option>
+            <option value="open">Open</option>
+            <option value="closed">Closed</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap">
+            <input type="checkbox" id="af-ungraded" onchange="renderAssessmentRows()"> Needs grading
+          </label>
+          <button class="btn btn-outline btn-sm" onclick="clearAssessmentFilters()">Clear</button>
+          <span id="af-count" style="font-size:12px;color:var(--gray-400)"></span>
+        </div>
         <button class="btn btn-primary" onclick="openCreateAssignmentModal()">+ Create Assignment</button>
       </div>
       <div class="card">
@@ -623,12 +637,7 @@
           <table>
             <thead><tr><th>Assignment</th><th>Batch</th><th>Due Date</th><th>Submissions</th><th>Avg Score</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              <tr><td><strong>Module 3 Functions</strong></td><td>Python A</td><td>Jun 24</td><td>16/18</td><td>74%</td><td><span class="badge badge-red">Overdue</span></td><td><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal('Module 3 Functions')">View Submissions</button></td></tr>
-              <tr><td><strong>SQL Joins Quiz</strong></td><td>Data Science</td><td>Jun 25</td><td>11/12</td><td>68%</td><td><span class="badge badge-red">Overdue</span></td><td><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal('SQL Joins Quiz')">View Submissions</button></td></tr>
-              <tr><td><strong>OOP Assignment 2</strong></td><td>Core Java C</td><td>Jun 26</td><td>13/15</td><td>—</td><td><span class="badge badge-yellow">Due Today</span></td><td><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal('OOP Assignment 2')">View Submissions</button></td></tr>
-              <tr><td><strong>Django Models</strong></td><td>Python A</td><td>Jun 30</td><td>0/18</td><td>—</td><td><span class="badge badge-blue">Upcoming</span></td><td><button class="btn btn-outline btn-sm" onclick="toast('Assignment not yet open','warning')">View Submissions</button></td></tr>
-              <tr><td><strong>Pandas Analysis</strong></td><td>Data Science</td><td>Jul 1</td><td>0/12</td><td>—</td><td><span class="badge badge-blue">Upcoming</span></td><td><button class="btn btn-outline btn-sm" onclick="toast('Assignment not yet open','warning')">View Submissions</button></td></tr>
-              <tr><td><strong>Java Collections</strong></td><td>Core Java A</td><td>Jun 28</td><td>5/15</td><td>—</td><td><span class="badge badge-green">Open</span></td><td><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal('Java Collections')">View Submissions</button></td></tr>
+              <tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">Loading&hellip;</td></tr>
             </tbody>
           </table>
         </div>
@@ -659,13 +668,7 @@
           <table>
             <thead><tr><th>Student</th><th>Assignment</th><th>Batch</th><th>Submitted</th><th></th></tr></thead>
             <tbody>
-              <tr><td>Riya Sharma</td><td>Module 3 Functions</td><td>Python A</td><td>Jun 24</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Riya Sharma','Module 3 Functions')">Grade</button></td></tr>
-              <tr><td>kartik K</td><td>SQL Joins Quiz</td><td>Data Science</td><td>Jun 25</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('kartik K','SQL Joins Quiz')">Grade</button></td></tr>
-              <tr><td>Rakshit T</td><td>Module 3 Functions</td><td>Python A</td><td>Jun 24</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Rakshit T','Module 3 Functions')">Grade</button></td></tr>
-              <tr><td>Suresh P</td><td>OOP Assignment 2</td><td>Core Java C</td><td>Jun 26</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Suresh P','OOP Assignment 2')">Grade</button></td></tr>
-              <tr><td>Anif K</td><td>Java Collections</td><td>Core Java A</td><td>Jun 25</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Anif K','Java Collections')">Grade</button></td></tr>
-              <tr><td>Jilan R</td><td>SQL Joins Quiz</td><td>Data Science</td><td>Jun 25</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Jilan R','SQL Joins Quiz')">Grade</button></td></tr>
-              <tr><td>Kiran S</td><td>Module 3 Functions</td><td>Python A</td><td>Jun 24</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModal('Kiran S','Module 3 Functions')">Grade</button></td></tr>
+              <tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:16px">Loading…</td></tr>
             </tbody>
           </table>
         </div>
@@ -4201,23 +4204,58 @@
 </div>
 
 <!-- Submissions Modal -->
-<div class="modal-overlay" id="modal-submissions">
+<!-- Assessment detail — the "View" popup. One modal serves both audiences and the
+     server decides which shape comes back: staff get the whole roster (everyone
+     ever enrolled in the batch, submitted and not), a student gets the brief, the
+     attached material and their own submission only. -->
+<div class="modal-overlay" id="modal-assessment-detail">
   <div class="modal-box modal-lg">
-    <div class="modal-header"><h3 id="sub-title">Submissions</h3><button class="modal-close" onclick="closeModal('modal-submissions')">×</button></div>
+    <div class="modal-header"><h3 id="ad-title">Assessment</h3><button class="modal-close" onclick="closeModal('modal-assessment-detail')">×</button></div>
+    <div class="modal-body" id="ad-body"></div>
+    <div class="modal-footer" id="ad-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-assessment-detail')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- One student's handed-in work, opened from the roster in the detail popup. -->
+<div class="modal-overlay" id="modal-student-work">
+  <div class="modal-box modal-md">
+    <div class="modal-header"><h3 id="sk-title">Submitted work</h3><button class="modal-close" onclick="closeModal('modal-student-work')">×</button></div>
+    <div class="modal-body" id="sk-body"></div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modal-student-work')">Close</button></div>
+  </div>
+</div>
+
+<!-- Student submission — files of any type, links, and a note. Files are uploaded
+     as they are picked so a slow connection can't lose them at the last moment;
+     Submit is the separate act that hands the work to the trainer. -->
+<div class="modal-overlay" id="modal-submit-work">
+  <div class="modal-box modal-md">
+    <div class="modal-header"><h3 id="sw-title">Submit Work</h3><button class="modal-close" onclick="closeModal('modal-submit-work')">×</button></div>
     <div class="modal-body">
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Student</th><th>Submitted</th><th>Score</th><th>Grade</th></tr></thead>
-          <tbody>
-            <tr><td>Riya Sharma</td><td>Jun 24, 10:32 AM</td><td>82/100</td><td><span class="badge badge-green">B</span></td></tr>
-            <tr><td>Rakshit T</td><td>Jun 24, 11:15 AM</td><td>75/100</td><td><span class="badge badge-yellow">C</span></td></tr>
-            <tr><td>Kiran S</td><td>Jun 24, 9:55 AM</td><td>90/100</td><td><span class="badge badge-green">A</span></td></tr>
-            <tr><td>Suresh P</td><td>Jun 26, 2:10 PM</td><td>—</td><td><span class="badge badge-gray">Pending</span></td></tr>
-          </tbody>
-        </table>
+      <div id="sw-due" style="font-size:12px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">My files</label>
+        <input type="file" id="sw-files" multiple style="display:none" onchange="swUploadFiles(this)">
+        <button type="button" class="btn btn-outline btn-sm" id="sw-add-btn" onclick="document.getElementById('sw-files').click()">&#128206; Add files</button>
+        <span id="sw-upload-status" style="font-size:12px;color:var(--gray-500);margin-left:8px"></span>
+        <div id="sw-file-list" style="margin-top:8px;display:flex;flex-direction:column;gap:6px"></div>
+        <div style="font-size:12px;color:var(--gray-500);margin-top:6px">Documents, images, video, code &mdash; any file type. Up to 5 files, 25MB each. Files are saved as soon as you add them.</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Links <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+        <textarea class="form-control" id="sw-links" rows="2" placeholder="GitHub repo, Google Drive, deployed site&hellip; one per line"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Notes <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+        <textarea class="form-control" id="sw-content" rows="4" placeholder="Anything you want your trainer to know about this submission"></textarea>
       </div>
     </div>
-    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modal-submissions')">Close</button></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-submit-work')">Cancel</button>
+      <button class="btn btn-primary" id="sw-submit-btn" onclick="submitMyWork()">Submit</button>
+    </div>
   </div>
 </div>
 
@@ -4932,10 +4970,39 @@
   </div>
 </div>
 
+<!-- Copy Assignment To Another Batch -->
+<!-- The brief and its files are duplicated into the target batch as an independent
+     assessment: same paper, separate submissions, separate S3 objects. -->
+<div class="modal-overlay" id="modal-copy-assignment">
+  <div class="modal-box modal-sm">
+    <div class="modal-header"><h3>Copy to another batch</h3><button class="modal-close" onclick="closeModal('modal-copy-assignment')">×</button></div>
+    <div class="modal-body">
+      <div id="cp-source" style="font-size:13px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="form-label">Copy into batch *</label>
+        <select class="form-control" id="cp-batch"><option value="">-- Select Batch --</option></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Title</label>
+        <input type="text" class="form-control" id="cp-title" placeholder="Same title">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Due Date</label>
+        <input type="date" class="form-control" id="cp-due">
+        <div style="font-size:12px;color:var(--gray-500);margin-top:4px">Leave as-is to keep the original due date. The copy starts open with no submissions.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-copy-assignment')">Cancel</button>
+      <button class="btn btn-primary" id="cp-btn" onclick="copyAssignmentAPI()">Copy</button>
+    </div>
+  </div>
+</div>
+
 <!-- Create Assignment Modal -->
 <div class="modal-overlay" id="modal-create-assignment">
   <div class="modal-box modal-md">
-    <div class="modal-header"><h3>Create Assignment</h3><button class="modal-close" onclick="closeModal('modal-create-assignment')">×</button></div>
+    <div class="modal-header"><h3 id="ca-heading">Create Assignment</h3><button class="modal-close" onclick="closeModal('modal-create-assignment')">×</button></div>
     <div class="modal-body">
       <div class="form-group">
         <label class="form-label">Assignment Title *</label>
@@ -4945,17 +5012,31 @@
         <div class="form-group">
           <label class="form-label">Batch *</label>
           <select class="form-control" id="ca-batch"><option value="">-- Select Batch --</option></select>
+          <!-- Locked when editing: students see an assessment because it belongs to
+               their batch, so moving it would hand the work to a different class and
+               strand the submissions already made against it. -->
+          <div id="ca-batch-locked" style="display:none;font-size:12px;color:var(--gray-500);margin-top:4px">The batch cannot be changed after an assignment is created.</div>
         </div>
         <div class="form-group">
           <label class="form-label">Due Date *</label>
           <input type="date" class="form-control" id="ca-due">
         </div>
       </div>
-      <div class="form-group">
-        <label class="form-label">Total Marks</label>
-        <input type="number" class="form-control" id="ca-marks" value="100" min="1">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Type</label>
+          <select class="form-control" id="ca-type"><option value="assignment">Assignment</option><option value="quiz">Quiz</option></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Total Marks</label>
+          <input type="number" class="form-control" id="ca-marks" value="100" min="1">
+        </div>
       </div>
       <div class="form-group">
+        <label class="form-label">Instructions <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+        <textarea class="form-control" id="ca-description" rows="4" placeholder="What the students have to do, how to submit, what to include&hellip;"></textarea>
+      </div>
+      <div class="form-group" id="ca-files-group">
         <label class="form-label">Attachments <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
         <input type="file" id="ca-files" multiple style="display:none" onchange="caPickFiles(this)">
         <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('ca-files').click()">&#128206; Add files</button>
@@ -4965,7 +5046,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-create-assignment')">Cancel</button>
-      <button class="btn btn-primary" id="ca-submit-btn" onclick="createAssignmentAPI()">Create Assignment</button>
+      <button class="btn btn-primary" id="ca-submit-btn" onclick="saveAssignmentAPI()">Create Assignment</button>
     </div>
   </div>
 </div>
@@ -6591,10 +6672,9 @@ function openNotifModal(title, content) {
 }
 
 // ===== SUBMISSIONS MODAL =====
-function openSubmissionsModal(assignment) {
-  document.getElementById('sub-title').textContent = assignment+' — Submissions';
-  openModal('modal-submissions');
-}
+// The old mockup took an assignment *title* and showed four invented students.
+// Kept as a thin alias so any remaining call site lands on the real popup.
+function openSubmissionsModal(assessmentId) { return openAssessmentDetail(assessmentId); }
 
 
 // ===== AUTH & ROLES =====
@@ -15349,8 +15429,10 @@ async function loadStudentAssessments() {
     const rows = await api('GET', '/assessments/my');
     const today = new Date().toISOString().split('T')[0];
     const graded = rows.filter(r => r.score !== null && r.score !== undefined);
-    const submitted = rows.filter(r => r.submission_id);
-    const pending = rows.filter(r => !r.submission_id);
+    // A submissions row can now exist just to hold a progress marker, so "submitted"
+    // is submitted_at — not the mere existence of the row.
+    const submitted = rows.filter(r => r.submitted_at);
+    const pending = rows.filter(r => !r.submitted_at);
     const avgPct = graded.length ? Math.round(graded.reduce((s, r) => s + (r.score * 100 / (r.total_marks || 100)), 0) / graded.length) : 0;
     let html = '<div class="kpi-row kpi-4">'
       + '<div class="kpi-card primary"><div class="kpi-label">Total Assessments</div><div class="kpi-value">' + rows.length + '</div><div class="kpi-sub">In my batch</div></div>'
@@ -15359,16 +15441,28 @@ async function loadStudentAssessments() {
       + '<div class="kpi-card ' + (avgPct >= 70 ? 'success' : 'danger') + '"><div class="kpi-label">My Avg Score</div><div class="kpi-value">' + (graded.length ? avgPct + '%' : '--') + '</div><div class="kpi-sub">Across graded work</div></div>'
       + '</div>';
     html += '<div class="card"><h3 style="margin:0 0 12px;font-size:15px">My Assignments & Quizzes</h3><div class="table-wrap"><table>'
-      + '<thead><tr><th>Title</th><th>Type</th><th>Batch</th><th>Due Date</th><th>Files</th><th>My Status</th><th>Score</th><th>Grade</th></tr></thead><tbody>'
+      + '<thead><tr><th>Title</th><th>Type</th><th>Batch</th><th>Due Date</th><th>Material</th><th>My Progress</th><th>Status</th><th>Score</th><th></th></tr></thead><tbody>'
       + (rows.map(r => {
           let st;
           if (r.score !== null && r.score !== undefined) st = '<span class="badge badge-green">Graded</span>';
-          else if (r.submission_id) st = '<span class="badge badge-blue">Submitted</span>';
+          else if (r.submitted_at) st = '<span class="badge badge-blue">Submitted</span>';
           else if (r.due_date && r.due_date < today) st = '<span class="badge badge-red">Overdue</span>';
           else st = '<span class="badge badge-yellow">Pending</span>';
-          const score = (r.score !== null && r.score !== undefined) ? (r.score + '/' + (r.total_marks || 100)) : '--';
-          return '<tr><td><strong>' + (r.title || '--') + '</strong></td><td>' + (r.type || 'assignment') + '</td><td>' + (r.batch_name || '--') + '</td><td>' + (r.due_date || '--') + '</td><td>' + assessFilesCell(r) + '</td><td>' + st + '</td><td>' + score + '</td><td>' + (r.grade || '--') + '</td></tr>';
-        }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
+          const score = (r.score !== null && r.score !== undefined) ? (r.score + '/' + (r.total_marks || 100)) + (r.grade ? ' (' + esc(r.grade) + ')' : '') : '--';
+          // Progress is the student's own tracker and stays editable until they
+          // actually hand the work in, at which point it is settled.
+          const ws = r.work_status || 'todo';
+          const prog = r.submitted_at
+            ? '<span class="badge badge-green">Done</span>'
+            : '<select class="form-control" style="width:auto;padding:2px 6px;font-size:12px" onchange="studentSetStatus(' + r.id + ', this.value)">'
+              + ['todo', 'in_progress', 'done'].map(v => '<option value="' + v + '"' + (v === ws ? ' selected' : '') + '>' + AD_WORK_LABEL[v] + '</option>').join('')
+              + '</select>';
+          const act = '<div style="display:flex;gap:6px;flex-wrap:wrap">'
+            + '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + r.id + ')">View</button>'
+            + (r.submitted_at ? '' : '<button class="btn btn-primary btn-sm" onclick="openSubmitWork(' + r.id + ')">Submit</button>')
+            + '</div>';
+          return '<tr><td><strong>' + esc(r.title || '--') + '</strong></td><td>' + esc(r.type || 'assignment') + '</td><td>' + esc(r.batch_name || '--') + '</td><td>' + esc(r.due_date || '--') + '</td><td>' + assessFilesCell(r) + '</td><td>' + prog + '</td><td>' + st + '</td><td>' + score + '</td><td>' + act + '</td></tr>';
+        }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
       + '</tbody></table></div></div>';
     cont.innerHTML = html;
   } catch (e) { cont.innerHTML = '<div class="card" style="padding:20px;text-align:center;color:var(--danger)">Error: ' + e.message + '</div>'; }
@@ -15398,26 +15492,176 @@ async function loadAssessments() {
       if(kpis[3]) kpis[3].querySelector('.kpi-value').textContent = summary.submission_rate + '%';
     } catch(eSumm) {}
 
-    const assignTbody = document.querySelector('#assess-assignments tbody');
-    if(assignTbody) {
-      const today = new Date().toISOString().split('T')[0];
-      assignTbody.innerHTML = assessments.map(a => {
-        const isOverdue = a.due_date && a.due_date < today;
-        const isDueToday = a.due_date === today;
-        const sbdg = isOverdue ? badge('Overdue','br') : isDueToday ? badge('Due Today','by') : badge('Open','bg');
-        const nFiles = Number(a.attachment_count) || 0;
-        const filesBtn = '<button class="btn btn-outline btn-sm" title="Attached material" onclick="openAssessmentFiles(' + a.id + ',\'' + (a.title||'').replace(/'/g,"\\'") + '\')">&#128206; Files' + (nFiles ? ' (' + nFiles + ')' : '') + '</button>';
-        return '<tr><td><strong>' + (a.title||'--') + '</strong></td><td>' + (a.batch_name||'--') + '</td><td>' + (a.due_date||'--') + '</td><td>' + (a.submission_count||0) + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" onclick="openSubmissionsModal(\'' + (a.title||'').replace(/'/g,"\\'") + '\')">Submissions</button>' + filesBtn + '</div></td></tr>';
-      }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">No assessments</td></tr>';
-    }
+    // Cached so the filter controls can re-render without re-fetching: the filters are
+    // a way of finding one assessment among many, and a round trip per keystroke would
+    // make the search box feel broken.
+    _assessments = assessments || [];
+    afSyncBatchOptions();
+    renderAssessmentRows();
 
     const gradingTbody = document.querySelector('#assess-grading tbody');
     if(gradingTbody) {
-      gradingTbody.innerHTML = gradingQ.map(sub =>
-        '<tr><td>' + (sub.student_name||'--') + '</td><td>' + (sub.assessment_title||'--') + '</td><td>' + (sub.batch_name||'--') + '</td><td>' + (sub.submitted_at ? new Date(sub.submitted_at).toLocaleDateString('en-IN') : '--') + '</td><td><button class="btn btn-primary btn-sm" onclick="openGradeModalAPI(' + sub.id + ',\'' + (sub.student_name||'').replace(/'/g,"\\'") + '\',\'' + (sub.assessment_title||'').replace(/'/g,"\\'") + '\',' + (sub.total_marks||100) + ')">Grade</button></td></tr>'
-      ).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:16px">No pending submissions</td></tr>';
+      gradingTbody.innerHTML = gradingQ.map(sub => {
+        // `late` is decided by the server against the assessment's current due date.
+        const lateBadge = sub.late ? ' <span class="badge badge-red">Late</span>' : '';
+        return '<tr><td>' + esc(sub.student_name||'--') + '</td><td>' + esc(sub.assessment_title||'--') + lateBadge + '</td><td>' + esc(sub.batch_name||'--') + '</td>'
+          + '<td>' + (sub.submitted_at ? new Date(sub.submitted_at).toLocaleDateString('en-IN') : '--')
+          + (sub.due_date ? '<div style="font-size:11px;color:var(--gray-400)">due ' + esc(sub.due_date) + '</div>' : '') + '</td>'
+          + '<td><button class="btn btn-primary btn-sm" onclick="openGradeModalAPI(' + sub.id + ',\'' + (sub.student_name||'').replace(/'/g,"\\'") + '\',\'' + (sub.assessment_title||'').replace(/'/g,"\\'") + '\',' + (sub.total_marks||100) + ')">Grade</button></td></tr>';
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:16px">No pending submissions</td></tr>';
     }
   } catch(e) { toast('Assessments: ' + e.message, 'error'); }
+}
+
+// ── Staff assessments list: filtering ────────────────────────────────────────
+let _assessments = [];
+
+// Batch options are built from the assessments actually on screen rather than from
+// /batches, so a trainer never sees a batch they cannot have assessments in, and the
+// list cannot offer a filter that returns nothing.
+function afSyncBatchOptions() {
+  const sel = document.getElementById('af-batch');
+  if (!sel) return;
+  const prev = sel.value;
+  const names = [...new Set(_assessments.map(a => a.batch_name).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">All batches</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+  if (names.includes(prev)) sel.value = prev;
+}
+
+function clearAssessmentFilters() {
+  const ids = ['af-search', 'af-batch', 'af-status'];
+  ids.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  const chk = document.getElementById('af-ungraded');
+  if (chk) chk.checked = false;
+  renderAssessmentRows();
+}
+
+function renderAssessmentRows() {
+  const assignTbody = document.querySelector('#assess-assignments tbody');
+  if (!assignTbody) return;
+  const val = id => { const el = document.getElementById(id); return el ? String(el.value || '').trim().toLowerCase() : ''; };
+  const q = val('af-search');
+  const fBatch = val('af-batch');
+  const fStatus = val('af-status');
+  const ungradedOnly = !!(document.getElementById('af-ungraded') || {}).checked;
+
+  const rows = _assessments.filter(a => {
+    if (q && !String(a.title || '').toLowerCase().includes(q)) return false;
+    if (fBatch && String(a.batch_name || '').toLowerCase() !== fBatch) return false;
+    // Anything not explicitly closed counts as open, so assessments created before
+    // the status column existed are not filtered into invisibility.
+    if (fStatus && (String(a.status || 'open').toLowerCase() === 'closed' ? 'closed' : 'open') !== fStatus) return false;
+    // "Needs grading" means work has arrived that nobody has marked yet — the thing a
+    // trainer is usually hunting for.
+    if (ungradedOnly && !((Number(a.submission_count) || 0) > (Number(a.graded_count) || 0))) return false;
+    return true;
+  });
+
+  const countEl = document.getElementById('af-count');
+  if (countEl) countEl.textContent = rows.length === _assessments.length ? '' : rows.length + ' of ' + _assessments.length;
+
+  const today = new Date().toISOString().split('T')[0];
+  assignTbody.innerHTML = rows.map(a => {
+    const closed = String(a.status || '').toLowerCase() === 'closed';
+    const isOverdue = a.due_date && a.due_date < today;
+    const isDueToday = a.due_date === today;
+    // Closed wins over the date badges: once it stops accepting work, "Overdue" is
+    // no longer the useful thing to say about it.
+    const sbdg = closed ? badge('Closed','bgr') : isOverdue ? badge('Overdue','br') : isDueToday ? badge('Due Today','by') : badge('Open','bg');
+    const nFiles = Number(a.attachment_count) || 0;
+    const esq = s => String(s || '').replace(/'/g, "\\'");
+    const filesBtn = '<button class="btn btn-outline btn-sm" title="Attached material" onclick="openAssessmentFiles(' + a.id + ',\'' + esq(a.title) + '\')">&#128206; Files' + (nFiles ? ' (' + nFiles + ')' : '') + '</button>';
+    // Submissions read as "handed in / people who were given it", so a batch that
+    // has only half answered is obvious from the list without opening anything.
+    const roster = Number(a.roster_count) || 0;
+    const subs = (Number(a.submission_count) || 0) + (roster ? ' / ' + roster : '');
+    const handedIn = (Number(a.submission_count) || 0) > 0;
+    return '<tr><td><strong>' + esc(a.title||'--') + '</strong></td><td>' + esc(a.batch_name||'--') + '</td><td>' + esc(a.due_date||'--') + '</td><td>' + subs + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td>'
+      + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
+      +   '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + a.id + ')">View</button>'
+      +   '<button class="btn btn-outline btn-sm" onclick="openEditAssignmentModal(' + a.id + ')">Edit</button>'
+      +   '<button class="btn btn-outline btn-sm" title="Reuse this assessment in another batch" onclick="openCopyAssignment(' + a.id + ')">Copy</button>'
+      +   filesBtn
+      +   '<button class="btn btn-outline btn-sm" onclick="setAssessmentStatus(' + a.id + ',\'' + (closed ? 'open' : 'closed') + '\')">' + (closed ? 'Reopen' : 'Close') + '</button>'
+      // Deleting destroys the brief and its files, so it is only offered while nothing
+      // has been handed in. After that the server refuses anyway — this just avoids
+      // showing a button that can only fail.
+      +   (handedIn ? '' : '<button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="deleteAssessment(' + a.id + ',\'' + esq(a.title) + '\')">Delete</button>')
+      + '</div></td></tr>';
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">' + (_assessments.length ? 'No assessments match these filters' : 'No assessments') + '</td></tr>';
+}
+
+// Close is the non-destructive counterpart to Delete: submissions and marks survive,
+// but no new work can arrive.
+async function setAssessmentStatus(id, status) {
+  if (status === 'closed' && !(await uiConfirm('Close this assessment? Students will no longer be able to submit or upload files. Existing submissions and marks are kept.'))) return;
+  try {
+    await api('PUT', '/assessments/' + id, { status });
+    toast(status === 'closed' ? 'Assessment closed' : 'Assessment reopened', 'success');
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not change the status', 'error'); }
+}
+
+async function deleteAssessment(id, title) {
+  if (!(await uiConfirm('Delete "' + (title || 'this assessment') + '"? The brief and any attached material will be removed. This cannot be undone.'))) return;
+  try {
+    await api('DELETE', '/assessments/' + id);
+    toast('Assessment deleted', 'success');
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not delete this assessment', 'error'); }
+}
+
+// ── Copy an assessment into another batch ────────────────────────────────────
+let _cpSourceId = null;
+
+async function openCopyAssignment(id) {
+  _cpSourceId = id;
+  const a = _assessments.find(x => Number(x.id) === Number(id));
+  document.getElementById('cp-source').innerHTML = a
+    ? 'Copying <strong>' + esc(a.title || '') + '</strong> from ' + esc(a.batch_name || 'its batch') + '. The brief and its ' + (Number(a.attachment_count) || 0) + ' attached file(s) are duplicated; submissions and marks are not.'
+    : '';
+  document.getElementById('cp-title').value = '';
+  document.getElementById('cp-title').placeholder = a ? a.title : 'Same title';
+  document.getElementById('cp-due').value = (a && a.due_date) ? String(a.due_date).slice(0, 10) : '';
+  const sel = document.getElementById('cp-batch');
+  sel.innerHTML = '<option value="">Loading…</option>';
+  openModal('modal-copy-assignment');
+  try {
+    const batches = await api('GET', '/batches');
+    // Active batches only, matching the create form — copying into a finished batch
+    // sets work nobody will do. The source batch is left out because the server
+    // rejects copying onto itself, so offering it would only produce an error.
+    sel.innerHTML = '<option value="">-- Select Batch --</option>' + (batches || [])
+      .filter(b => b.status === 'active' && (!a || Number(b.id) !== Number(a.batch_id)))
+      .map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+  } catch (e) {
+    sel.innerHTML = '<option value="">Could not load batches</option>';
+    toast(e.message || 'Could not load batches', 'error');
+  }
+}
+
+async function copyAssignmentAPI() {
+  const batchId = document.getElementById('cp-batch').value;
+  if (!batchId) return toast('Choose a batch to copy into', 'error');
+  const btn = document.getElementById('cp-btn');
+  const title = document.getElementById('cp-title').value.trim();
+  const due = document.getElementById('cp-due').value;
+  btn.disabled = true; btn.textContent = 'Copying…';
+  try {
+    const res = await api('POST', '/assessments/' + _cpSourceId + '/copy', {
+      batch_id: Number(batchId),
+      title: title || undefined,
+      due_date: due || null,
+    });
+    toast(res.message || 'Copied', 'success');
+    if (res.files_skipped) toast(res.files_skipped + ' file(s) could not be copied — re-upload them on the new assessment', 'error');
+    closeModal('modal-copy-assignment');
+    loadAssessments();
+  } catch (e) {
+    toast(e.message || 'Could not copy this assessment', 'error');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Copy';
+  }
 }
 
 function openGradeModalAPI(submissionId, student, assessment, totalMarks) {
@@ -15449,19 +15693,60 @@ async function submitGradeAPI() {
   } catch(e) { toast('Error grading: ' + e.message, 'error'); }
 }
 
-async function openCreateAssignmentModal() {
-  // Populate batch dropdown
+// The Create/Edit modal is one form in two modes. null = creating.
+let _caEditId = null;
+
+// The batch list a trainer sees is already scoped by the server (GET /batches
+// returns only their own batches), so no filtering by role is needed here — the
+// same dropdown gives an admin every active batch and a trainer only theirs.
+async function caLoadBatches(includeId) {
   const bSel = document.getElementById('ca-batch');
-  if(bSel && bSel.options.length <= 1) {
-    try {
-      const batches = await api('GET', '/batches');
-      bSel.innerHTML = '<option value="">-- Select Batch --</option>' +
-        batches.filter(b => b.status === 'active').map(b => '<option value="' + b.id + '">' + b.name + '</option>').join('');
-    } catch(e) {}
-  }
+  if (!bSel) return;
+  try {
+    const batches = await api('GET', '/batches');
+    // An assignment can outlive its batch's "active" window, so when editing, the
+    // assessment's own batch is kept in the list even if it is no longer active —
+    // otherwise the dropdown would silently show the wrong batch.
+    const usable = batches.filter(b => b.status === 'active' || Number(b.id) === Number(includeId));
+    bSel.innerHTML = '<option value="">-- Select Batch --</option>' +
+      usable.map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+  } catch (e) {}
+}
+
+function caSetMode(editing, assessment) {
+  _caEditId = editing ? assessment.id : null;
+  const heading = document.getElementById('ca-heading');
+  const btn = document.getElementById('ca-submit-btn');
+  const bSel = document.getElementById('ca-batch');
+  const lock = document.getElementById('ca-batch-locked');
+  const filesGroup = document.getElementById('ca-files-group');
+  if (heading) heading.textContent = editing ? 'Edit Assignment' : 'Create Assignment';
+  if (btn) btn.textContent = editing ? 'Save Changes' : 'Create Assignment';
+  if (bSel) bSel.disabled = !!editing;
+  if (lock) lock.style.display = editing ? '' : 'none';
+  // When editing, attachments are managed in the Files popup, where they can be
+  // removed one at a time — a second "add files" control here would be a worse
+  // version of it.
+  if (filesGroup) filesGroup.style.display = editing ? 'none' : '';
+}
+
+function caFill(a) {
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; };
+  set('ca-title', a ? a.title : '');
+  set('ca-due', a ? (a.due_date || '') : '');
+  set('ca-marks', a ? (a.total_marks || 100) : 100);
+  set('ca-description', a ? (a.description || '') : '');
+  set('ca-type', a ? (a.type || 'assignment') : 'assignment');
+  set('ca-batch', a ? (a.batch_id || '') : '');
+}
+
+async function openCreateAssignmentModal() {
+  caSetMode(false, null);
+  await caLoadBatches();
+  caFill(null);
   // Default due date to tomorrow
   const dueEl = document.getElementById('ca-due');
-  if(dueEl && !dueEl.value) {
+  if (dueEl && !dueEl.value) {
     const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
     dueEl.value = tomorrow.toISOString().split('T')[0];
   }
@@ -15469,19 +15754,43 @@ async function openCreateAssignmentModal() {
   openModal('modal-create-assignment');
 }
 
-async function createAssignmentAPI() {
-  const title = (document.getElementById('ca-title') || {}).value || '';
-  const batchId = (document.getElementById('ca-batch') || {}).value || '';
-  const dueDate = (document.getElementById('ca-due') || {}).value || '';
-  const marks = parseInt((document.getElementById('ca-marks') || {}).value) || 100;
-  if(!title) { toast('Please enter a title', 'error'); return; }
-  if(!batchId) { toast('Please select a batch', 'error'); return; }
-  if(!dueDate) { toast('Please set a due date', 'error'); return; }
+async function openEditAssignmentModal(assessmentId) {
+  try {
+    const data = await api('GET', '/assessments/' + assessmentId + '/detail');
+    if (!data.can_edit) { toast('You do not have permission to edit this assignment', 'error'); return; }
+    caSetMode(true, data.assessment);
+    await caLoadBatches(data.assessment.batch_id);
+    caFill(data.assessment);
+    caResetFiles();
+    openModal('modal-create-assignment');
+  } catch (e) { toast(e.message || 'Could not open this assignment', 'error'); }
+}
+
+async function saveAssignmentAPI() {
+  const val = id => ((document.getElementById(id) || {}).value || '');
+  const title = val('ca-title').trim();
+  const batchId = val('ca-batch');
+  const dueDate = val('ca-due');
+  const type = val('ca-type') || 'assignment';
+  const description = val('ca-description').trim();
+  const marks = parseInt(val('ca-marks')) || 100;
+  if (!title) { toast('Please enter a title', 'error'); return; }
+  if (!_caEditId && !batchId) { toast('Please select a batch', 'error'); return; }
+  if (!dueDate) { toast('Please set a due date', 'error'); return; }
   const btn = document.getElementById('ca-submit-btn');
   const btnLabel = btn ? btn.textContent : '';
   try {
-    if (btn) { btn.disabled = true; btn.textContent = 'Creating\u2026'; }
-    const created = await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type: 'assignment', due_date: dueDate, total_marks: marks });
+    if (btn) { btn.disabled = true; btn.textContent = _caEditId ? 'Saving\u2026' : 'Creating\u2026'; }
+
+    if (_caEditId) {
+      const res = await api('PUT', '/assessments/' + _caEditId, { title, type, due_date: dueDate, total_marks: marks, description });
+      closeModal('modal-create-assignment');
+      toast(res.regraded ? 'Assignment updated — existing grades were recalculated against the new total' : 'Assignment updated', 'success');
+      loadAssessments();
+      return;
+    }
+
+    const created = await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type, due_date: dueDate, total_marks: marks, description });
     // The assignment exists now. Files go up second because they need its id — so
     // a failed upload leaves a usable assignment, and we say exactly that rather
     // than reporting the whole thing as failed.
@@ -15493,7 +15802,7 @@ async function createAssignmentAPI() {
       } catch (upErr) {
         closeModal('modal-create-assignment');
         caResetFiles();
-        document.getElementById('ca-title').value = '';
+        caFill(null);
         toast('Assignment created, but the files did not upload: ' + upErr.message, 'warning');
         loadAssessments();
         return;
@@ -15501,12 +15810,14 @@ async function createAssignmentAPI() {
     }
     closeModal('modal-create-assignment');
     caResetFiles();
-    document.getElementById('ca-title').value = '';
+    caFill(null);
     toast('Assignment created successfully', 'success');
     loadAssessments();
   } catch(e) { toast('Error: ' + e.message, 'error'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = btnLabel || 'Create Assignment'; } }
 }
+// Kept so any older call site still works.
+function createAssignmentAPI() { return saveAssignmentAPI(); }
 
 // ===================================================
 // ASSESSMENT ATTACHMENTS
@@ -15693,6 +16004,365 @@ async function afDeleteFile(fileId, name) {
     await afRefresh();
     loadAssessments();
   } catch (e) { toast(e.message || 'Could not remove the file', 'error'); }
+}
+
+// ===================================================
+// ASSESSMENT DETAIL  ("View")
+// ===================================================
+// One popup, two shapes, decided by the server. Staff get the full roster —
+// everyone ever enrolled in the batch, including students who have since moved on,
+// because those students were given the work and still owe it. A student gets the
+// brief, the attached material and their own submission only.
+let _adAssessment = null;
+
+const AD_WORK_LABEL = { todo: 'To Do', in_progress: 'In Progress', done: 'Done' };
+const AD_WORK_BADGE = { todo: 'badge-gray', in_progress: 'badge-yellow', done: 'badge-green' };
+
+function adStatCard(label, value, tone) {
+  return '<div style="flex:1;min-width:110px;background:var(--gray-50,#f9fafb);border:1px solid var(--gray-200,#e5e7eb);border-radius:8px;padding:10px 12px;text-align:center">'
+    + '<div style="font-size:22px;font-weight:700;color:' + (tone || 'var(--primary)') + '">' + value + '</div>'
+    + '<div style="font-size:11px;color:var(--gray-600);margin-top:2px">' + label + '</div></div>';
+}
+
+function adFileUrl(fileId) {
+  return API + '/assessments/submission-files/' + fileId + '?token=' + encodeURIComponent(token || '');
+}
+
+async function openAssessmentDetail(assessmentId) {
+  _adAssessment = null;
+  document.getElementById('ad-title').textContent = 'Assessment';
+  document.getElementById('ad-body').innerHTML = '<div style="color:var(--gray-400);padding:20px;text-align:center">Loading\u2026</div>';
+  document.getElementById('ad-footer').innerHTML = '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\')">Close</button>';
+  openModal('modal-assessment-detail');
+  await adRefresh(assessmentId);
+}
+
+async function adRefresh(assessmentId) {
+  const body = document.getElementById('ad-body');
+  try {
+    const data = await api('GET', '/assessments/' + assessmentId + '/detail');
+    _adAssessment = data.assessment;
+    const a = data.assessment;
+    document.getElementById('ad-title').textContent = (a.title || 'Assessment');
+
+    const today = new Date().toISOString().split('T')[0];
+    const overdue = a.due_date && a.due_date < today;
+
+    let html = '<div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;margin-bottom:14px">'
+      + '<div><div style="font-size:11px;color:var(--gray-500)">Batch</div><strong>' + esc(a.batch_name || '--') + '</strong></div>'
+      + '<div><div style="font-size:11px;color:var(--gray-500)">Type</div><strong style="text-transform:capitalize">' + esc(a.type || 'assignment') + '</strong></div>'
+      + '<div><div style="font-size:11px;color:var(--gray-500)">Due date</div><strong' + (overdue ? ' style="color:var(--danger,#dc2626)"' : '') + '>' + esc(a.due_date || 'Not set') + (overdue ? ' (overdue)' : '') + '</strong></div>'
+      + '<div><div style="font-size:11px;color:var(--gray-500)">Total marks</div><strong>' + (a.total_marks || 100) + '</strong></div>'
+      + (a.created_by_name ? '<div><div style="font-size:11px;color:var(--gray-500)">Set by</div><strong>' + esc(a.created_by_name) + '</strong></div>' : '')
+      + '</div>';
+
+    if (a.description) {
+      html += '<div style="margin-bottom:14px"><div style="font-size:11px;color:var(--gray-500);margin-bottom:4px">Instructions</div>'
+        + '<div style="background:var(--gray-50,#f9fafb);border-radius:6px;padding:10px 12px;font-size:13px;white-space:pre-wrap">' + esc(a.description) + '</div></div>';
+    }
+
+    const atts = data.attachments || [];
+    html += '<div style="margin-bottom:16px"><div style="font-size:11px;color:var(--gray-500);margin-bottom:6px">Material from the trainer (' + atts.length + ')</div>';
+    html += atts.length
+      ? atts.map(f => '<div style="display:flex;align-items:center;gap:10px;border:1px solid var(--gray-200,#e5e7eb);border-radius:6px;padding:7px 10px;margin-bottom:6px">'
+          + '<span style="font-size:16px">' + assessFileIcon(f) + '</span>'
+          + '<div style="flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.file_name || 'file') + '</div>'
+          + '<span style="font-size:11px;color:var(--gray-500)">' + assessFileSize(f.size_bytes) + '</span>'
+          + '<a href="#" onclick="openFilePreview(\'' + assessFileUrl(f.id).replace(/'/g, "\\'") + '\',\'' + (f.file_name || 'file').replace(/'/g, "\\'") + '\');return false" class="btn btn-outline btn-sm" style="text-decoration:none">View</a>'
+          + '</div>').join('')
+      : '<div style="font-size:13px;color:var(--gray-400)">Nothing attached.</div>';
+    html += '</div>';
+
+    body.innerHTML = html + (currentUser && currentUser.role === 'student' ? adStudentSection(data) : adStaffSection(data));
+    adRenderFooter(data);
+  } catch (e) {
+    body.innerHTML = '<div style="padding:20px;text-align:center;color:var(--danger)">' + esc(e.message || 'Could not load this assessment') + '</div>';
+  }
+}
+
+// Staff: the counts Khadar asked for, then the roster behind them.
+function adStaffSection(data) {
+  const c = data.counts || {};
+  const roster = data.roster || [];
+  let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'
+    + adStatCard('Submitted', c.submitted || 0, 'var(--success,#16a34a)')
+    + adStatCard('Not submitted', c.not_submitted || 0, 'var(--danger,#dc2626)')
+    + adStatCard('In progress', c.in_progress || 0, 'var(--warning,#d97706)')
+    + adStatCard('Graded', c.graded || 0)
+    + adStatCard('On roster', c.roster || 0, 'var(--gray-600)')
+    + '</div>';
+
+  if (c.past_students) {
+    // These students are on the roster on purpose — they were given this work — but
+    // chasing someone who has left the batch is usually not what staff want, so the
+    // popup says so rather than leaving them to work it out from the names.
+    html += '<div style="font-size:12px;color:var(--gray-600);background:var(--gray-50,#f9fafb);border-radius:6px;padding:8px 10px;margin-bottom:12px">'
+      + c.past_students + ' student' + (c.past_students === 1 ? ' is' : 's are') + ' no longer in this batch but were enrolled when the work was set, so they are still counted below.</div>';
+  }
+
+  html += '<div class="table-wrap"><table><thead><tr>'
+    + '<th>Student</th><th>Progress</th><th>Submitted</th><th>Work</th><th>Score</th><th></th>'
+    + '</tr></thead><tbody>';
+  html += roster.map(r => {
+    const left = r.enrollment_status !== 'active'
+      ? ' <span class="badge badge-gray" title="Left this batch on ' + esc(r.ended_date || '') + '">' + esc(r.enrollment_status) + '</span>' : '';
+    const work = r.submitted_at
+      ? '<span class="badge badge-green">Submitted</span>'
+      : '<span class="badge ' + (AD_WORK_BADGE[r.work_status] || 'badge-gray') + '">' + (AD_WORK_LABEL[r.work_status] || 'To Do') + '</span>';
+    const bits = [];
+    if (r.file_count) bits.push('&#128206; ' + r.file_count);
+    if (r.links) bits.push('&#128279;');
+    if (r.content) bits.push('&#128221;');
+    const score = (r.score !== null && r.score !== undefined)
+      ? r.score + '/' + (data.assessment.total_marks || 100) + (r.grade ? ' (' + esc(r.grade) + ')' : '') : '--';
+    const act = r.submitted_at
+      ? '<button class="btn btn-outline btn-sm" onclick="adOpenSubmission(' + r.submission_id + ',\'' + String(r.student_name || '').replace(/'/g, "\\'") + '\')">Open</button>'
+      : '';
+    return '<tr><td>' + esc(r.student_name || r.student_code || '--') + left + '</td>'
+      + '<td>' + work + '</td>'
+      + '<td>' + (r.submitted_at ? esc(String(r.submitted_at).slice(0, 16)) : '<span style="color:var(--gray-400)">--</span>') + '</td>'
+      + '<td>' + (bits.join(' ') || '<span style="color:var(--gray-400)">--</span>') + '</td>'
+      + '<td>' + score + '</td><td>' + act + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:16px">Nobody is enrolled in this batch yet</td></tr>';
+  return html + '</tbody></table></div>';
+}
+
+// Student: their own work only — a classmate's marks are not theirs to read.
+function adStudentSection(data) {
+  const s = data.my_submission;
+  const status = s ? (s.status || 'todo') : 'todo';
+  let html = '<div style="border-top:1px solid var(--gray-200,#e5e7eb);padding-top:14px">'
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">'
+    + '<span style="font-size:12px;color:var(--gray-500)">My progress</span>'
+    + '<select class="form-control" id="ad-my-status" style="width:auto;padding:4px 8px;font-size:13px" onchange="adSetMyStatus(this.value)"'
+    + (s && s.submitted_at ? ' disabled' : '') + '>'
+    + ['todo', 'in_progress', 'done'].map(v => '<option value="' + v + '"' + (v === status ? ' selected' : '') + '>' + AD_WORK_LABEL[v] + '</option>').join('')
+    + '</select>'
+    + (s && s.submitted_at ? '<span class="badge badge-green">Submitted ' + esc(String(s.submitted_at).slice(0, 16)) + '</span>' : '')
+    + '</div>';
+
+  if (s && s.submitted_at) {
+    html += '<div style="font-size:11px;color:var(--gray-500);margin-bottom:6px">My submission</div>';
+    html += (s.files || []).map(f => '<div style="display:flex;align-items:center;gap:10px;border:1px solid var(--gray-200,#e5e7eb);border-radius:6px;padding:7px 10px;margin-bottom:6px">'
+        + '<span style="font-size:16px">' + assessFileIcon(f) + '</span>'
+        + '<div style="flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.file_name || 'file') + '</div>'
+        + '<a href="#" onclick="openFilePreview(\'' + adFileUrl(f.id).replace(/'/g, "\\'") + '\',\'' + (f.file_name || 'file').replace(/'/g, "\\'") + '\');return false" class="btn btn-outline btn-sm" style="text-decoration:none">View</a>'
+        + '</div>').join('');
+    if (s.links) html += '<div style="font-size:13px;margin-bottom:6px"><span style="color:var(--gray-500)">Links:</span><div style="white-space:pre-wrap">' + esc(s.links) + '</div></div>';
+    if (s.content) html += '<div style="font-size:13px;margin-bottom:6px"><span style="color:var(--gray-500)">Notes:</span><div style="white-space:pre-wrap">' + esc(s.content) + '</div></div>';
+    if (s.score !== null && s.score !== undefined) {
+      html += '<div style="background:var(--gray-50,#f9fafb);border-radius:6px;padding:10px 12px;margin-top:10px;font-size:13px">'
+        + '<strong>Marked: ' + s.score + '/' + (data.assessment.total_marks || 100) + (s.grade ? ' \u00b7 ' + esc(s.grade) : '') + '</strong>'
+        + (s.feedback ? '<div style="margin-top:6px;white-space:pre-wrap">' + esc(s.feedback) + '</div>' : '') + '</div>';
+    } else {
+      html += '<div style="font-size:12px;color:var(--gray-500);margin-top:8px">Waiting to be marked. Your submission can no longer be changed.</div>';
+    }
+  } else {
+    html += '<div style="font-size:13px;color:var(--gray-500)">You have not submitted anything yet.</div>';
+  }
+  return html + '</div>';
+}
+
+function adRenderFooter(data) {
+  const f = document.getElementById('ad-footer');
+  if (!f) return;
+  const a = data.assessment;
+  let extra = '';
+  if (currentUser && currentUser.role === 'student') {
+    const s = data.my_submission;
+    if (!s || !s.submitted_at) {
+      extra = '<button class="btn btn-primary" onclick="openSubmitWork(' + a.id + ')">Submit Work</button>';
+    }
+  } else if (data.can_edit) {
+    extra = '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\');openAssessmentFiles(' + a.id + ',\'' + (a.title || '').replace(/'/g, "\\'") + '\')">&#128206; Material</button>'
+      + '<button class="btn btn-primary" onclick="closeModal(\'modal-assessment-detail\');openEditAssignmentModal(' + a.id + ')">Edit</button>';
+  }
+  f.innerHTML = '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\')">Close</button>' + extra;
+}
+
+// Staff drill-down into one student's handed-in work, straight from the roster.
+async function adOpenSubmission(submissionId, studentName) {
+  document.getElementById('sk-title').textContent = 'Submitted work' + (studentName ? ' \u2014 ' + studentName : '');
+  document.getElementById('sk-body').innerHTML = '<div style="color:var(--gray-400);padding:20px;text-align:center">Loading\u2026</div>';
+  openModal('modal-student-work');
+  try {
+    const data = await api('GET', '/assessments/submissions/' + submissionId + '/files');
+    const s = data.submission || {};
+    let html = (s.files || []).map(f => '<div style="display:flex;align-items:center;gap:10px;border:1px solid var(--gray-200,#e5e7eb);border-radius:6px;padding:8px 10px;margin-bottom:6px">'
+        + '<span style="font-size:16px">' + assessFileIcon(f) + '</span>'
+        + '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.file_name || 'file') + '</div>'
+        + '<div style="font-size:11px;color:var(--gray-500)">' + assessFileSize(f.size_bytes) + '</div></div>'
+        + '<a href="#" onclick="openFilePreview(\'' + adFileUrl(f.id).replace(/'/g, "\\'") + '\',\'' + (f.file_name || 'file').replace(/'/g, "\\'") + '\');return false" class="btn btn-outline btn-sm" style="text-decoration:none">View</a>'
+        + '<a href="' + adFileUrl(f.id) + '" download="' + esc(f.file_name || 'file') + '" class="btn btn-outline btn-sm" style="text-decoration:none">Download</a>'
+        + '</div>').join('') || '<div style="font-size:13px;color:var(--gray-400)">No files were attached.</div>';
+    if (s.links) html += '<div style="margin-top:10px;font-size:13px"><div style="color:var(--gray-500);font-size:11px">Links</div><div style="white-space:pre-wrap">' + esc(s.links) + '</div></div>';
+    if (s.content) html += '<div style="margin-top:10px;font-size:13px"><div style="color:var(--gray-500);font-size:11px">Notes</div><div style="white-space:pre-wrap">' + esc(s.content) + '</div></div>';
+    if (s.submitted_at) html += '<div style="margin-top:12px;font-size:11px;color:var(--gray-500)">Submitted ' + esc(String(s.submitted_at).slice(0, 16)) + '</div>';
+    // Marking happens here too, so a trainer reading the work does not have to find
+    // the same student again in the Grading Queue.
+    if (s.score === null || s.score === undefined) {
+      html += '<div style="margin-top:12px;border-top:1px solid var(--gray-200,#e5e7eb);padding-top:10px">'
+        + '<button class="btn btn-primary btn-sm" onclick="closeModal(\'modal-student-work\');openGradeModalAPI(' + s.id + ',\'' + String(studentName || '').replace(/'/g, "\\'") + '\',\'' + String((_adAssessment && _adAssessment.title) || '').replace(/'/g, "\\'") + '\',' + ((_adAssessment && _adAssessment.total_marks) || 100) + ')">Grade this submission</button></div>';
+    } else {
+      html += '<div style="margin-top:12px;background:var(--gray-50,#f9fafb);border-radius:6px;padding:10px 12px;font-size:13px"><strong>Marked: ' + s.score + (s.grade ? ' \u00b7 ' + esc(s.grade) : '') + '</strong>'
+        + (s.feedback ? '<div style="margin-top:6px;white-space:pre-wrap">' + esc(s.feedback) + '</div>' : '') + '</div>';
+    }
+    document.getElementById('sk-body').innerHTML = html;
+  } catch (e) {
+    document.getElementById('sk-body').innerHTML = '<div style="padding:20px;text-align:center;color:var(--danger)">' + esc(e.message || 'Could not open this submission') + '</div>';
+  }
+}
+
+// The student's own progress marker. Called from two places — the row selector in
+// the assessments list and the buttons inside the detail modal — so it takes the
+// assessment id explicitly rather than reading whichever one the modal happens to
+// be showing.
+async function studentSetStatus(assessmentId, status) {
+  try {
+    await api('PUT', '/assessments/' + assessmentId + '/my-status', { status });
+    toast('Marked as ' + (AD_WORK_LABEL[status] || status), 'success');
+    // If the detail modal is open on this same assessment, repaint it too, otherwise
+    // the badge inside it would still show the old status.
+    if (_adAssessment && Number(_adAssessment.id) === Number(assessmentId)) await adRefresh(assessmentId);
+    loadAssessments();
+  } catch (e) {
+    toast(e.message || 'Could not update your status', 'error');
+    // The selector still shows the value the student clicked; reload so it snaps
+    // back to what the server actually holds.
+    loadAssessments();
+  }
+}
+
+async function adSetMyStatus(status) {
+  if (!_adAssessment) return;
+  return studentSetStatus(_adAssessment.id, status);
+}
+
+// ===================================================
+// STUDENT SUBMISSION
+// ===================================================
+// Files upload as soon as they are picked rather than on Submit: a student on a
+// slow line who loses the tab mid-upload keeps what already went up, and the
+// submission row exists to hang them off. Submit is the separate, deliberate act
+// that hands the work to the trainer.
+let _swAssessmentId = null;
+let _swFiles = [];
+
+async function openSubmitWork(assessmentId) {
+  _swAssessmentId = assessmentId;
+  _swFiles = [];
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  set('sw-links', ''); set('sw-content', '');
+  document.getElementById('sw-upload-status').textContent = '';
+  document.getElementById('sw-file-list').innerHTML = '';
+  try {
+    const data = await api('GET', '/assessments/' + assessmentId + '/detail');
+    const a = data.assessment;
+    document.getElementById('sw-title').textContent = 'Submit \u2014 ' + (a.title || 'Assessment');
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('sw-due').innerHTML = a.due_date
+      ? ('Due ' + esc(a.due_date) + (a.due_date < today ? ' <span class="badge badge-red">Overdue</span> \u2014 you can still submit; it will be recorded as late.' : ''))
+      : 'No due date set.';
+    // Anything already uploaded in an earlier sitting is shown, so a student does not
+    // add the same file twice.
+    const s = data.my_submission;
+    if (s) {
+      _swFiles = s.files || [];
+      set('sw-links', s.links); set('sw-content', s.content);
+    }
+    swRenderFiles();
+    openModal('modal-submit-work');
+  } catch (e) { toast(e.message || 'Could not open this assessment', 'error'); }
+}
+
+function swRenderFiles() {
+  const box = document.getElementById('sw-file-list');
+  if (!box) return;
+  box.innerHTML = _swFiles.map(f =>
+    '<div style="display:flex;align-items:center;gap:8px;background:var(--gray-100,#f3f4f6);border-radius:6px;padding:6px 10px;font-size:12px">'
+    + '<span>' + assessFileIcon(f) + '</span>'
+    + '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.file_name || 'file') + '</span>'
+    + '<span style="color:var(--gray-500)">' + assessFileSize(f.size_bytes) + '</span>'
+    + '<a href="#" onclick="swRemoveFile(' + f.id + ');return false" title="Remove" style="color:var(--danger,#dc2626);text-decoration:none;font-weight:600">&times;</a>'
+    + '</div>').join('');
+  const btn = document.getElementById('sw-add-btn');
+  if (btn) btn.disabled = _swFiles.length >= ASSESS_MAX_FILES;
+}
+
+async function swUploadFiles(input) {
+  const picked = Array.from((input && input.files) || []);
+  if (input) input.value = '';
+  if (!picked.length || !_swAssessmentId) return;
+  const tooBig = picked.find(f => f.size > ASSESS_MAX_FILE_BYTES);
+  if (tooBig) { toast('"' + tooBig.name + '" is ' + assessFileSize(tooBig.size) + ' — the limit is 25MB per file', 'error'); return; }
+  if (_swFiles.length + picked.length > ASSESS_MAX_FILES) {
+    toast('You can attach at most ' + ASSESS_MAX_FILES + ' files in total', 'error'); return;
+  }
+  const status = document.getElementById('sw-upload-status');
+  try {
+    const res = await swUploadXhr(_swAssessmentId, picked, pct => { if (status) status.textContent = 'Uploading\u2026 ' + pct + '%'; });
+    if (status) status.textContent = '';
+    _swFiles = _swFiles.concat(res.files || []);
+    swRenderFiles();
+    toast(picked.length === 1 ? 'File added' : picked.length + ' files added', 'success');
+  } catch (e) {
+    if (status) status.textContent = '';
+    toast(e.message || 'Upload failed', 'error');
+  }
+}
+
+// XHR rather than fetch, so a 25MB video reports progress instead of leaving the
+// student staring at a silent button (same reason as the trainer's uploader).
+function swUploadXhr(assessmentId, files, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API + '/assessments/' + assessmentId + '/submission-files');
+    if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.round(e.loaded * 100 / e.total)); };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { try { resolve(JSON.parse(xhr.responseText)); } catch (e) { resolve({}); } return; }
+      let msg = 'Upload failed (' + xhr.status + ')';
+      try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed — check your connection'));
+    xhr.send(fd);
+  });
+}
+
+async function swRemoveFile(fileId) {
+  try {
+    await api('DELETE', '/assessments/submission-files/' + fileId);
+    _swFiles = _swFiles.filter(f => Number(f.id) !== Number(fileId));
+    swRenderFiles();
+  } catch (e) { toast(e.message || 'Could not remove the file', 'error'); }
+}
+
+async function submitMyWork() {
+  if (!_swAssessmentId) return;
+  const links = (document.getElementById('sw-links') || {}).value || '';
+  const content = (document.getElementById('sw-content') || {}).value || '';
+  if (!_swFiles.length && !links.trim() && !content.trim()) {
+    toast('Add a file, a link or a note before submitting', 'error'); return;
+  }
+  // Submitting closes the work off — the student cannot edit it afterwards, so say
+  // so before they commit rather than after.
+  const ok = await uiConfirm('Submit this work to your trainer? You will not be able to change it afterwards.', { title: 'Submit work', okText: 'Submit' });
+  if (!ok) return;
+  const btn = document.getElementById('sw-submit-btn');
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Submitting\u2026'; }
+    const res = await api('POST', '/assessments/' + _swAssessmentId + '/submit', { links, content });
+    closeModal('modal-submit-work');
+    closeModal('modal-assessment-detail');
+    toast(res.late ? 'Submitted — recorded as late' : 'Submitted successfully', res.late ? 'warning' : 'success');
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not submit', 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Submit'; } }
 }
 
 // ===================================================

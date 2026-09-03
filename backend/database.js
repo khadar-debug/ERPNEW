@@ -174,6 +174,24 @@ async function initDb() {
       graded_by INTEGER REFERENCES users(id),
       graded_at TEXT
     );
+    -- Reference material attached to an assessment by the staff member who set it
+    -- (question paper, brief, worked example, recorded walkthrough). One row per
+    -- file so a single file can be removed and the audit trail (who/when) survives.
+    -- Bytes live in S3 under file_key; file_url is the object URL, which is NOT
+    -- publicly readable — downloads are proxied through GET /assessments/files/:id.
+    CREATE TABLE IF NOT EXISTS assessment_files (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+      file_name TEXT,
+      file_url TEXT,
+      file_key TEXT,
+      content_type TEXT,
+      size_bytes BIGINT,
+      uploaded_by INTEGER REFERENCES users(id),
+      uploaded_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_assessment_files_assessment
+      ON assessment_files (assessment_id);
     CREATE TABLE IF NOT EXISTS certificates (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       student_id INTEGER REFERENCES students(id),
@@ -1030,6 +1048,46 @@ async function initDb() {
     "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision INTEGER DEFAULT 1",
     "ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_invoice_number_key",
     "CREATE UNIQUE INDEX IF NOT EXISTS invoices_number_revision_key ON invoices (invoice_number, revision)",
+    // ── Assessments: brief, per-student progress, and student submissions ──────
+    // The assessment row only carried a title, so "View" had nothing to show. The
+    // brief is where the trainer writes what the students actually have to do; the
+    // attached files are the supporting material.
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS description TEXT",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id)",
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))",
+    // A submissions row now serves two purposes: the student's own progress marker
+    // (todo / in_progress / done) and, once they hand work in, the submission itself.
+    // Those are separate states — a student can be "in progress" long before there is
+    // anything to hand in — so a row can exist with submitted_at NULL. Every query
+    // that counts or grades submissions must therefore test `submitted_at IS NOT NULL`
+    // rather than treat the existence of a row as proof that work arrived.
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'todo'",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS links TEXT",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS updated_at TEXT",
+    // Rows that pre-date the status column were all real hand-ins.
+    "UPDATE submissions SET status='done' WHERE status IS NULL AND submitted_at IS NOT NULL",
+    // One row per student per assessment. Without this the submit endpoint inserted a
+    // fresh row on every click, so a student who submitted twice counted twice and
+    // could be graded twice.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_submissions_assessment_student ON submissions (assessment_id, student_id)",
+    // The work a student hands in. A dedicated table rather than a JSON column, for
+    // the same reason as assessment_files: one row per file keeps the per-file audit
+    // trail (who uploaded what, when, how big) and lets a single file be removed.
+    // Bytes live in S3 — the container is replaced on every deploy, so disk is not
+    // durable — and the bucket is private, so downloads are proxied through
+    // GET /assessments/submission-files/:id.
+    `CREATE TABLE IF NOT EXISTS submission_files (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+      file_name TEXT,
+      file_url TEXT,
+      file_key TEXT,
+      content_type TEXT,
+      size_bytes BIGINT,
+      uploaded_by INTEGER REFERENCES users(id),
+      uploaded_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_submission_files_submission ON submission_files (submission_id)",
   ];
   for (const sql of migrations) {
     try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }
