@@ -1088,6 +1088,80 @@ async function initDb() {
       uploaded_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
     "CREATE INDEX IF NOT EXISTS idx_submission_files_submission ON submission_files (submission_id)",
+
+    // ── Quiz questions ────────────────────────────────────────────────────────
+    // A quiz is still an assessments row (type='quiz'); these hang off it. An
+    // assignment is a brief you hand work in against, but a quiz is a paper the
+    // student answers in the browser question by question, so the questions need
+    // real structure rather than a blob of text.
+    //
+    // Four question types, chosen before the question is written because they need
+    // different fields:
+    //   mcq          — one correct option out of several
+    //   truefalse    — the same thing with the two options supplied for you
+    //   multiselect  — several correct options; all of them and no others to score
+    //   description  — free text, no options, marked by the trainer
+    // The first three are scored on submit; description is the reason a quiz can
+    // still land in the grading queue.
+    //
+    // `position` orders the paper. It is a plain integer rather than a linked list
+    // because reordering is rare and a whole-paper rewrite is cheap at this size.
+    `CREATE TABLE IF NOT EXISTS quiz_questions (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+      position INTEGER DEFAULT 0,
+      question_type TEXT NOT NULL DEFAULT 'mcq'
+        CHECK(question_type IN ('mcq','truefalse','multiselect','description')),
+      question_text TEXT NOT NULL,
+      marks INTEGER DEFAULT 1,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_quiz_questions_assessment ON quiz_questions (assessment_id, position)",
+
+    // The choices for one question. Description questions simply have no rows here.
+    // is_correct lives on the option rather than as an "answer" column on the
+    // question so that multiselect needs no special case — it is just more than one
+    // row flagged true.
+    `CREATE TABLE IF NOT EXISTS quiz_options (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      question_id INTEGER NOT NULL REFERENCES quiz_questions(id) ON DELETE CASCADE,
+      position INTEGER DEFAULT 0,
+      option_text TEXT NOT NULL,
+      is_correct BOOLEAN DEFAULT FALSE
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_quiz_options_question ON quiz_options (question_id, position)",
+
+    // One row per question per attempt, hanging off the existing submissions row so
+    // a quiz attempt IS a submission — it keeps one grading queue, one score, one
+    // "did they hand it in" test for the whole app.
+    //
+    // selected_option_ids is a JSON array rather than a join table: answers are
+    // always read and written as a whole question at a time, never queried across
+    // students by option, so a join table would add a join for nothing.
+    //
+    // awarded_marks is filled automatically for the objective types and by the
+    // trainer for description questions; NULL means "not yet marked", which is what
+    // keeps a part-marked quiz in the grading queue.
+    `CREATE TABLE IF NOT EXISTS quiz_answers (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+      question_id INTEGER NOT NULL REFERENCES quiz_questions(id) ON DELETE CASCADE,
+      answer_text TEXT,
+      selected_option_ids TEXT,
+      awarded_marks NUMERIC,
+      auto_scored BOOLEAN DEFAULT FALSE,
+      answered_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    // One answer per question per attempt — without this a double-clicked Submit
+    // would store the paper twice and score it twice.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_quiz_answers_submission_question ON quiz_answers (submission_id, question_id)",
+    // Quiz results are withheld from students until the trainer releases them. An
+    // objective quiz is scored the instant it is handed in, so without this flag the
+    // first student to sit it could read their marks — and the answer key by
+    // inference — and pass them to everyone sitting it later. Defaults to false so a
+    // newly created quiz starts closed; assignments ignore the column entirely.
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS results_released BOOLEAN DEFAULT FALSE",
   ];
   for (const sql of migrations) {
     try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }

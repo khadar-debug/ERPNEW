@@ -643,20 +643,34 @@
         </div>
       </div>
     </div>
+    <!-- Quizzes are assessments with type='quiz'. They share the table, the create/
+         edit form and every action with assignments — only the wording differs — so
+         this panel is deliberately the twin of the one above rather than a second
+         implementation that can drift away from it. -->
     <div id="assess-quizzes" class="tab-panel">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
-        <button class="btn btn-primary" onclick="openModal('modal-create-quiz')">Create Quiz</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="qf-search" class="form-control" placeholder="Search title&hellip;" style="width:190px" oninput="renderQuizRows()">
+          <select id="qf-batch" class="form-control" style="width:auto" onchange="renderQuizRows()"><option value="">All batches</option></select>
+          <select id="qf-status" class="form-control" style="width:auto" onchange="renderQuizRows()">
+            <option value="">All statuses</option>
+            <option value="open">Open</option>
+            <option value="closed">Closed</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap">
+            <input type="checkbox" id="qf-ungraded" onchange="renderQuizRows()"> Needs grading
+          </label>
+          <button class="btn btn-outline btn-sm" onclick="clearQuizFilters()">Clear</button>
+          <span id="qf-count" style="font-size:12px;color:var(--gray-400)"></span>
+        </div>
+        <button class="btn btn-primary" onclick="openCreateQuizModal()">+ Create Quiz</button>
       </div>
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Quiz</th><th>Batch</th><th>Date</th><th>Submissions</th><th>Avg Score</th><th>Status</th></tr></thead>
+            <thead><tr><th>Quiz</th><th>Batch</th><th>Due Date</th><th>Submissions</th><th>Avg Score</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              <tr><td><strong>Python Basics Quiz</strong></td><td>Python A</td><td>Jun 20</td><td>18/18</td><td>82%</td><td><span class="badge badge-green">Graded</span></td></tr>
-              <tr><td><strong>Data Types MCQ</strong></td><td>Python B</td><td>Jun 22</td><td>14/14</td><td>79%</td><td><span class="badge badge-green">Graded</span></td></tr>
-              <tr><td><strong>SQL Fundamentals</strong></td><td>Data Science</td><td>Jun 24</td><td>12/12</td><td>71%</td><td><span class="badge badge-green">Graded</span></td></tr>
-              <tr><td><strong>Java Syntax Quiz</strong></td><td>Core Java C</td><td>Jun 25</td><td>13/15</td><td>65%</td><td><span class="badge badge-green">Graded</span></td></tr>
-              <tr><td><strong>Django Quiz 1</strong></td><td>Python A</td><td>Jun 27</td><td>0/18</td><td>—</td><td><span class="badge badge-blue">Upcoming</span></td></tr>
+              <tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">Loading&hellip;</td></tr>
             </tbody>
           </table>
         </div>
@@ -4934,41 +4948,111 @@
   </div>
 </div>
 
-<!-- Create Quiz Modal -->
-<div class="modal-overlay" id="modal-create-quiz">
+<!-- ── Quiz question builder ──────────────────────────────────────────────────
+     The quiz's paper. A quiz row is created through the shared Create/Edit modal
+     (title, batch, due date), and its questions are built here — they need their own
+     surface because a paper is a list that grows, not a set of fields.
+
+     The type is chosen BEFORE the question is written, because each type needs
+     different inputs: options with one right answer, options with several, the two
+     fixed True/False choices, or no options at all for a written answer. The form
+     below swaps its fields to match. -->
+<div class="modal-overlay" id="modal-quiz-questions">
   <div class="modal-box modal-lg">
-    <div class="modal-header"><h3>Create Quiz</h3><button class="modal-close" onclick="closeModal('modal-create-quiz')">×</button></div>
+    <div class="modal-header">
+      <h3 id="qb-heading">Quiz Questions</h3>
+      <button class="modal-close" onclick="closeModal('modal-quiz-questions')">×</button>
+    </div>
     <div class="modal-body">
-      <div class="form-row">
-        <div class="form-group"><label class="form-label">Quiz Title</label><input type="text" class="form-control" placeholder="e.g. Django Models Quiz"></div>
-        <div class="form-group"><label class="form-label">Batch</label><select class="form-control"><option>Python Fullstack A</option><option>Data Science B</option><option>Core Java A</option></select></div>
+      <div id="qb-lock-note" style="display:none;background:var(--warning-50,#fffbeb);border:1px solid var(--warning,#f59e0b);color:#92400e;padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:12px"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap">
+        <div style="font-size:13px;color:var(--gray-500)" id="qb-summary"></div>
+        <button class="btn btn-primary btn-sm" id="qb-add-btn" onclick="qbStartNew()">+ Add Question</button>
       </div>
-      <div class="form-row">
-        <div class="form-group"><label class="form-label">Due Date</label><input type="date" class="form-control" value="2026-07-01"></div>
-        <div class="form-group"><label class="form-label">Duration (minutes)</label><input type="number" class="form-control" value="30"></div>
-      </div>
-      <div id="quiz-questions">
-        <div style="background:var(--gray-50);padding:12px;border-radius:8px;margin-bottom:10px">
-          <div class="form-group"><label class="form-label">Question 1</label><input type="text" class="form-control" placeholder="Enter your question..."></div>
-          <div class="form-row">
-            <div class="form-group"><label class="form-label">Option A</label><input type="text" class="form-control" placeholder="Option A"></div>
-            <div class="form-group"><label class="form-label">Option B</label><input type="text" class="form-control" placeholder="Option B"></div>
+      <div id="qb-list" style="display:flex;flex-direction:column;gap:10px"></div>
+
+      <!-- The add/edit form. Hidden until "Add Question" is pressed, so the paper
+           itself is what you see when you open the popup. -->
+      <div id="qb-form" style="display:none;background:var(--gray-50);padding:14px;border-radius:8px;margin-top:14px;border:1px solid var(--gray-200)">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Question Type *</label>
+            <select class="form-control" id="qb-type" onchange="qbRenderTypeFields()">
+              <option value="mcq">Multiple choice — one correct answer</option>
+              <option value="multiselect">Multi-select — several correct answers</option>
+              <option value="truefalse">True / False</option>
+              <option value="description">Description — written answer, you mark it</option>
+            </select>
           </div>
-          <div class="form-row">
-            <div class="form-group"><label class="form-label">Option C</label><input type="text" class="form-control" placeholder="Option C"></div>
-            <div class="form-group"><label class="form-label">Option D</label><input type="text" class="form-control" placeholder="Option D"></div>
+          <div class="form-group">
+            <label class="form-label">Marks *</label>
+            <input type="number" class="form-control" id="qb-marks" value="1" min="1" oninput="qbMarksHint()">
+            <div id="qb-marks-hint" style="font-size:11px;color:var(--gray-500);margin-top:4px"></div>
           </div>
-          <div class="form-group"><label class="form-label">Correct Answer</label><select class="form-control"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Question *</label>
+          <textarea class="form-control" id="qb-text" rows="2" placeholder="Enter your question&hellip;"></textarea>
+        </div>
+        <div id="qb-type-fields"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+          <button class="btn btn-outline btn-sm" onclick="qbCancelForm()">Cancel</button>
+          <button class="btn btn-primary btn-sm" id="qb-save-btn" onclick="qbSaveQuestion()">Add Question</button>
         </div>
       </div>
-      <button class="btn btn-outline btn-sm" onclick="toast('Question added','success')">+ Add Question</button>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeModal('modal-create-quiz')">Cancel</button>
-      <button class="btn btn-primary" onclick="closeModal('modal-create-quiz');toast('Quiz created! Students will be notified.','success')">Create Quiz</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-quiz-questions')">Close</button>
     </div>
   </div>
 </div>
+
+<!-- ── Student: sit the quiz ──────────────────────────────────────────────────
+     One page, every question, one Submit. Objective answers are marked the moment
+     it is handed in; a written answer waits for the trainer. The score is not shown
+     back here on purpose — results stay withheld until the trainer releases them. -->
+<div class="modal-overlay" id="modal-take-quiz">
+  <div class="modal-box modal-lg">
+    <div class="modal-header">
+      <h3 id="tq-heading">Quiz</h3>
+      <button class="modal-close" onclick="closeModal('modal-take-quiz')">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="tq-meta" style="font-size:13px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div id="tq-list" style="display:flex;flex-direction:column;gap:14px"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-take-quiz')">Cancel</button>
+      <button class="btn btn-primary" id="tq-submit-btn" onclick="tqSubmit()">Submit Quiz</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Trainer: mark one student's quiz paper ─────────────────────────────────
+     Shows each question with the answer key, what the student picked, and the marks
+     already awarded automatically. Only the written answers need a box to type in. -->
+<div class="modal-overlay" id="modal-mark-quiz">
+  <div class="modal-box modal-lg">
+    <div class="modal-header">
+      <h3 id="mq-heading">Mark Quiz</h3>
+      <button class="modal-close" onclick="closeModal('modal-mark-quiz')">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="mq-meta" style="font-size:13px;color:var(--gray-500);margin-bottom:12px"></div>
+      <div id="mq-list" style="display:flex;flex-direction:column;gap:14px"></div>
+      <div class="form-group" style="margin-top:14px">
+        <label class="form-label">Feedback <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+        <textarea class="form-control" id="mq-feedback" rows="3" placeholder="Comments for the student&hellip;"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <span id="mq-total" style="margin-right:auto;font-size:13px;font-weight:600"></span>
+      <button class="btn btn-outline" onclick="closeModal('modal-mark-quiz')">Cancel</button>
+      <button class="btn btn-primary" id="mq-save-btn" onclick="mqSave()">Save Marks</button>
+    </div>
+  </div>
+</div>
+
 
 <!-- Copy Assignment To Another Batch -->
 <!-- The brief and its files are duplicated into the target batch as an independent
@@ -5005,7 +5089,10 @@
     <div class="modal-header"><h3 id="ca-heading">Create Assignment</h3><button class="modal-close" onclick="closeModal('modal-create-assignment')">×</button></div>
     <div class="modal-body">
       <div class="form-group">
-        <label class="form-label">Assignment Title *</label>
+        <!-- Label, placeholder, heading and submit button are re-worded by caSetMode:
+             one form serves assignments and quizzes, and it should say which one you
+             are creating rather than calling a quiz an assignment. -->
+        <label class="form-label" id="ca-title-label">Assignment Title *</label>
         <input type="text" class="form-control" id="ca-title" placeholder="e.g. Module 5 Functions">
       </div>
       <div class="form-row">
@@ -5015,7 +5102,7 @@
           <!-- Locked when editing: students see an assessment because it belongs to
                their batch, so moving it would hand the work to a different class and
                strand the submissions already made against it. -->
-          <div id="ca-batch-locked" style="display:none;font-size:12px;color:var(--gray-500);margin-top:4px">The batch cannot be changed after an assignment is created.</div>
+          <div id="ca-batch-locked" style="display:none;font-size:12px;color:var(--gray-500);margin-top:4px">The batch cannot be changed after it has been created.</div>
         </div>
         <div class="form-group">
           <label class="form-label">Due Date *</label>
@@ -5030,6 +5117,7 @@
         <div class="form-group">
           <label class="form-label">Total Marks</label>
           <input type="number" class="form-control" id="ca-marks" value="100" min="1">
+          <div id="ca-marks-note" style="display:none;font-size:11px;color:var(--gray-500);margin-top:4px"></div>
         </div>
       </div>
       <div class="form-group">
@@ -15448,7 +15536,11 @@ async function loadStudentAssessments() {
           else if (r.submitted_at) st = '<span class="badge badge-blue">Submitted</span>';
           else if (r.due_date && r.due_date < today) st = '<span class="badge badge-red">Overdue</span>';
           else st = '<span class="badge badge-yellow">Pending</span>';
-          const score = (r.score !== null && r.score !== undefined) ? (r.score + '/' + (r.total_marks || 100)) + (r.grade ? ' (' + esc(r.grade) + ')' : '') : '--';
+          // The server blanks a quiz score until the trainer releases it, so an empty
+          // score here would read as "not marked". This says which it is.
+          const score = (r.score !== null && r.score !== undefined)
+            ? (r.score + '/' + (r.total_marks || 100)) + (r.grade ? ' (' + esc(r.grade) + ')' : '')
+            : (r.results_withheld ? '<span style="font-size:12px;color:var(--gray-500)">Not released yet</span>' : '--');
           // Progress is the student's own tracker and stays editable until they
           // actually hand the work in, at which point it is settled.
           const ws = r.work_status || 'todo';
@@ -15457,9 +15549,27 @@ async function loadStudentAssessments() {
             : '<select class="form-control" style="width:auto;padding:2px 6px;font-size:12px" onchange="studentSetStatus(' + r.id + ', this.value)">'
               + ['todo', 'in_progress', 'done'].map(v => '<option value="' + v + '"' + (v === ws ? ' selected' : '') + '>' + AD_WORK_LABEL[v] + '</option>').join('')
               + '</select>';
+          // A quiz is answered on screen, not handed in as a file, so it gets Take Quiz
+          // instead of Submit. A paper that has no questions yet, or whose question
+          // marks do not yet add up to the quiz total, is not finished — the trainer is
+          // still writing it — so no button is offered at all.
+          const isQuiz = String(r.type || '').toLowerCase() === 'quiz';
+          const closed = String(r.status || 'open').toLowerCase() === 'closed';
+          const quizReady = (Number(r.question_count) || 0) > 0
+            && (Number(r.allocated_marks) || 0) === (Number(r.total_marks) || 0);
+          let doBtn = '';
+          if (!r.submitted_at && !closed) {
+            if (isQuiz) {
+              doBtn = quizReady
+                ? '<button class="btn btn-primary btn-sm" onclick="openTakeQuiz(' + r.id + ',\'' + String(r.title || '').replace(/'/g, "\\'") + '\')">Take Quiz</button>'
+                : '<span style="font-size:12px;color:var(--gray-400)">Not ready yet</span>';
+            } else {
+              doBtn = '<button class="btn btn-primary btn-sm" onclick="openSubmitWork(' + r.id + ')">Submit</button>';
+            }
+          }
           const act = '<div style="display:flex;gap:6px;flex-wrap:wrap">'
             + '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + r.id + ')">View</button>'
-            + (r.submitted_at ? '' : '<button class="btn btn-primary btn-sm" onclick="openSubmitWork(' + r.id + ')">Submit</button>')
+            + doBtn
             + '</div>';
           return '<tr><td><strong>' + esc(r.title || '--') + '</strong></td><td>' + esc(r.type || 'assignment') + '</td><td>' + esc(r.batch_name || '--') + '</td><td>' + esc(r.due_date || '--') + '</td><td>' + assessFilesCell(r) + '</td><td>' + prog + '</td><td>' + st + '</td><td>' + score + '</td><td>' + act + '</td></tr>';
         }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
@@ -15494,20 +15604,43 @@ async function loadAssessments() {
 
     // Cached so the filter controls can re-render without re-fetching: the filters are
     // a way of finding one assessment among many, and a round trip per keystroke would
-    // make the search box feel broken.
+    // make the search box feel broken. One fetch feeds both tabs, which is why they can
+    // never show contradictory counts for the same row.
     _assessments = assessments || [];
     afSyncBatchOptions();
     renderAssessmentRows();
+    renderQuizRows();
+
+    // Tab labels carry their counts, so it is obvious where a row went after the
+    // assignment/quiz split — previously a quiz appeared under "Assignments" and the
+    // Quizzes tab showed five rows of demo data regardless of what existed.
+    const tabBtn = n => document.querySelector('#page-assessments .tab-bar .tab-btn:nth-child(' + n + ')');
+    if (tabBtn(1)) tabBtn(1).textContent = 'Assignments (' + assessOfKind('assignment').length + ')';
+    if (tabBtn(2)) tabBtn(2).textContent = 'Quizzes (' + assessOfKind('quiz').length + ')';
+
+    // "Quizzes This Month" counted quizzes but its sub-line read a hardcoded
+    // "4 upcoming"; upcoming means open and not yet due.
+    const upcoming = assessOfKind('quiz').filter(a =>
+      String(a.status || 'open').toLowerCase() !== 'closed' && a.due_date && a.due_date >= new Date().toISOString().split('T')[0]).length;
+    if (kpis[2]) { const sub = kpis[2].querySelector('.kpi-sub'); if (sub) sub.textContent = upcoming + ' upcoming'; }
 
     const gradingTbody = document.querySelector('#assess-grading tbody');
     if(gradingTbody) {
       gradingTbody.innerHTML = gradingQ.map(sub => {
         // `late` is decided by the server against the assessment's current due date.
         const lateBadge = sub.late ? ' <span class="badge badge-red">Late</span>' : '';
+        const esq = s => String(s || '').replace(/'/g, "\\'");
+        // A quiz is marked question by question, so it opens the paper rather than the
+        // single-score box. Only quizzes with a written answer reach this queue at all —
+        // an all-objective quiz is scored on submission and never appears here.
+        const isQuiz = String(sub.assessment_type || '').toLowerCase() === 'quiz';
+        const gradeBtn = isQuiz
+          ? '<button class="btn btn-primary btn-sm" onclick="openMarkQuiz(' + sub.id + ',\'' + esq(sub.student_name) + '\')">Mark Paper</button>'
+          : '<button class="btn btn-primary btn-sm" onclick="openGradeModalAPI(' + sub.id + ',\'' + esq(sub.student_name) + '\',\'' + esq(sub.assessment_title) + '\',' + (sub.total_marks||100) + ')">Grade</button>';
         return '<tr><td>' + esc(sub.student_name||'--') + '</td><td>' + esc(sub.assessment_title||'--') + lateBadge + '</td><td>' + esc(sub.batch_name||'--') + '</td>'
           + '<td>' + (sub.submitted_at ? new Date(sub.submitted_at).toLocaleDateString('en-IN') : '--')
           + (sub.due_date ? '<div style="font-size:11px;color:var(--gray-400)">due ' + esc(sub.due_date) + '</div>' : '') + '</td>'
-          + '<td><button class="btn btn-primary btn-sm" onclick="openGradeModalAPI(' + sub.id + ',\'' + (sub.student_name||'').replace(/'/g,"\\'") + '\',\'' + (sub.assessment_title||'').replace(/'/g,"\\'") + '\',' + (sub.total_marks||100) + ')">Grade</button></td></tr>';
+          + '<td>' + gradeBtn + '</td></tr>';
       }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:16px">No pending submissions</td></tr>';
     }
   } catch(e) { toast('Assessments: ' + e.message, 'error'); }
@@ -15516,36 +15649,62 @@ async function loadAssessments() {
 // ── Staff assessments list: filtering ────────────────────────────────────────
 let _assessments = [];
 
-// Batch options are built from the assessments actually on screen rather than from
+// Assignments and quizzes are the same row in the same table, told apart by
+// assessments.type. Both tabs are fed from the one /assessments fetch and differ
+// only in which type they keep and which controls they read, so the two lists can
+// never disagree about a row's status, submissions or actions.
+//
+// 'assignment' is the default for anything with a null/blank type: rows created
+// before the column was in use are assignments, and they must not vanish from both
+// tabs by falling through the filter.
+const ASSESS_KINDS = {
+  assignment: { panel: '#assess-assignments', prefix: 'af', noun: 'assignment', empty: 'No assessments' },
+  quiz:       { panel: '#assess-quizzes',     prefix: 'qf', noun: 'quiz',       empty: 'No quizzes yet' },
+};
+function assessKindOf(a) { return String(a && a.type || 'assignment').toLowerCase() === 'quiz' ? 'quiz' : 'assignment'; }
+function assessOfKind(kind) { return _assessments.filter(a => assessKindOf(a) === kind); }
+
+// Batch options are built from the rows actually on screen rather than from
 // /batches, so a trainer never sees a batch they cannot have assessments in, and the
-// list cannot offer a filter that returns nothing.
+// list cannot offer a filter that returns nothing. Each tab gets its own options for
+// the same reason — a batch with assignments but no quizzes should not be offered
+// as a quiz filter.
 function afSyncBatchOptions() {
-  const sel = document.getElementById('af-batch');
-  if (!sel) return;
-  const prev = sel.value;
-  const names = [...new Set(_assessments.map(a => a.batch_name).filter(Boolean))].sort();
-  sel.innerHTML = '<option value="">All batches</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
-  if (names.includes(prev)) sel.value = prev;
+  Object.keys(ASSESS_KINDS).forEach(kind => {
+    const sel = document.getElementById(ASSESS_KINDS[kind].prefix + '-batch');
+    if (!sel) return;
+    const prev = sel.value;
+    const names = [...new Set(assessOfKind(kind).map(a => a.batch_name).filter(Boolean))].sort();
+    sel.innerHTML = '<option value="">All batches</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    if (names.includes(prev)) sel.value = prev;
+  });
 }
 
-function clearAssessmentFilters() {
-  const ids = ['af-search', 'af-batch', 'af-status'];
-  ids.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-  const chk = document.getElementById('af-ungraded');
+function clearAssessmentFilters(kind) {
+  const cfg = ASSESS_KINDS[kind] || ASSESS_KINDS.assignment;
+  ['-search', '-batch', '-status'].forEach(sfx => { const el = document.getElementById(cfg.prefix + sfx); if (el) el.value = ''; });
+  const chk = document.getElementById(cfg.prefix + '-ungraded');
   if (chk) chk.checked = false;
-  renderAssessmentRows();
+  renderAssessmentTable(kind);
 }
+function clearQuizFilters() { return clearAssessmentFilters('quiz'); }
 
-function renderAssessmentRows() {
-  const assignTbody = document.querySelector('#assess-assignments tbody');
+// The two tabs call these; both land in the shared renderer below.
+function renderAssessmentRows() { return renderAssessmentTable('assignment'); }
+function renderQuizRows() { return renderAssessmentTable('quiz'); }
+
+function renderAssessmentTable(kind) {
+  const cfg = ASSESS_KINDS[kind] || ASSESS_KINDS.assignment;
+  const assignTbody = document.querySelector(cfg.panel + ' tbody');
   if (!assignTbody) return;
   const val = id => { const el = document.getElementById(id); return el ? String(el.value || '').trim().toLowerCase() : ''; };
-  const q = val('af-search');
-  const fBatch = val('af-batch');
-  const fStatus = val('af-status');
-  const ungradedOnly = !!(document.getElementById('af-ungraded') || {}).checked;
+  const q = val(cfg.prefix + '-search');
+  const fBatch = val(cfg.prefix + '-batch');
+  const fStatus = val(cfg.prefix + '-status');
+  const ungradedOnly = !!(document.getElementById(cfg.prefix + '-ungraded') || {}).checked;
 
-  const rows = _assessments.filter(a => {
+  const ofKind = assessOfKind(kind);
+  const rows = ofKind.filter(a => {
     if (q && !String(a.title || '').toLowerCase().includes(q)) return false;
     if (fBatch && String(a.batch_name || '').toLowerCase() !== fBatch) return false;
     // Anything not explicitly closed counts as open, so assessments created before
@@ -15557,8 +15716,10 @@ function renderAssessmentRows() {
     return true;
   });
 
-  const countEl = document.getElementById('af-count');
-  if (countEl) countEl.textContent = rows.length === _assessments.length ? '' : rows.length + ' of ' + _assessments.length;
+  // Counted against this tab's own rows, not the whole fetch — "3 of 40" would be
+  // misleading on a tab that only ever shows quizzes.
+  const countEl = document.getElementById(cfg.prefix + '-count');
+  if (countEl) countEl.textContent = rows.length === ofKind.length ? '' : rows.length + ' of ' + ofKind.length;
 
   const today = new Date().toISOString().split('T')[0];
   assignTbody.innerHTML = rows.map(a => {
@@ -15571,6 +15732,34 @@ function renderAssessmentRows() {
     const nFiles = Number(a.attachment_count) || 0;
     const esq = s => String(s || '').replace(/'/g, "\\'");
     const filesBtn = '<button class="btn btn-outline btn-sm" title="Attached material" onclick="openAssessmentFiles(' + a.id + ',\'' + esq(a.title) + '\')">&#128206; Files' + (nFiles ? ' (' + nFiles + ')' : '') + '</button>';
+    // Only quizzes have a question paper. It cannot be sat until it has questions and
+    // their marks add up to the quiz total, so the button stays highlighted — and says
+    // how much is left — until then. Otherwise a half-built quiz sits in the list
+    // looking finished while students are told it is not ready.
+    const nQ = Number(a.question_count) || 0;
+    const qAllocated = Number(a.allocated_marks) || 0;
+    const qTotal = Number(a.total_marks) || 0;
+    const qShort = qTotal - qAllocated;
+    const qLabel = !nQ ? 'Add Questions'
+      : qShort !== 0 ? 'Questions (' + nQ + ') \u2014 ' + qAllocated + '/' + qTotal
+      : 'Questions (' + nQ + ')';
+    const questionsBtn = kind !== 'quiz' ? '' :
+      '<button class="btn ' + (nQ && qShort === 0 ? 'btn-outline' : 'btn-primary') + ' btn-sm"'
+      + ' title="' + (nQ && qShort !== 0
+          ? (qShort > 0 ? qShort + ' of the ' + qTotal + ' marks are still to be given out' : 'The questions carry more marks than the quiz total')
+          : 'Add or edit the questions') + '"'
+      + ' onclick="openQuizQuestions(' + a.id + ',\'' + esq(a.title) + '\')">'
+      + qLabel + '</button>';
+    // Quiz marks are withheld until this is pressed. Only offered once someone has
+    // actually sat it, because releasing the results of a quiz nobody has taken is a
+    // button that does nothing visible.
+    const released = !!a.results_released;
+    const anySubmitted = (Number(a.submission_count) || 0) > 0;
+    const releaseBtn = (kind !== 'quiz' || !anySubmitted) ? '' :
+      '<button class="btn btn-outline btn-sm" style="' + (released ? '' : 'color:var(--success);font-weight:600')
+      + '" title="' + (released ? 'Students can currently see their marks' : 'Students cannot see their marks yet')
+      + '" onclick="setQuizResultsReleased(' + a.id + ',' + (!released) + ')">'
+      + (released ? 'Hide Results' : 'Release Results') + '</button>';
     // Submissions read as "handed in / people who were given it", so a batch that
     // has only half answered is obvious from the list without opening anything.
     const roster = Number(a.roster_count) || 0;
@@ -15580,7 +15769,9 @@ function renderAssessmentRows() {
       + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
       +   '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + a.id + ')">View</button>'
       +   '<button class="btn btn-outline btn-sm" onclick="openEditAssignmentModal(' + a.id + ')">Edit</button>'
-      +   '<button class="btn btn-outline btn-sm" title="Reuse this assessment in another batch" onclick="openCopyAssignment(' + a.id + ')">Copy</button>'
+      +   questionsBtn
+      +   releaseBtn
+      +   '<button class="btn btn-outline btn-sm" title="Reuse this ' + cfg.noun + ' in another batch" onclick="openCopyAssignment(' + a.id + ')">Copy</button>'
       +   filesBtn
       +   '<button class="btn btn-outline btn-sm" onclick="setAssessmentStatus(' + a.id + ',\'' + (closed ? 'open' : 'closed') + '\')">' + (closed ? 'Reopen' : 'Close') + '</button>'
       // Deleting destroys the brief and its files, so it is only offered while nothing
@@ -15588,7 +15779,7 @@ function renderAssessmentRows() {
       // showing a button that can only fail.
       +   (handedIn ? '' : '<button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="deleteAssessment(' + a.id + ',\'' + esq(a.title) + '\')">Delete</button>')
       + '</div></td></tr>';
-  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">' + (_assessments.length ? 'No assessments match these filters' : 'No assessments') + '</td></tr>';
+  }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">' + (ofKind.length ? 'No rows match these filters' : cfg.empty) + '</td></tr>';
 }
 
 // Close is the non-destructive counterpart to Delete: submissions and marks survive,
@@ -15609,6 +15800,617 @@ async function deleteAssessment(id, title) {
     toast('Assessment deleted', 'success');
     loadAssessments();
   } catch (e) { toast(e.message || 'Could not delete this assessment', 'error'); }
+}
+
+// ── Quiz question builder ────────────────────────────────────────────────────
+// A quiz's paper, built one question at a time. The type is picked before the
+// question is written because each type needs different inputs, and the form below
+// swaps its fields to match rather than showing every field and ignoring most.
+const QB_TYPES = {
+  mcq:         { label: 'Multiple choice', hint: 'One correct answer' },
+  multiselect: { label: 'Multi-select',    hint: 'Several correct answers — all of them must be ticked to score' },
+  truefalse:   { label: 'True / False',    hint: 'One correct answer' },
+  description: { label: 'Description',     hint: 'Written answer — you mark this one yourself' },
+};
+
+let _qbAssessmentId = null;
+let _qbQuestions = [];
+let _qbLocked = false;
+let _qbTotalMarks = 0;     // the total the trainer set on the quiz itself
+let _qbEditId = null;      // null while adding, a question id while editing
+let _qbOptions = [];       // [{ option_text, is_correct }] for the form on screen
+
+async function openQuizQuestions(assessmentId, title) {
+  _qbAssessmentId = assessmentId;
+  _qbEditId = null;
+  const heading = document.getElementById('qb-heading');
+  if (heading) heading.textContent = 'Questions' + (title ? ' — ' + title : '');
+  qbCancelForm();
+  const list = document.getElementById('qb-list');
+  if (list) list.innerHTML = '<div style="color:var(--gray-400);padding:12px">Loading&hellip;</div>';
+  openModal('modal-quiz-questions');
+  try {
+    const data = await api('GET', '/assessments/' + assessmentId + '/questions');
+    _qbQuestions = data.questions || [];
+    _qbTotalMarks = Number(data.total_marks) || 0;
+    // The server decides this, not the browser: the paper freezes as soon as anyone
+    // has sat the quiz, and it is the same rule the API enforces.
+    _qbLocked = !!data.locked;
+    const note = document.getElementById('qb-lock-note');
+    if (note) {
+      note.style.display = _qbLocked ? '' : 'none';
+      note.textContent = _qbLocked
+        ? data.answered_count + ' student(s) have already sat this quiz, so the questions are locked. '
+          + 'Changing them now would mark those attempts against a paper they never saw. '
+          + 'You can still edit the title, due date and attachments, or close the quiz.'
+        : '';
+    }
+    const addBtn = document.getElementById('qb-add-btn');
+    if (addBtn) addBtn.style.display = (_qbLocked || !data.can_edit) ? 'none' : '';
+    qbRender();
+  } catch (e) {
+    if (list) list.innerHTML = '<div style="color:var(--danger);padding:12px">' + esc(e.message || 'Could not load the questions') + '</div>';
+  }
+}
+
+function qbRender() {
+  const list = document.getElementById('qb-list');
+  if (!list) return;
+  // The total was set on the quiz itself; this line is the running tally of how much
+  // of it is still to be given out, because the questions have to add up to it
+  // exactly before anyone can sit the paper.
+  const allocated = _qbQuestions.reduce((s, q) => s + (Number(q.marks) || 0), 0);
+  const left = _qbTotalMarks - allocated;
+  const sum = document.getElementById('qb-summary');
+  if (sum) {
+    const counted = _qbQuestions.length + ' question' + (_qbQuestions.length === 1 ? '' : 's');
+    if (!_qbQuestions.length) {
+      sum.style.color = 'var(--gray-500)';
+      sum.innerHTML = 'No questions yet &mdash; all <b>' + _qbTotalMarks + '</b> marks still to give out.';
+    } else if (left > 0) {
+      sum.style.color = 'var(--warning)';
+      sum.innerHTML = counted + ' &middot; <b>' + allocated + '</b> of ' + _qbTotalMarks + ' marks given out, '
+        + '<b>' + left + '</b> still to go. Students cannot sit it until the marks add up.';
+    } else if (left < 0) {
+      sum.style.color = 'var(--danger)';
+      sum.innerHTML = counted + ' &middot; <b>' + allocated + '</b> marks given out, which is ' + (-left)
+        + ' over the quiz total of ' + _qbTotalMarks + '. Lower a question, or raise the total on the quiz.';
+    } else {
+      sum.style.color = 'var(--success)';
+      sum.innerHTML = counted + ' &middot; all <b>' + _qbTotalMarks + '</b> marks given out. The paper is ready.';
+    }
+  }
+  if (!_qbQuestions.length) { list.innerHTML = ''; return; }
+
+  list.innerHTML = _qbQuestions.map((q, i) => {
+    const t = QB_TYPES[q.question_type] || { label: q.question_type };
+    const opts = (q.options || []).map(o =>
+      '<div style="display:flex;gap:6px;align-items:baseline;font-size:13px;padding:2px 0">'
+      + '<span style="color:' + (o.is_correct ? 'var(--success)' : 'var(--gray-400)') + ';width:14px">' + (o.is_correct ? '&#10003;' : '&#9675;') + '</span>'
+      + '<span' + (o.is_correct ? ' style="font-weight:600"' : '') + '>' + esc(o.option_text) + '</span></div>').join('');
+    const actions = _qbLocked ? '' :
+      '<div style="display:flex;gap:4px">'
+      + '<button class="btn btn-outline btn-sm" title="Move up" ' + (i === 0 ? 'disabled' : '') + ' onclick="qbMove(' + q.id + ',\'up\')">&uarr;</button>'
+      + '<button class="btn btn-outline btn-sm" title="Move down" ' + (i === _qbQuestions.length - 1 ? 'disabled' : '') + ' onclick="qbMove(' + q.id + ',\'down\')">&darr;</button>'
+      + '<button class="btn btn-outline btn-sm" onclick="qbEditQuestion(' + q.id + ')">Edit</button>'
+      + '<button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="qbDeleteQuestion(' + q.id + ')">Delete</button>'
+      + '</div>';
+    return '<div style="border:1px solid var(--gray-200);border-radius:8px;padding:12px">'
+      + '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">'
+      +   '<div style="flex:1;min-width:200px">'
+      +     '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">'
+      +       'Q' + (i + 1) + ' &middot; ' + esc(t.label) + ' &middot; ' + (Number(q.marks) || 0) + ' mark' + ((Number(q.marks) || 0) === 1 ? '' : 's') + '</div>'
+      +     '<div style="font-weight:600;margin-bottom:6px;white-space:pre-wrap">' + esc(q.question_text) + '</div>'
+      +     (q.question_type === 'description'
+              ? '<div style="font-size:12px;color:var(--gray-400)">Written answer &mdash; marked by you</div>'
+              : opts)
+      +   '</div>'
+      +   actions
+      + '</div></div>';
+  }).join('');
+}
+
+// How many of the quiz's marks are still unspent. The question being edited hands
+// its marks back into the pot first, so raising a 2-mark question to 3 needs one
+// spare mark rather than three — the same sum the server does.
+function qbMarksLeft() {
+  const editing = _qbEditId ? _qbQuestions.find(q => Number(q.id) === Number(_qbEditId)) : null;
+  const spent = _qbQuestions.reduce((s, q) => s + (Number(q.marks) || 0), 0) - (editing ? (Number(editing.marks) || 0) : 0);
+  return _qbTotalMarks - spent;
+}
+
+function qbMarksHint() {
+  const el = document.getElementById('qb-marks-hint');
+  const inp = document.getElementById('qb-marks');
+  if (!el) return;
+  const left = qbMarksLeft();
+  if (inp) inp.max = left > 0 ? left : 1;
+  const typed = parseInt(inp ? inp.value : '', 10);
+  const over = Number.isFinite(typed) && typed > left;
+  el.style.color = over ? 'var(--danger)' : 'var(--gray-500)';
+  el.textContent = over
+    ? 'Only ' + left + ' mark' + (left === 1 ? '' : 's') + ' left on this quiz.'
+    : left + ' of ' + _qbTotalMarks + ' left to give out.';
+}
+
+// Show the form for a brand-new question. Defaults to multiple choice with two
+// empty options, which is the shape most questions turn out to be.
+function qbStartNew() {
+  _qbEditId = null;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('qb-type', 'mcq'); set('qb-text', '');
+  // Pre-fill with one mark, or with whatever is left if that is less, so the box
+  // never opens holding a number the quiz cannot afford.
+  const left = qbMarksLeft();
+  set('qb-marks', left > 0 ? Math.min(1, left) : 1);
+  _qbOptions = [{ option_text: '', is_correct: true }, { option_text: '', is_correct: false }];
+  const btn = document.getElementById('qb-save-btn');
+  if (btn) btn.textContent = 'Add Question';
+  const form = document.getElementById('qb-form');
+  if (form) { form.style.display = ''; form.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  qbMarksHint();
+  qbRenderTypeFields();
+}
+
+function qbEditQuestion(id) {
+  const q = _qbQuestions.find(x => Number(x.id) === Number(id));
+  if (!q) return;
+  _qbEditId = q.id;
+  const set = (i, v) => { const el = document.getElementById(i); if (el) el.value = v; };
+  set('qb-type', q.question_type); set('qb-marks', q.marks); set('qb-text', q.question_text);
+  _qbOptions = (q.options || []).map(o => ({ option_text: o.option_text, is_correct: !!o.is_correct }));
+  if (!_qbOptions.length && q.question_type !== 'description') {
+    _qbOptions = [{ option_text: '', is_correct: true }, { option_text: '', is_correct: false }];
+  }
+  const btn = document.getElementById('qb-save-btn');
+  if (btn) btn.textContent = 'Save Question';
+  const form = document.getElementById('qb-form');
+  if (form) { form.style.display = ''; form.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  qbMarksHint();
+  qbRenderTypeFields();
+}
+
+function qbCancelForm() {
+  _qbEditId = null;
+  _qbOptions = [];
+  const form = document.getElementById('qb-form');
+  if (form) form.style.display = 'none';
+}
+
+// Swaps the option editor for the chosen type. Called on every type change, so
+// switching from Description to Multiple choice brings the options back rather than
+// leaving the trainer with a question that cannot be saved.
+function qbRenderTypeFields() {
+  const type = (document.getElementById('qb-type') || {}).value || 'mcq';
+  const host = document.getElementById('qb-type-fields');
+  if (!host) return;
+  const hint = (QB_TYPES[type] || {}).hint || '';
+
+  if (type === 'description') {
+    host.innerHTML = '<div style="font-size:12px;color:var(--gray-500);background:var(--gray-100);padding:10px;border-radius:6px">'
+      + 'The student types their answer in a text box. There is no answer key &mdash; you award the marks for this question yourself when you mark the paper.</div>';
+    return;
+  }
+
+  if (type === 'truefalse') {
+    // The two choices are fixed, so the only thing to pick is which one is right.
+    const isTrue = !_qbOptions.length ? true : !!(_qbOptions.find(o => /^true$/i.test(o.option_text)) || {}).is_correct;
+    _qbOptions = [{ option_text: 'True', is_correct: isTrue }, { option_text: 'False', is_correct: !isTrue }];
+    host.innerHTML = '<label class="form-label">Correct answer *</label>'
+      + '<div style="display:flex;gap:16px;align-items:center">'
+      + '<label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="radio" name="qb-tf" value="true"' + (isTrue ? ' checked' : '') + ' onchange="qbSetTrueFalse(true)"> True</label>'
+      + '<label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="radio" name="qb-tf" value="false"' + (!isTrue ? ' checked' : '') + ' onchange="qbSetTrueFalse(false)"> False</label>'
+      + '</div>';
+    return;
+  }
+
+  // mcq / multiselect — a list of options with a radio or checkbox for the key.
+  const single = type === 'mcq';
+  if (!_qbOptions.length) _qbOptions = [{ option_text: '', is_correct: true }, { option_text: '', is_correct: false }];
+  // Switching multi-select → multiple choice can leave several ticked, which the
+  // server rejects. Keep the first and drop the rest so the form matches the rule.
+  if (single && _qbOptions.filter(o => o.is_correct).length !== 1) {
+    let seen = false;
+    _qbOptions = _qbOptions.map(o => { const keep = o.is_correct && !seen; if (o.is_correct) seen = true; return { ...o, is_correct: keep }; });
+    if (!_qbOptions.some(o => o.is_correct)) _qbOptions[0].is_correct = true;
+  }
+  host.innerHTML = '<label class="form-label">Options *</label>'
+    + '<div style="font-size:12px;color:var(--gray-500);margin-bottom:8px">' + esc(hint) + ' &mdash; tick the ' + (single ? 'correct one' : 'correct ones') + '.</div>'
+    + '<div id="qb-options" style="display:flex;flex-direction:column;gap:6px">'
+    + _qbOptions.map((o, i) =>
+        '<div style="display:flex;gap:8px;align-items:center">'
+        + '<input type="' + (single ? 'radio" name="qb-correct"' : 'checkbox"') + (o.is_correct ? ' checked' : '') + ' onchange="qbSetCorrect(' + i + ',this.checked)" title="Correct answer">'
+        + '<input type="text" class="form-control" style="flex:1" placeholder="Option ' + String.fromCharCode(65 + i) + '" value="' + esc(o.option_text) + '" oninput="qbSetOptionText(' + i + ',this.value)">'
+        + (_qbOptions.length > 2 ? '<button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="qbRemoveOption(' + i + ')" title="Remove">&times;</button>' : '')
+        + '</div>').join('')
+    + '</div>'
+    + '<button class="btn btn-outline btn-sm" style="margin-top:8px" onclick="qbAddOption()">+ Add option</button>';
+}
+
+function qbSetTrueFalse(isTrue) {
+  _qbOptions = [{ option_text: 'True', is_correct: !!isTrue }, { option_text: 'False', is_correct: !isTrue }];
+}
+function qbSetOptionText(i, v) { if (_qbOptions[i]) _qbOptions[i].option_text = v; }
+function qbSetCorrect(i, checked) {
+  const single = ((document.getElementById('qb-type') || {}).value || 'mcq') === 'mcq';
+  if (single) _qbOptions = _qbOptions.map((o, idx) => ({ ...o, is_correct: idx === i }));
+  else if (_qbOptions[i]) _qbOptions[i].is_correct = !!checked;
+}
+function qbAddOption() {
+  if (_qbOptions.length >= 8) { toast('Eight options is plenty for one question', 'error'); return; }
+  _qbOptions.push({ option_text: '', is_correct: false });
+  qbRenderTypeFields();
+}
+function qbRemoveOption(i) {
+  if (_qbOptions.length <= 2) { toast('A question needs at least two options', 'error'); return; }
+  const wasCorrect = _qbOptions[i] && _qbOptions[i].is_correct;
+  _qbOptions.splice(i, 1);
+  // Removing the right answer would leave a multiple-choice question with no key,
+  // which the server rejects — fall back to the first option.
+  if (wasCorrect && ((document.getElementById('qb-type') || {}).value === 'mcq') && !_qbOptions.some(o => o.is_correct)) {
+    _qbOptions[0].is_correct = true;
+  }
+  qbRenderTypeFields();
+}
+
+async function qbSaveQuestion() {
+  const val = id => ((document.getElementById(id) || {}).value || '');
+  const question_type = val('qb-type') || 'mcq';
+  const question_text = val('qb-text').trim();
+  const marks = parseInt(val('qb-marks'), 10);
+  if (!question_text) { toast('Enter the question', 'error'); return; }
+  if (!Number.isFinite(marks) || marks < 1) { toast('Marks must be at least 1', 'error'); return; }
+  // The server refuses this too; catching it here means the trainer is not told
+  // about it only after losing the question they just typed.
+  const left = qbMarksLeft();
+  if (marks > left) {
+    toast(left > 0
+      ? 'Only ' + left + ' of the quiz\u2019s ' + _qbTotalMarks + ' marks are left to give out.'
+      : 'All ' + _qbTotalMarks + ' marks are already given out. Lower another question first.', 'error');
+    return;
+  }
+
+  let options = [];
+  if (question_type !== 'description') {
+    options = _qbOptions.map(o => ({ option_text: String(o.option_text || '').trim(), is_correct: !!o.is_correct }))
+                        .filter(o => o.option_text);
+    if (question_type !== 'truefalse') {
+      if (options.length < 2) { toast('Add at least two options', 'error'); return; }
+      const nCorrect = options.filter(o => o.is_correct).length;
+      if (question_type === 'mcq' && nCorrect !== 1) { toast('Tick exactly one correct option', 'error'); return; }
+      if (question_type === 'multiselect' && nCorrect < 1) { toast('Tick at least one correct option', 'error'); return; }
+    }
+  }
+
+  const btn = document.getElementById('qb-save-btn');
+  const label = btn ? btn.textContent : '';
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+    const body = { question_type, question_text, marks, options };
+    if (_qbEditId) await api('PUT', '/assessments/questions/' + _qbEditId, body);
+    else await api('POST', '/assessments/' + _qbAssessmentId + '/questions', body);
+    qbCancelForm();
+    // Re-fetched rather than patched in place, so the position and the marks tally
+    // come from the server that just checked them.
+    await openQuizQuestions(_qbAssessmentId, (document.getElementById('qb-heading').textContent || '').replace(/^Questions — /, ''));
+    toast(_qbEditId ? 'Question updated' : 'Question added', 'success');
+    loadAssessments();   // the row's question count and marks-left figure have moved
+  } catch (e) {
+    toast(e.message || 'Could not save the question', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+async function qbDeleteQuestion(id) {
+  const q = _qbQuestions.find(x => Number(x.id) === Number(id));
+  if (!(await uiConfirm('Remove this question? The quiz total will drop by ' + ((q && q.marks) || 0) + ' marks.'))) return;
+  try {
+    await api('DELETE', '/assessments/questions/' + id);
+    const title = (document.getElementById('qb-heading').textContent || '').replace(/^Questions — /, '');
+    await openQuizQuestions(_qbAssessmentId, title);
+    toast('Question removed', 'success');
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not remove the question', 'error'); }
+}
+
+async function qbMove(id, direction) {
+  try {
+    await api('PUT', '/assessments/questions/' + id + '/move', { direction });
+    const title = (document.getElementById('qb-heading').textContent || '').replace(/^Questions — /, '');
+    await openQuizQuestions(_qbAssessmentId, title);
+  } catch (e) { toast(e.message || 'Could not reorder', 'error'); }
+}
+
+// Dates on the quiz screens. The list table prints the raw YYYY-MM-DD because it is
+// sortable there; these read as sentences, so they get the readable form.
+function qzDate(s) {
+  if (!s) return '';
+  const str = String(s);
+  const d = new Date(str.replace(' ', 'T'));
+  return isNaN(d.getTime()) ? str : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// ── Student: sitting the quiz ────────────────────────────────────────────────
+// The paper comes back without the answer key, so nothing here knows which option
+// is right. Answers are held in _tqAnswers until Submit — there is one attempt, so
+// a half-finished paper is never sent.
+let _tqAssessmentId = null;
+let _tqQuestions = [];
+let _tqAnswers = {};   // question_id -> { selected_option_ids: [], answer_text: '' }
+
+async function openTakeQuiz(assessmentId, title) {
+  _tqAssessmentId = assessmentId;
+  _tqQuestions = [];
+  _tqAnswers = {};
+  const heading = document.getElementById('tq-heading');
+  if (heading) heading.textContent = title || 'Quiz';
+  const list = document.getElementById('tq-list');
+  if (list) list.innerHTML = '<div style="color:var(--gray-400);padding:12px">Loading&hellip;</div>';
+  const meta = document.getElementById('tq-meta');
+  if (meta) meta.textContent = '';
+  const btn = document.getElementById('tq-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Submit Quiz'; }
+  openModal('modal-take-quiz');
+  try {
+    // Checked before the paper is shown, not after it is filled in — showing the
+    // questions to someone who has already sat it would leak the paper for nothing.
+    const mine = await api('GET', '/assessments/' + assessmentId + '/my-submission');
+    if (mine && mine.submission && mine.submission.submitted_at) {
+      if (list) list.innerHTML = '<div style="padding:16px;text-align:center;color:var(--gray-500)">'
+        + 'You have already sat this quiz. Your result will appear once your trainer has released it.</div>';
+      return;
+    }
+    const data = await api('GET', '/assessments/' + assessmentId + '/questions');
+    _tqQuestions = data.questions || [];
+    if (!_tqQuestions.length) {
+      if (list) list.innerHTML = '<div style="padding:16px;text-align:center;color:var(--gray-500)">This quiz has no questions yet. Check back later.</div>';
+      return;
+    }
+    const a = data.assessment || {};
+    const total = _tqQuestions.reduce((s, q) => s + (Number(q.marks) || 0), 0);
+    if (meta) {
+      meta.textContent = _tqQuestions.length + ' question' + (_tqQuestions.length === 1 ? '' : 's') + ' \u00b7 ' + total + ' marks'
+        + (a.due_date ? ' \u00b7 due ' + qzDate(a.due_date) : '')
+        + ' \u2014 you get one attempt, so check your answers before you submit.';
+    }
+    _tqQuestions.forEach(q => { _tqAnswers[q.id] = { selected_option_ids: [], answer_text: '' }; });
+    if (btn) btn.disabled = false;
+    tqRender();
+  } catch (e) {
+    if (list) list.innerHTML = '<div style="color:var(--danger);padding:12px">' + esc(e.message || 'Could not load this quiz') + '</div>';
+  }
+}
+
+function tqRender() {
+  const list = document.getElementById('tq-list');
+  if (!list) return;
+  list.innerHTML = _tqQuestions.map((q, i) => {
+    const a = _tqAnswers[q.id] || { selected_option_ids: [], answer_text: '' };
+    let body;
+    if (q.question_type === 'description') {
+      body = '<textarea class="form-control" rows="4" placeholder="Type your answer&hellip;"'
+        + ' oninput="tqSetText(' + q.id + ',this.value)">' + esc(a.answer_text || '') + '</textarea>';
+    } else {
+      // Multi-select is the only type where more than one may be ticked, so it is the
+      // only one that gets checkboxes. True/False arrives as two ordinary options.
+      const multi = q.question_type === 'multiselect';
+      body = (q.options || []).map(o =>
+        '<label style="display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border:1px solid var(--gray-200);border-radius:6px;cursor:pointer;font-size:14px">'
+        + '<input type="' + (multi ? 'checkbox' : 'radio') + '" name="tq-q' + q.id + '"'
+        + (a.selected_option_ids.indexOf(Number(o.id)) > -1 ? ' checked' : '')
+        + ' onchange="tqPick(' + q.id + ',' + o.id + ',' + multi + ',this.checked)" style="margin-top:2px">'
+        + '<span>' + esc(o.option_text) + '</span></label>').join('');
+      body = '<div style="display:flex;flex-direction:column;gap:6px">' + body + '</div>'
+        + (multi ? '<div style="font-size:12px;color:var(--gray-500);margin-top:6px">Tick every correct answer.</div>' : '');
+    }
+    return '<div style="border:1px solid var(--gray-200);border-radius:8px;padding:14px">'
+      + '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px">'
+      +   'Q' + (i + 1) + ' of ' + _tqQuestions.length + ' &middot; ' + (Number(q.marks) || 0) + ' mark' + ((Number(q.marks) || 0) === 1 ? '' : 's') + '</div>'
+      + '<div style="font-weight:600;margin-bottom:10px;white-space:pre-wrap">' + esc(q.question_text) + '</div>'
+      + body + '</div>';
+  }).join('');
+}
+
+function tqSetText(qid, v) {
+  if (!_tqAnswers[qid]) _tqAnswers[qid] = { selected_option_ids: [], answer_text: '' };
+  _tqAnswers[qid].answer_text = v;
+}
+
+function tqPick(qid, optionId, multi, checked) {
+  if (!_tqAnswers[qid]) _tqAnswers[qid] = { selected_option_ids: [], answer_text: '' };
+  const cur = _tqAnswers[qid].selected_option_ids;
+  if (!multi) { _tqAnswers[qid].selected_option_ids = [Number(optionId)]; return; }
+  const at = cur.indexOf(Number(optionId));
+  if (checked && at === -1) cur.push(Number(optionId));
+  else if (!checked && at > -1) cur.splice(at, 1);
+}
+
+async function tqSubmit() {
+  if (!_tqQuestions.length) return;
+  // Unanswered questions score zero, so the student is warned by name of how many
+  // they are about to leave blank rather than being blocked or silently penalised.
+  const blank = _tqQuestions.filter(q => {
+    const a = _tqAnswers[q.id] || {};
+    return q.question_type === 'description'
+      ? !String(a.answer_text || '').trim()
+      : !(a.selected_option_ids || []).length;
+  });
+  const warn = blank.length
+    ? blank.length + ' question' + (blank.length === 1 ? ' is' : 's are') + ' unanswered and will score zero. Submit anyway?'
+    : 'Submit your answers? You only get one attempt, so they cannot be changed afterwards.';
+  if (!(await uiConfirm(warn))) return;
+
+  const btn = document.getElementById('tq-submit-btn');
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Submitting\u2026'; }
+    const answers = _tqQuestions.map(q => ({
+      question_id: q.id,
+      selected_option_ids: (_tqAnswers[q.id] || {}).selected_option_ids || [],
+      answer_text: (_tqAnswers[q.id] || {}).answer_text || '',
+    }));
+    const out = await api('POST', '/assessments/' + _tqAssessmentId + '/attempt', { answers });
+    closeModal('modal-take-quiz');
+    // No score here on purpose — results are held back until the trainer releases
+    // them, so telling the student now would defeat that.
+    toast(out && out.awaiting_marking
+      ? 'Quiz submitted. Your trainer will mark the written answers.'
+      : 'Quiz submitted. Your result will appear once your trainer releases it.', 'success');
+    if (typeof loadStudentAssessments === 'function') loadStudentAssessments();
+  } catch (e) {
+    toast(e.message || 'Could not submit the quiz', 'error');
+    if (btn) { btn.disabled = false; btn.textContent = 'Submit Quiz'; }
+  }
+}
+
+// ── Trainer: marking a sat quiz ──────────────────────────────────────────────
+// The objective questions are already scored, so this screen is mostly about the
+// written answers. Auto-scored marks are shown but left editable — a trainer who
+// wants to give credit for a near-miss should not have to argue with the form.
+let _mqSubmissionId = null;
+let _mqQuestions = [];
+let _mqMarks = {};   // answer_id -> marks
+
+async function openMarkQuiz(submissionId, studentName) {
+  _mqSubmissionId = submissionId;
+  _mqQuestions = [];
+  _mqMarks = {};
+  const heading = document.getElementById('mq-heading');
+  if (heading) heading.textContent = 'Mark Quiz' + (studentName ? ' \u2014 ' + studentName : '');
+  const list = document.getElementById('mq-list');
+  if (list) list.innerHTML = '<div style="color:var(--gray-400);padding:12px">Loading&hellip;</div>';
+  const fb = document.getElementById('mq-feedback');
+  if (fb) fb.value = '';
+  const totalEl = document.getElementById('mq-total');
+  if (totalEl) totalEl.textContent = '';
+  openModal('modal-mark-quiz');
+  try {
+    const data = await api('GET', '/assessments/submissions/' + submissionId + '/answers');
+    _mqQuestions = data.questions || [];
+    const meta = document.getElementById('mq-meta');
+    if (meta) {
+      const a = data.assessment || {};
+      meta.textContent = (a.title || 'Quiz') + ' \u00b7 out of ' + (Number(a.total_marks) || 0)
+        + (data.submission && data.submission.submitted_at ? ' \u00b7 submitted ' + qzDate(data.submission.submitted_at) : '');
+    }
+    _mqQuestions.forEach(q => {
+      if (q.answer_id != null) _mqMarks[q.answer_id] = q.awarded_marks != null ? Number(q.awarded_marks) : 0;
+    });
+    mqRender();
+  } catch (e) {
+    if (list) list.innerHTML = '<div style="color:var(--danger);padding:12px">' + esc(e.message || 'Could not load this paper') + '</div>';
+  }
+}
+
+function mqRender() {
+  const list = document.getElementById('mq-list');
+  if (!list) return;
+  if (!_mqQuestions.length) {
+    list.innerHTML = '<div style="padding:12px;color:var(--gray-500)">This submission has no quiz answers.</div>';
+    mqRecalcTotal();
+    return;
+  }
+  list.innerHTML = _mqQuestions.map((q, i) => {
+    const picked = q.selected_option_ids || [];
+    let body;
+    if (q.question_type === 'description') {
+      body = '<div style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:6px;padding:10px;white-space:pre-wrap;font-size:14px">'
+        + (String(q.answer_text || '').trim() ? esc(q.answer_text) : '<span style="color:var(--gray-400)">No answer given</span>')
+        + '</div>';
+    } else {
+      // Each option is shown with both facts side by side: whether it was correct and
+      // whether the student picked it. Marking is faster when you can see the miss.
+      body = (q.options || []).map(o => {
+        const chose = picked.indexOf(Number(o.id)) > -1;
+        const right = !!o.is_correct;
+        const colour = right ? 'var(--success)' : (chose ? 'var(--danger)' : 'var(--gray-400)');
+        return '<div style="display:flex;gap:8px;align-items:baseline;font-size:13px;padding:2px 0">'
+          + '<span style="width:14px;color:' + colour + '">' + (right ? '&#10003;' : (chose ? '&#10007;' : '&#9675;')) + '</span>'
+          + '<span style="' + (chose ? 'font-weight:600;' : '') + 'color:' + (chose || right ? 'inherit' : 'var(--gray-500)') + '">' + esc(o.option_text) + '</span>'
+          + (chose ? '<span style="font-size:11px;color:var(--gray-500)">(their answer)</span>' : '')
+          + '</div>';
+      }).join('');
+      if (!picked.length) body += '<div style="font-size:12px;color:var(--gray-400);padding-top:4px">Left blank</div>';
+    }
+    const max = Number(q.marks) || 0;
+    const val = q.answer_id != null && _mqMarks[q.answer_id] != null ? _mqMarks[q.answer_id] : 0;
+    const marker = q.answer_id == null
+      ? '<span style="font-size:12px;color:var(--gray-400)">Not answered</span>'
+      : '<div style="display:flex;gap:6px;align-items:center">'
+        + '<input type="number" class="form-control" style="width:80px" min="0" max="' + max + '" step="0.5" value="' + val + '"'
+        + ' oninput="mqSetMark(' + q.answer_id + ',this.value)">'
+        + '<span style="font-size:13px;color:var(--gray-500)">/ ' + max + '</span></div>';
+    const badge = q.question_type === 'description'
+      ? '<span style="font-size:11px;background:var(--warning,#f59e0b);color:#fff;padding:2px 7px;border-radius:10px">Mark this</span>'
+      : '<span style="font-size:11px;background:var(--gray-200);color:var(--gray-600);padding:2px 7px;border-radius:10px">Auto-scored</span>';
+    return '<div style="border:1px solid var(--gray-200);border-radius:8px;padding:14px">'
+      + '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px">'
+      +   '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.4px">Q' + (i + 1) + ' &middot; '
+      +     esc((QB_TYPES[q.question_type] || {}).label || q.question_type) + ' &middot; ' + max + ' mark' + (max === 1 ? '' : 's') + ' ' + badge + '</div>'
+      +   marker
+      + '</div>'
+      + '<div style="font-weight:600;margin-bottom:8px;white-space:pre-wrap">' + esc(q.question_text) + '</div>'
+      + body + '</div>';
+  }).join('');
+  mqRecalcTotal();
+}
+
+function mqSetMark(answerId, v) {
+  const n = parseFloat(v);
+  _mqMarks[answerId] = Number.isFinite(n) ? n : 0;
+  mqRecalcTotal();
+}
+
+function mqRecalcTotal() {
+  const el = document.getElementById('mq-total');
+  if (!el) return;
+  const max = _mqQuestions.reduce((s, q) => s + (Number(q.marks) || 0), 0);
+  const got = Object.keys(_mqMarks).reduce((s, k) => s + (Number(_mqMarks[k]) || 0), 0);
+  el.textContent = 'Total: ' + got + ' / ' + max;
+}
+
+async function mqSave() {
+  // The server sums the per-question marks itself and ignores any total sent from
+  // here, so the score on the submission can never disagree with the marks on the
+  // questions that produced it.
+  const over = _mqQuestions.find(q => q.answer_id != null && (Number(_mqMarks[q.answer_id]) || 0) > (Number(q.marks) || 0));
+  if (over) { toast('A question worth ' + (Number(over.marks) || 0) + ' marks cannot be given more than that', 'error'); return; }
+  const negative = Object.keys(_mqMarks).some(k => Number(_mqMarks[k]) < 0);
+  if (negative) { toast('Marks cannot be negative', 'error'); return; }
+
+  const btn = document.getElementById('mq-save-btn');
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+    await api('PUT', '/assessments/submissions/' + _mqSubmissionId + '/grade', {
+      answer_marks: _mqMarks,
+      feedback: (document.getElementById('mq-feedback') || {}).value || '',
+    });
+    closeModal('modal-mark-quiz');
+    // Saving marks does not show them to the student — that is the Release Results
+    // button on the quiz row, so a half-marked batch cannot dribble out one result
+    // at a time while others are still sitting the paper.
+    toast('Marks saved. Use Release Results when you want the students to see them.', 'success');
+    loadAssessments();   // also refetches the grading queue this paper just left
+  } catch (e) {
+    toast(e.message || 'Could not save the marks', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Marks'; }
+  }
+}
+
+// Show or re-hide a quiz's marks. Re-hiding is allowed because a trainer who
+// releases early needs a way back, and the score is still on the submission either
+// way — this only controls whether the student is shown it.
+async function setQuizResultsReleased(assessmentId, release) {
+  const msg = release
+    ? 'Release the results? Every student who has sat this quiz will be able to see their score.'
+    : 'Hide the results again? Students will stop seeing their scores until you release them.';
+  if (!(await uiConfirm(msg))) return;
+  try {
+    const out = await api('PUT', '/assessments/' + assessmentId + '/release-results', { released: !!release });
+    toast((out && out.message) || 'Updated', 'success');
+    loadAssessments();
+  } catch (e) { toast(e.message || 'Could not change the results setting', 'error'); }
 }
 
 // ── Copy an assessment into another batch ────────────────────────────────────
@@ -15713,21 +16515,53 @@ async function caLoadBatches(includeId) {
   } catch (e) {}
 }
 
-function caSetMode(editing, assessment) {
+// `kind` is 'assignment' or 'quiz'. When editing it comes from the row's own type,
+// so the popup names the thing you actually clicked; when creating it comes from the
+// tab you pressed the button on. The Type dropdown stays visible and editable either
+// way — it is the honest explanation of which tab the row will land in, and switching
+// it is a legitimate way to move one across.
+function caSetMode(editing, assessment, kind) {
   _caEditId = editing ? assessment.id : null;
+  const k = (kind || (assessment && assessment.type) || 'assignment');
+  const noun = String(k).toLowerCase() === 'quiz' ? 'Quiz' : 'Assignment';
   const heading = document.getElementById('ca-heading');
   const btn = document.getElementById('ca-submit-btn');
   const bSel = document.getElementById('ca-batch');
   const lock = document.getElementById('ca-batch-locked');
   const filesGroup = document.getElementById('ca-files-group');
-  if (heading) heading.textContent = editing ? 'Edit Assignment' : 'Create Assignment';
-  if (btn) btn.textContent = editing ? 'Save Changes' : 'Create Assignment';
+  const titleLabel = document.getElementById('ca-title-label');
+  const titleInput = document.getElementById('ca-title');
+  if (heading) heading.textContent = (editing ? 'Edit ' : 'Create ') + noun;
+  if (btn) btn.textContent = editing ? 'Save Changes' : 'Create ' + noun;
+  if (titleLabel) titleLabel.textContent = noun + ' Title *';
+  if (titleInput) titleInput.placeholder = noun === 'Quiz' ? 'e.g. Django Models Quiz' : 'e.g. Module 5 Functions';
   if (bSel) bSel.disabled = !!editing;
   if (lock) lock.style.display = editing ? '' : 'none';
-  // When editing, attachments are managed in the Files popup, where they can be
-  // removed one at a time — a second "add files" control here would be a worse
-  // version of it.
-  if (filesGroup) filesGroup.style.display = editing ? 'none' : '';
+  // The trainer sets the quiz total here first and then shares it out over the
+  // questions, so the box stays editable. The note is the only difference: it says
+  // what the number is about to be used for.
+  const isQuiz = noun === 'Quiz';
+  const marksInput = document.getElementById('ca-marks');
+  const marksNote = document.getElementById('ca-marks-note');
+  if (marksInput) {
+    // The form is shared with assignments, so anything set for a quiz has to be
+    // cleared again — otherwise it follows you to the next thing you create.
+    marksInput.readOnly = false;
+    marksInput.style.background = '';
+    marksInput.style.color = '';
+    marksInput.placeholder = '';
+  }
+  if (marksNote) {
+    marksNote.style.display = isQuiz ? '' : 'none';
+    marksNote.textContent = isQuiz
+      ? 'The marks you give the questions have to add up to exactly this.'
+      : '';
+  }
+  // Attachments are editable in both modes. They used to be hidden here on the
+  // theory that the Files popup covered it, but opening Edit to change the brief
+  // and finding no way to swap the question paper is a dead end — the edit form is
+  // where you go to change the assignment, and its material is part of that.
+  if (filesGroup) filesGroup.style.display = '';
 }
 
 function caFill(a) {
@@ -15740,30 +16574,44 @@ function caFill(a) {
   set('ca-batch', a ? (a.batch_id || '') : '');
 }
 
-async function openCreateAssignmentModal() {
-  caSetMode(false, null);
+async function openCreateAssignmentModal(kind) {
+  const k = kind === 'quiz' ? 'quiz' : 'assignment';
+  caSetMode(false, null, k);
+  // Batches come from GET /batches, which is already role-scoped server-side — a
+  // trainer is returned only the batches they teach — so the dropdown needs no
+  // filtering of its own, and POST /assessments re-checks the batch anyway.
   await caLoadBatches();
   caFill(null);
+  const typeEl = document.getElementById('ca-type');
+  if (typeEl) typeEl.value = k;
   // Default due date to tomorrow
   const dueEl = document.getElementById('ca-due');
   if (dueEl && !dueEl.value) {
     const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
     dueEl.value = tomorrow.toISOString().split('T')[0];
   }
-  caResetFiles();   // don't carry last assignment's attachments into this one
+  caResetFiles();   // don't carry the last one's attachments into this one
   openModal('modal-create-assignment');
 }
+
+// The Quizzes tab's own button. Quizzes are assessments with type='quiz', so this is
+// the same form — the old separate Create Quiz popup saved nothing at all.
+function openCreateQuizModal() { return openCreateAssignmentModal('quiz'); }
 
 async function openEditAssignmentModal(assessmentId) {
   try {
     const data = await api('GET', '/assessments/' + assessmentId + '/detail');
-    if (!data.can_edit) { toast('You do not have permission to edit this assignment', 'error'); return; }
-    caSetMode(true, data.assessment);
+    const noun = String(data.assessment && data.assessment.type || '').toLowerCase() === 'quiz' ? 'quiz' : 'assignment';
+    if (!data.can_edit) { toast('You do not have permission to edit this ' + noun, 'error'); return; }
+    caSetMode(true, data.assessment, noun);
     await caLoadBatches(data.assessment.batch_id);
     caFill(data.assessment);
     caResetFiles();
     openModal('modal-create-assignment');
-  } catch (e) { toast(e.message || 'Could not open this assignment', 'error'); }
+    // After the modal is up, so the list fills in front of the user rather than
+    // holding the popup closed while it loads.
+    caLoadExistingFiles(assessmentId);
+  } catch (e) { toast(e.message || 'Could not open this item', 'error'); }
 }
 
 async function saveAssignmentAPI() {
@@ -15774,6 +16622,8 @@ async function saveAssignmentAPI() {
   const type = val('ca-type') || 'assignment';
   const description = val('ca-description').trim();
   const marks = parseInt(val('ca-marks')) || 100;
+  const isQuiz = String(type).toLowerCase() === 'quiz';
+  const noun = isQuiz ? 'Quiz' : 'Assignment';
   if (!title) { toast('Please enter a title', 'error'); return; }
   if (!_caEditId && !batchId) { toast('Please select a batch', 'error'); return; }
   if (!dueDate) { toast('Please set a due date', 'error'); return; }
@@ -15784,8 +16634,25 @@ async function saveAssignmentAPI() {
 
     if (_caEditId) {
       const res = await api('PUT', '/assessments/' + _caEditId, { title, type, due_date: dueDate, total_marks: marks, description });
+      // Newly picked files go up after the details save, for the same reason as on
+      // create: if the upload fails the edit itself is still saved, and we say so
+      // rather than reporting the whole thing as failed.
+      if (_caFiles.length) {
+        try {
+          await caUploadFiles(_caEditId, _caFiles, pct => {
+            if (btn) btn.textContent = 'Uploading files\u2026 ' + pct + '%';
+          });
+        } catch (upErr) {
+          closeModal('modal-create-assignment');
+          caResetFiles();
+          toast(noun + ' updated, but the files did not upload: ' + upErr.message, 'warning');
+          loadAssessments();
+          return;
+        }
+      }
       closeModal('modal-create-assignment');
-      toast(res.regraded ? 'Assignment updated — existing grades were recalculated against the new total' : 'Assignment updated', 'success');
+      caResetFiles();
+      toast(res.regraded ? noun + ' updated — existing grades were recalculated against the new total' : noun + ' updated', 'success');
       loadAssessments();
       return;
     }
@@ -15803,18 +16670,26 @@ async function saveAssignmentAPI() {
         closeModal('modal-create-assignment');
         caResetFiles();
         caFill(null);
-        toast('Assignment created, but the files did not upload: ' + upErr.message, 'warning');
+        toast(noun + ' created, but the files did not upload: ' + upErr.message, 'warning');
         loadAssessments();
+        if (isQuiz) openQuizQuestions(created.id, title);
         return;
       }
     }
     closeModal('modal-create-assignment');
     caResetFiles();
     caFill(null);
-    toast('Assignment created successfully', 'success');
     loadAssessments();
+    // A quiz with no questions cannot be sat, so creating one drops the trainer
+    // straight into the paper rather than back at a list row that looks finished.
+    if (isQuiz) {
+      toast('Quiz created \u2014 now share its ' + marks + ' marks over the questions', 'success');
+      openQuizQuestions(created.id, title);
+    } else {
+      toast('Assignment created successfully', 'success');
+    }
   } catch(e) { toast('Error: ' + e.message, 'error'); }
-  finally { if (btn) { btn.disabled = false; btn.textContent = btnLabel || 'Create Assignment'; } }
+  finally { if (btn) { btn.disabled = false; btn.textContent = btnLabel || ('Create ' + noun); } }
 }
 // Kept so any older call site still works.
 function createAssignmentAPI() { return saveAssignmentAPI(); }
@@ -15853,14 +16728,44 @@ function assessFilesCell(row) {
     + 'style="text-decoration:none;color:var(--primary)" title="' + n + ' attached file' + (n === 1 ? '' : 's') + '">&#128206; ' + n + '</a>';
 }
 
-// ── Files chosen in the Create Assignment modal, before the assignment exists ──
+// ── Files in the Create/Edit Assignment modal ────────────────────────────────
+// Two lists, because they are in different states:
+//   _caFiles         — picked but not yet uploaded. On create there is no id to
+//                      attach them to yet; on edit they go up when Save is pressed,
+//                      so Cancel discards them.
+//   _caExistingFiles — already stored against the assessment. Removing one takes
+//                      effect immediately, since there is no "unsave" to undo it.
 let _caFiles = [];
+let _caExistingFiles = [];
 
 function caResetFiles() {
   _caFiles = [];
+  _caExistingFiles = [];
   const inp = document.getElementById('ca-files');
   if (inp) inp.value = '';
   caRenderFiles();
+}
+
+// Loads the attachments an assessment already has, so Edit shows what is there
+// rather than an empty box that implies there is nothing.
+async function caLoadExistingFiles(assessmentId) {
+  try {
+    const data = await api('GET', '/assessments/' + assessmentId + '/files');
+    _caExistingFiles = (data && data.files) || [];
+  } catch (e) {
+    _caExistingFiles = [];
+  }
+  caRenderFiles();
+}
+
+async function caRemoveExistingFile(fileId, name) {
+  if (!(await uiConfirm('Remove "' + (name || 'this file') + '" from this assignment? Students in the batch will no longer be able to download it.'))) return;
+  try {
+    await api('DELETE', '/assessments/files/' + fileId);
+    _caExistingFiles = _caExistingFiles.filter(f => Number(f.id) !== Number(fileId));
+    caRenderFiles();
+    toast('Attachment removed', 'success');
+  } catch (e) { toast(e.message || 'Could not remove that file', 'error'); }
 }
 
 function caPickFiles(input) {
@@ -15868,7 +16773,11 @@ function caPickFiles(input) {
   if (input) input.value = '';   // so re-picking the same file fires change again
   for (const f of picked) {
     if (f.size > ASSESS_MAX_FILE_BYTES) { toast('"' + f.name + '" is ' + assessFileSize(f.size) + ' — the limit is 25MB per file', 'error'); continue; }
-    if (_caFiles.length >= ASSESS_MAX_FILES) { toast('You can attach at most ' + ASSESS_MAX_FILES + ' files', 'error'); break; }
+    // The cap covers what is already stored plus what is staged, matching the server:
+    // counting only the staged ones would let the upload fail after the fact.
+    if (_caFiles.length + _caExistingFiles.length >= ASSESS_MAX_FILES) {
+      toast('You can attach at most ' + ASSESS_MAX_FILES + ' files — remove one first', 'error'); break;
+    }
     if (_caFiles.some(x => x.name === f.name && x.size === f.size)) continue;   // same file picked twice
     _caFiles.push(f);
   }
@@ -15880,12 +16789,28 @@ function caRemoveFile(i) { _caFiles.splice(i, 1); caRenderFiles(); }
 function caRenderFiles() {
   const box = document.getElementById('ca-file-list');
   if (!box) return;
-  box.innerHTML = _caFiles.map((f, i) =>
-    '<div style="display:flex;align-items:center;gap:8px;background:var(--gray-100,#f3f4f6);border-radius:6px;padding:6px 10px;font-size:12px">'
-    + '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.name) + '</span>'
-    + '<span style="color:var(--gray-500)">' + assessFileSize(f.size) + '</span>'
-    + '<a href="#" onclick="caRemoveFile(' + i + ');return false" title="Remove" style="color:var(--danger,#dc2626);text-decoration:none;font-weight:600">&times;</a>'
-    + '</div>').join('');
+  const row = (inner) => '<div style="display:flex;align-items:center;gap:8px;background:var(--gray-100,#f3f4f6);border-radius:6px;padding:6px 10px;font-size:12px">' + inner + '</div>';
+  const name = (t) => '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(t) + '</span>';
+  const size = (n) => '<span style="color:var(--gray-500)">' + assessFileSize(n) + '</span>';
+  const kill = (onclick) => '<a href="#" onclick="' + onclick + ';return false" title="Remove" style="color:var(--danger,#dc2626);text-decoration:none;font-weight:600">&times;</a>';
+
+  // Already stored: openable, and removing one takes effect at once.
+  const existing = _caExistingFiles.map(f =>
+    row(name(f.file_name || 'file')
+      + size(Number(f.size_bytes) || 0)
+      + '<a href="' + assessFileUrl(f.id) + '" target="_blank" rel="noopener" style="color:var(--primary,#2563eb);text-decoration:none;font-weight:600" title="Open">&#8681;</a>'
+      + kill('caRemoveExistingFile(' + f.id + ',\'' + String(f.file_name || '').replace(/'/g, "\\'") + '\')'))
+  ).join('');
+
+  // Staged: not uploaded yet, so they are marked as such and Cancel discards them.
+  const staged = _caFiles.map((f, i) =>
+    row(name(f.name)
+      + '<span style="color:var(--gray-400);font-size:11px">not uploaded yet</span>'
+      + size(f.size)
+      + kill('caRemoveFile(' + i + ')'))
+  ).join('');
+
+  box.innerHTML = existing + staged;
 }
 
 // XHR rather than fetch, purely so a 25MB video can report progress — with fetch
