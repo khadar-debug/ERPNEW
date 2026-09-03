@@ -1,11 +1,134 @@
 const express = require('express');
+const crypto = require('crypto');
+const multer = require('multer');
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { trainerScope, inClause } = require('../middleware/trainer-scope');
 const notify = require('../notifications');
 const { monthIST } = require('../lib/ist');
+const s3 = require('../lib/s3');
 const router = express.Router();
 router.use(authenticate);
+
+// ── Assessment attachments ───────────────────────────────────────────────────
+// Reference material the trainer/coordinator hands out with an assignment:
+// question papers, briefs, images, and recorded walkthroughs. Any file type is
+// accepted — the cap is size and count, not extension, because the point of the
+// feature is "upload anything the students need".
+//
+// Files go to S3, not to disk. Production runs from a container that is replaced
+// on every deploy, so anything written outside the mounted volume disappears;
+// S3 is also where tickets and syllabus reference files already live, so there is
+// one place to look for uploaded bytes. The bucket is private, which is why
+// downloads are proxied by GET /assessments/files/:fileId instead of linking the
+// object URL directly.
+const ATTACH_MAX_BYTES = 25 * 1024 * 1024;   // per file
+const ATTACH_MAX_FILES = 5;                  // per upload request
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACH_MAX_BYTES, files: ATTACH_MAX_FILES } });
+
+// multer throws before the handler runs (e.g. a 30MB video), and its default
+// error surfaces as an opaque 500. Turn it into a message that says what to do.
+function uploadFiles(req, res, next) {
+  upload.array('files', ATTACH_MAX_FILES)(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Each file must be under 25MB' });
+    if (err.code === 'LIMIT_FILE_COUNT') return res.status(400).json({ error: 'You can attach at most ' + ATTACH_MAX_FILES + ' files at a time' });
+    return res.status(400).json({ error: err.message || 'Upload failed' });
+  });
+}
+
+// `prefix` keeps the trainer's reference material and the students' handed-in work
+// in separate S3 folders, so the bucket can be browsed and audited by eye.
+async function storeFile(file, prefix) {
+  const safe = (file.originalname || 'file').replace(/[^\w.\-]+/g, '_').slice(-80);
+  const key = `${prefix || 'assessments'}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${safe}`;
+  const url = await s3.uploadBuffer(key, file.buffer, file.mimetype);
+  return { file_url: url, file_key: key };
+}
+
+// ── Who counts as "in the batch" for an assessment ───────────────────────────
+// Everyone ever enrolled, not just the students currently sitting in the room.
+// `enrollments` keeps a row per (student, batch) forever — a transfer flips its
+// status to 'transferred' rather than deleting it — so it is the record of who
+// was ever given this work. A student who left mid-course still owes it, and the
+// "not submitted" count has to say so; filtering to active students would quietly
+// shrink the denominator and make a batch look more complete than it is.
+//
+// `students.batch_id` is the safety net, not the source: it is only the student's
+// CURRENT primary batch, and it is included so that a student whose enrollment row
+// was somehow never written still appears rather than silently vanishing from the
+// list of people who owe work.
+const ROSTER_SQL = `
+  SELECT s.id AS student_id, u.name AS student_name, s.student_code,
+         COALESCE(e.status, 'active') AS enrollment_status, e.ended_date
+    FROM students s
+    LEFT JOIN users u ON u.id = s.user_id
+    LEFT JOIN enrollments e ON e.student_id = s.id AND e.batch_id = ?
+   WHERE e.id IS NOT NULL OR s.batch_id = ?`;
+
+// The batches a student may see assessments for. Deliberately every batch they
+// have ever been enrolled in, to stay consistent with the roster above: if a
+// student is counted as still owing an assessment, they must be able to open it
+// and hand it in. It also covers students enrolled in more than one batch at once,
+// who under the old `students.batch_id` test only ever saw their primary batch.
+async function studentBatchIds(userId) {
+  const stu = await db.prepare('SELECT id, batch_id FROM students WHERE user_id=?').get(userId);
+  if (!stu) return null;
+  const rows = await db.prepare('SELECT batch_id FROM enrollments WHERE student_id=?').all(stu.id);
+  const ids = rows.map(r => Number(r.batch_id)).filter(Boolean);
+  if (stu.batch_id && !ids.includes(Number(stu.batch_id))) ids.push(Number(stu.batch_id));
+  return { studentId: Number(stu.id), batchIds: ids };
+}
+
+// Returns the students row when this user belongs to that batch, else null.
+async function studentOnRoster(userId, batchId) {
+  const info = await studentBatchIds(userId);
+  if (!info) return null;
+  return info.batchIds.includes(Number(batchId)) ? info : null;
+}
+
+// Who may DOWNLOAD an assessment's attachments. Deliberately stricter than the
+// list endpoints: a direct file link must not become a way for a student in one
+// batch to read another batch's question paper.
+//   students  — only their own batch
+//   trainers  — only batches they teach (same rule the rest of this router uses)
+//   staff     — anyone else who can already see the assessment in the UI
+async function canSeeAssessment(user, assessment) {
+  if (!assessment) return false;
+  if (user.role === 'student') {
+    const stu = await studentOnRoster(user.id, assessment.batch_id);
+    return !!stu;
+  }
+  if (user.role === 'trainer') {
+    const scope = await trainerScope(user.id);
+    return !!scope && scope.batchIds.includes(Number(assessment.batch_id));
+  }
+  return true;
+}
+
+// Who may ADD or REMOVE attachments — same people who may create the assessment.
+async function canEditAssessment(user, assessment) {
+  if (!assessment) return false;
+  if (!['admin', 'coordinator', 'trainer'].includes(user.role)) return false;
+  if (user.role === 'trainer') {
+    const scope = await trainerScope(user.id);
+    return !!scope && scope.batchIds.includes(Number(assessment.batch_id));
+  }
+  return true;
+}
+
+// Never leak file_key — it is the S3 path and is not needed by the browser.
+function shapeFile(f) {
+  return {
+    id: f.id,
+    assessment_id: f.assessment_id,
+    file_name: f.file_name,
+    content_type: f.content_type,
+    size_bytes: Number(f.size_bytes) || 0,
+    uploaded_at: f.uploaded_at,
+    uploaded_by_name: f.uploaded_by_name || null,
+  };
+}
 
 function computeGrade(score, total) {
   const pct = (score / total) * 100;
@@ -16,9 +139,14 @@ function computeGrade(score, total) {
 router.get('/', async (req, res) => {
   try {
     const { batch_id } = req.query;
+    // A submissions row can now exist purely to hold a student's progress marker, so
+    // "submitted" is submitted_at IS NOT NULL — counting rows would count students who
+    // only ticked the work as In Progress.
     let q = `SELECT a.*, b.name as batch_name,
-      COUNT(sub.id) as submission_count,
+      (SELECT COUNT(*) FROM assessment_files af WHERE af.assessment_id=a.id) as attachment_count,
+      SUM(CASE WHEN sub.submitted_at IS NOT NULL THEN 1 ELSE 0 END) as submission_count,
       SUM(CASE WHEN sub.score IS NOT NULL THEN 1 ELSE 0 END) as graded_count,
+      (SELECT COUNT(*) FROM enrollments e WHERE e.batch_id=a.batch_id) as roster_count,
       ROUND(AVG(sub.score * 100.0 / a.total_marks), 1) as avg_score
       FROM assessments a LEFT JOIN batches b ON a.batch_id=b.id
       LEFT JOIN submissions sub ON sub.assessment_id=a.id WHERE 1=1`;
@@ -33,25 +161,32 @@ router.get('/', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// GET /assessments/my — logged-in student's own assessments + submission status
+// GET /assessments/my — logged-in student's own assessments + their progress
+// Scoped to the batches this student is enrolled in, so an assessment set for one
+// batch is invisible to every other batch's students.
 router.get('/my', async (req, res) => {
   try {
-    const stu = await db.prepare('SELECT id, batch_id FROM students WHERE user_id=?').get(req.user.id);
-    if (!stu) return res.status(403).json({ error: 'No student record is linked to your account.' });
+    const info = await studentBatchIds(req.user.id);
+    if (!info) return res.status(403).json({ error: 'No student record is linked to your account.' });
+    if (!info.batchIds.length) return res.json([]);
     const rows = await db.prepare(`SELECT a.*, b.name as batch_name,
-      sub.id as submission_id, sub.score, sub.grade, sub.feedback, sub.submitted_at
+      (SELECT COUNT(*) FROM assessment_files af WHERE af.assessment_id=a.id) as attachment_count,
+      sub.id as submission_id, sub.score, sub.grade, sub.feedback, sub.submitted_at,
+      COALESCE(sub.status,'todo') as work_status, sub.content, sub.links,
+      (SELECT COUNT(*) FROM submission_files sf WHERE sf.submission_id=sub.id) as my_file_count
       FROM assessments a LEFT JOIN batches b ON a.batch_id=b.id
       LEFT JOIN submissions sub ON sub.assessment_id=a.id AND sub.student_id=?
-      WHERE a.batch_id=?
-      ORDER BY a.due_date DESC`).all(stu.id, stu.batch_id);
+      WHERE a.batch_id IN (` + inClause(info.batchIds) + `)
+      ORDER BY a.due_date DESC`).all(info.studentId);
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
-    const { batch_id, title, type, due_date, total_marks } = req.body;
+    const { batch_id, title, type, due_date, total_marks, description } = req.body;
     if (!batch_id) return res.status(400).json({ error: 'A batch is required' });
+    if (!title || !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
     // Trainers may only create assessments for the batches they actually teach.
     // Without this a trainer could target any batch_id via a crafted request.
     if (req.user.role === 'trainer') {
@@ -59,33 +194,558 @@ router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res
       const allowed = scope && scope.batchIds.includes(Number(batch_id));
       if (!allowed) return res.status(403).json({ error: 'You can only create assessments for your own batches' });
     }
-    const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status) VALUES (?,?,?,?,?,?)').run(batch_id, title, type || 'assignment', due_date, total_marks || 100, 'open');
+    const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status,description,created_by) VALUES (?,?,?,?,?,?,?,?)')
+      .run(batch_id, String(title).trim(), type || 'assignment', due_date || null, total_marks || 100, 'open', description || null, req.user.id);
+    // Tell the batch the work exists. Until now the only way a student found out was
+    // by happening to open the Assessments tab, so work went unsubmitted by people
+    // who were never told. Fire-and-forget: a mail outage must not fail the create
+    // and leave the trainer unsure whether it saved.
+    const batch = await db.prepare('SELECT name FROM batches WHERE id=?').get(batch_id);
+    notify.notifyBatchAssignmentAssigned(batch_id, {
+      assessmentTitle: String(title).trim(),
+      batchName: batch ? batch.name : '',
+      dueDate: due_date || null,
+      totalMarks: total_marks || 100,
+    });
     res.status(201).json({ id: r.lastInsertRowid, message: 'Assessment created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── GET /assessments/files/:fileId — stream one attachment ───────────────────
+// Registered before the /:id/* routes for readability; they can't collide because
+// "/files/7" and "/7/files" differ in which segment is the literal.
+// Opened via window.open / <img src>, neither of which can set an Authorization
+// header, so the token may arrive as ?token= (middleware/auth.js accepts it).
+router.get('/files/:fileId', async (req, res) => {
+  try {
+    const f = await db.prepare('SELECT * FROM assessment_files WHERE id=?').get(req.params.fileId);
+    if (!f) return res.status(404).json({ error: 'File not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(f.assessment_id);
+    if (!(await canSeeAssessment(req.user, a))) return res.status(403).json({ error: 'You do not have access to this file' });
+    if (!f.file_key) return res.status(404).json({ error: 'This attachment has no stored file' });
+    const obj = await s3.getObject(f.file_key);
+    res.setHeader('Content-Type', f.content_type || obj.contentType || 'application/octet-stream');
+    if (obj.contentLength != null) res.setHeader('Content-Length', obj.contentLength);
+    // inline so images/PDFs/videos play in the browser; the name is kept for saves
+    const safeName = (f.file_name || 'file').replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Disposition', 'inline; filename="' + safeName + '"');
+    obj.body.pipe(res);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── DELETE /assessments/files/:fileId — remove one attachment ────────────────
+// The S3 object is intentionally left in place: the bucket is the durable record
+// and an accidental delete here stays recoverable.
+router.delete('/files/:fileId', async (req, res) => {
+  try {
+    const f = await db.prepare('SELECT * FROM assessment_files WHERE id=?').get(req.params.fileId);
+    if (!f) return res.status(404).json({ error: 'File not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(f.assessment_id);
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot change this assessment' });
+    await db.prepare('DELETE FROM assessment_files WHERE id=?').run(f.id);
+    res.json({ deleted: true, id: Number(f.id) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /assessments/:id/files — list attachments ────────────────────────────
+router.get('/:id/files', async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canSeeAssessment(req.user, a))) return res.status(403).json({ error: 'You do not have access to this assessment' });
+    const rows = await db.prepare(`SELECT af.*, u.name as uploaded_by_name
+      FROM assessment_files af LEFT JOIN users u ON u.id=af.uploaded_by
+      WHERE af.assessment_id=? ORDER BY af.id`).all(a.id);
+    res.json({ can_edit: await canEditAssessment(req.user, a), files: rows.map(shapeFile) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /assessments/:id/files — attach files ───────────────────────────────
+// Any file type. Sent as multipart under the field name "files".
+router.post('/:id/files', uploadFiles, async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot add files to this assessment' });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: 'No files uploaded' });
+    if (!s3.isConfigured()) return res.status(503).json({ error: 'File storage (S3) is not configured, so attachments cannot be saved.' });
+
+    const saved = [];
+    for (const f of files) {
+      let stored;
+      try { stored = await storeFile(f); }
+      catch (e) { return res.status(500).json({ error: 'File storage failed: ' + e.message }); }
+      const row = await db.prepare(
+        `INSERT INTO assessment_files
+           (assessment_id, file_name, file_url, file_key, content_type, size_bytes, uploaded_by)
+         VALUES (?,?,?,?,?,?,?) RETURNING *`
+      ).get(a.id, f.originalname, stored.file_url, stored.file_key, f.mimetype, f.size, req.user.id);
+      saved.push(shapeFile({ ...row, uploaded_by_name: req.user.name || null }));
+    }
+    res.status(201).json({ files: saved });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /assessments/:id/detail — everything the View popup shows ────────────
+// Staff get the full roster: every student who was ever enrolled in the batch,
+// each with their own progress and whether they have handed anything in. That is
+// what makes "how many submitted / how many not" answerable, and it is why the
+// roster is not filtered to currently-active students.
+//
+// Students get the same assessment and the same attachments, but only their own
+// submission — a classmate's marks are not theirs to read.
+router.get('/:id/detail', async (req, res) => {
+  try {
+    const a = await db.prepare(`SELECT a.*, b.name as batch_name, u.name as created_by_name
+      FROM assessments a LEFT JOIN batches b ON b.id=a.batch_id LEFT JOIN users u ON u.id=a.created_by
+      WHERE a.id=?`).get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canSeeAssessment(req.user, a))) return res.status(403).json({ error: 'You do not have access to this assessment' });
+
+    const attachments = (await db.prepare(`SELECT af.*, u.name as uploaded_by_name
+      FROM assessment_files af LEFT JOIN users u ON u.id=af.uploaded_by
+      WHERE af.assessment_id=? ORDER BY af.id`).all(a.id)).map(shapeFile);
+    const canEdit = await canEditAssessment(req.user, a);
+
+    if (req.user.role === 'student') {
+      const info = await studentBatchIds(req.user.id);
+      const mine = await db.prepare('SELECT * FROM submissions WHERE assessment_id=? AND student_id=?').get(a.id, info.studentId);
+      return res.json({
+        assessment: a, can_edit: false, attachments,
+        my_submission: mine ? await shapeSubmission(mine) : null,
+      });
+    }
+
+    const roster = await db.prepare(`
+      SELECT r.*, sub.id AS submission_id, COALESCE(sub.status,'todo') AS work_status,
+             sub.submitted_at, sub.content, sub.links, sub.score, sub.grade, sub.feedback, sub.graded_at,
+             (SELECT COUNT(*) FROM submission_files sf WHERE sf.submission_id=sub.id) AS file_count
+        FROM (${ROSTER_SQL}) r
+        LEFT JOIN submissions sub ON sub.assessment_id=? AND sub.student_id=r.student_id
+       ORDER BY COALESCE(r.student_name, r.student_code)`).all(a.batch_id, a.batch_id, a.id);
+
+    const submitted = roster.filter(r => r.submitted_at).length;
+    res.json({
+      assessment: a, can_edit: canEdit, attachments,
+      counts: {
+        roster: roster.length,
+        submitted,
+        not_submitted: roster.length - submitted,
+        graded: roster.filter(r => r.score !== null && r.score !== undefined).length,
+        todo: roster.filter(r => !r.submitted_at && r.work_status === 'todo').length,
+        in_progress: roster.filter(r => !r.submitted_at && r.work_status === 'in_progress').length,
+        // Students no longer in the batch are still on the roster by design, but the
+        // UI should be able to say so rather than leave staff chasing someone who left.
+        past_students: roster.filter(r => r.enrollment_status !== 'active').length,
+      },
+      roster: roster.map(r => ({
+        student_id: r.student_id, student_name: r.student_name, student_code: r.student_code,
+        enrollment_status: r.enrollment_status, ended_date: r.ended_date,
+        submission_id: r.submission_id, work_status: r.work_status,
+        submitted_at: r.submitted_at, content: r.content, links: r.links,
+        score: r.score, grade: r.grade, feedback: r.feedback, graded_at: r.graded_at,
+        file_count: Number(r.file_count) || 0,
+      })),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── PUT /assessments/:id — edit an assessment (admin, coordinator, trainer) ───
+// The batch is deliberately NOT editable. Students see an assessment because it
+// belongs to their batch, and submissions are already attached to it; moving it to
+// another batch would hand one batch's work to a different set of students and
+// strand the existing submissions with people who can no longer see them.
+router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this assessment' });
+
+    const { title, type, due_date, total_marks, description, status } = req.body;
+    if (title !== undefined && !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
+    if (type !== undefined && !['assignment', 'quiz'].includes(type)) return res.status(400).json({ error: 'Type must be assignment or quiz' });
+
+    // Total marks is the denominator every grade was computed against, so lowering it
+    // below a mark already awarded would leave a student with more than full marks.
+    const nextMarks = total_marks === undefined ? a.total_marks : (parseInt(total_marks) || 0);
+    if (nextMarks <= 0) return res.status(400).json({ error: 'Total marks must be greater than zero' });
+    if (nextMarks !== a.total_marks) {
+      const top = await db.prepare('SELECT MAX(score) m FROM submissions WHERE assessment_id=? AND score IS NOT NULL').get(a.id);
+      if (top && top.m !== null && Number(top.m) > nextMarks) {
+        return res.status(400).json({ error: `Total marks cannot be less than ${top.m} — a submission has already been graded at that score.` });
+      }
+    }
+
+    await db.prepare(`UPDATE assessments SET title=?, type=?, due_date=?, total_marks=?, description=?, status=? WHERE id=?`)
+      .run(
+        title === undefined ? a.title : String(title).trim(),
+        type === undefined ? a.type : type,
+        due_date === undefined ? a.due_date : (due_date || null),
+        nextMarks,
+        description === undefined ? a.description : (description || null),
+        status === undefined ? a.status : status,
+        a.id
+      );
+
+    // Regrade against the new denominator so the letter grade still matches the score.
+    if (nextMarks !== a.total_marks) {
+      const graded = await db.prepare('SELECT id, score FROM submissions WHERE assessment_id=? AND score IS NOT NULL').all(a.id);
+      for (const g of graded) {
+        await db.prepare('UPDATE submissions SET grade=? WHERE id=?').run(computeGrade(g.score, nextMarks), g.id);
+      }
+    }
+    res.json({ message: 'Assessment updated', regraded: nextMarks !== a.total_marks });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── DELETE /assessments/:id ──────────────────────────────────────────────────
+// Refused once students have handed work in: deleting would destroy their
+// submissions and any marks already given. Close it instead.
+router.delete('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot delete this assessment' });
+    const handed = await db.prepare('SELECT COUNT(*) c FROM submissions WHERE assessment_id=? AND submitted_at IS NOT NULL').get(a.id);
+    if (Number(handed.c) > 0) {
+      return res.status(400).json({ error: `${handed.c} student(s) have already submitted, so this assessment cannot be deleted. Set its status to closed instead.` });
+    }
+    // Progress-only rows carry no work, so they go with it.
+    await db.prepare('DELETE FROM submissions WHERE assessment_id=?').run(a.id);
+    await db.prepare('DELETE FROM assessment_files WHERE assessment_id=?').run(a.id);
+    await db.prepare('DELETE FROM assessments WHERE id=?').run(a.id);
+    res.json({ deleted: true, id: Number(a.id) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /assessments/:id/copy — reuse an assessment in another batch ────────
+// An assessment belongs to exactly one batch, so a trainer running the same course
+// for three batches otherwise rebuilds the same brief three times and re-uploads
+// the same question paper three times.
+//
+// The attachments are copied as NEW S3 objects rather than as extra rows pointing
+// at the original keys. Sharing keys would be cheaper, but then deleting the file
+// from one batch would delete the object out from under the other batch's students,
+// who would be left with a row that 404s. Independent copies mean each batch owns
+// its material outright, which is also what "copy" implies to the person clicking it.
+router.post('/:id/copy', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const src = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!src) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, src))) return res.status(403).json({ error: 'You cannot copy this assessment' });
+
+    const { batch_id, due_date, title } = req.body;
+    if (!batch_id) return res.status(400).json({ error: 'Choose a batch to copy this assessment into' });
+    if (Number(batch_id) === Number(src.batch_id)) {
+      return res.status(400).json({ error: 'That is the batch this assessment is already in — choose a different one' });
+    }
+    const target = await db.prepare('SELECT id, name FROM batches WHERE id=?').get(batch_id);
+    if (!target) return res.status(404).json({ error: 'That batch no longer exists' });
+    // Same scope rule as creating from scratch: copying must not become a way for a
+    // trainer to plant work in a batch they do not teach.
+    if (req.user.role === 'trainer') {
+      const scope = await trainerScope(req.user.id);
+      if (!(scope && scope.batchIds.includes(Number(batch_id)))) {
+        return res.status(403).json({ error: 'You can only copy into your own batches' });
+      }
+    }
+
+    // The copy starts open with no submissions, whatever state the original is in —
+    // copying a closed assessment is how a trainer reuses last term's paper.
+    const newTitle = (title && String(title).trim()) || src.title;
+    const newDue = due_date === undefined ? src.due_date : (due_date || null);
+    const ins = await db.prepare(
+      `INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status,description,created_by)
+       VALUES (?,?,?,?,?,'open',?,?) RETURNING id`
+    ).get(batch_id, newTitle, src.type, newDue, src.total_marks, src.description, req.user.id);
+
+    // Attachments are best-effort: a copied assessment with no files is recoverable
+    // (the trainer re-uploads), but failing the whole request after the row is in
+    // would leave them unsure what actually happened.
+    const files = await db.prepare('SELECT * FROM assessment_files WHERE assessment_id=?').all(src.id);
+    let copied = 0, skipped = 0;
+    for (const f of files) {
+      if (!f.file_key) { skipped++; continue; }
+      try {
+        const destKey = `assessments/${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${(f.file_name || 'file').replace(/[^\w.\-]+/g, '_').slice(-80)}`;
+        const url = await s3.copyObject(f.file_key, destKey);
+        await db.prepare(
+          `INSERT INTO assessment_files (assessment_id, file_name, file_url, file_key, content_type, size_bytes, uploaded_by)
+           VALUES (?,?,?,?,?,?,?)`
+        ).run(ins.id, f.file_name, url, destKey, f.content_type, f.size_bytes, req.user.id);
+        copied++;
+      } catch (e) { skipped++; }
+    }
+
+    notify.notifyBatchAssignmentAssigned(batch_id, {
+      assessmentTitle: newTitle,
+      batchName: target.name,
+      dueDate: newDue,
+      totalMarks: src.total_marks,
+    });
+
+    res.status(201).json({
+      id: ins.id,
+      message: `Copied to ${target.name}` + (copied ? ` with ${copied} file(s)` : ''),
+      files_copied: copied,
+      files_skipped: skipped,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Student submission ───────────────────────────────────────────────────────
+// Finds or creates this student's single row for the assessment. Created with
+// submitted_at NULL on purpose: the row may exist only to hold a progress marker
+// or to hang uploaded files off, and nothing counts as submitted until the student
+// actually hands it in.
+async function ensureSubmissionRow(assessmentId, studentId) {
+  const existing = await db.prepare('SELECT * FROM submissions WHERE assessment_id=? AND student_id=?').get(assessmentId, studentId);
+  if (existing) return existing;
+  // ON CONFLICT covers the double-click / two-tabs race that the unique index now
+  // rejects; without it the second request would surface as a 500.
+  await db.prepare(`INSERT INTO submissions (assessment_id, student_id, status, submitted_at)
+                    VALUES (?,?, 'todo', NULL) ON CONFLICT (assessment_id, student_id) DO NOTHING`).run(assessmentId, studentId);
+  return await db.prepare('SELECT * FROM submissions WHERE assessment_id=? AND student_id=?').get(assessmentId, studentId);
+}
+
+async function shapeSubmission(sub) {
+  if (!sub) return null;
+  const files = await db.prepare(`SELECT sf.*, u.name as uploaded_by_name
+    FROM submission_files sf LEFT JOIN users u ON u.id=sf.uploaded_by
+    WHERE sf.submission_id=? ORDER BY sf.id`).all(sub.id);
+  return {
+    id: sub.id, assessment_id: sub.assessment_id, student_id: sub.student_id,
+    status: sub.status || 'todo', content: sub.content, links: sub.links,
+    submitted_at: sub.submitted_at, updated_at: sub.updated_at,
+    score: sub.score, grade: sub.grade, feedback: sub.feedback, graded_at: sub.graded_at,
+    files: files.map(f => ({
+      id: f.id, submission_id: f.submission_id, file_name: f.file_name,
+      content_type: f.content_type, size_bytes: Number(f.size_bytes) || 0,
+      uploaded_at: f.uploaded_at, uploaded_by_name: f.uploaded_by_name || null,
+    })),
+  };
+}
+
+// Resolves the caller to a student who is on this assessment's roster, or returns
+// the HTTP error to send. Every student-facing route below goes through it, so the
+// batch check cannot be forgotten on one of them.
+async function requireRosteredStudent(req, assessmentId) {
+  const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(assessmentId);
+  if (!a) return { error: { code: 404, message: 'Assessment not found' } };
+  const info = await studentBatchIds(req.user.id);
+  if (!info) return { error: { code: 403, message: 'Only students can submit work.' } };
+  if (!info.batchIds.includes(Number(a.batch_id))) {
+    return { error: { code: 403, message: 'This assessment was not set for your batch.' } };
+  }
+  return { assessment: a, studentId: info.studentId };
+}
+
+// ── PUT /assessments/:id/my-status — todo / in_progress / done ───────────────
+// The student's own tracker. Marking it done does NOT submit: 'done' is how the
+// student sees their work, submitting is the act that hands it to the trainer, and
+// conflating them would let an empty row be counted as work received.
+router.put('/:id/my-status', async (req, res) => {
+  try {
+    const r = await requireRosteredStudent(req, req.params.id);
+    if (r.error) return res.status(r.error.code).json({ error: r.error.message });
+    const status = String(req.body.status || '');
+    if (!['todo', 'in_progress', 'done'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be todo, in_progress or done' });
+    }
+    const row = await ensureSubmissionRow(r.assessment.id, r.studentId);
+    await db.prepare("UPDATE submissions SET status=?, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(status, row.id);
+    res.json({ status, submission_id: row.id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /assessments/:id/my-submission ───────────────────────────────────────
+router.get('/:id/my-submission', async (req, res) => {
+  try {
+    const r = await requireRosteredStudent(req, req.params.id);
+    if (r.error) return res.status(r.error.code).json({ error: r.error.message });
+    const sub = await db.prepare('SELECT * FROM submissions WHERE assessment_id=? AND student_id=?').get(r.assessment.id, r.studentId);
+    res.json({ submission: await shapeSubmission(sub) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /assessments/:id/submit — hand the work in ──────────────────────────
+// Upserts the student's single row rather than inserting: re-submitting replaces
+// the earlier answer instead of adding a second row that would be counted (and
+// graded) twice. Re-submission is refused once the work has been marked, because
+// changing an answer after it has been graded would leave the mark describing
+// something the trainer never saw.
 router.post('/:id/submit', async (req, res) => {
   try {
-    const { content } = req.body;
-    const stu = await db.prepare('SELECT id FROM students WHERE user_id=?').get(req.user.id);
-    if (!stu) return res.status(403).json({ error: 'Only students can submit' });
-    const r = await db.prepare("INSERT INTO submissions (assessment_id,student_id,content,submitted_at) VALUES (?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))").run(req.params.id, stu.id, content);
-    res.status(201).json({ id: r.lastInsertRowid, message: 'Submitted successfully' });
+    const r = await requireRosteredStudent(req, req.params.id);
+    if (r.error) return res.status(r.error.code).json({ error: r.error.message });
+    const { content, links } = req.body;
+    // Closing is the non-destructive alternative to deleting: it stops new work
+    // arriving while leaving every existing submission and mark intact. Enforced
+    // here rather than only hidden in the UI, since the endpoint is reachable
+    // directly.
+    if (r.assessment.status === 'closed') {
+      return res.status(400).json({ error: 'This assessment has been closed and is no longer accepting submissions.' });
+    }
+    const row = await ensureSubmissionRow(r.assessment.id, r.studentId);
+    if (row.score !== null && row.score !== undefined) {
+      return res.status(400).json({ error: 'This submission has already been graded and can no longer be changed.' });
+    }
+    const fileCount = Number((await db.prepare('SELECT COUNT(*) c FROM submission_files WHERE submission_id=?').get(row.id)).c) || 0;
+    const hasText = content && String(content).trim();
+    const hasLinks = links && String(links).trim();
+    if (!hasText && !hasLinks && !fileCount) {
+      return res.status(400).json({ error: 'Add a file, a link or some text before submitting.' });
+    }
+    await db.prepare(`UPDATE submissions SET content=?, links=?, status='done',
+        submitted_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS'),
+        updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?`)
+      .run(hasText ? String(content).trim() : null, hasLinks ? String(links).trim() : null, row.id);
+    const saved = await db.prepare('SELECT * FROM submissions WHERE id=?').get(row.id);
+    res.status(201).json({
+      id: row.id,
+      message: row.submitted_at ? 'Submission updated' : 'Submitted successfully',
+      late: !!(r.assessment.due_date && saved.submitted_at && saved.submitted_at.slice(0, 10) > r.assessment.due_date),
+      submission: await shapeSubmission(saved),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /assessments/:id/submission-files — student uploads their work ──────
+// Same caps as the trainer's attachments (5 files x 25MB, any type) and the same
+// S3 destination. Files can be uploaded before the student submits — the row is
+// created on demand — so they can gather their work over several sittings.
+router.post('/:id/submission-files', uploadFiles, async (req, res) => {
+  try {
+    const r = await requireRosteredStudent(req, req.params.id);
+    if (r.error) return res.status(r.error.code).json({ error: r.error.message });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: 'No files uploaded' });
+    // Refused for the same reason as /submit — otherwise a student could keep
+    // pushing files at a closed assessment that they can never hand in.
+    if (r.assessment.status === 'closed') {
+      return res.status(400).json({ error: 'This assessment has been closed and is no longer accepting submissions.' });
+    }
+    if (!s3.isConfigured()) return res.status(503).json({ error: 'File storage (S3) is not configured, so your work cannot be saved.' });
+
+    const row = await ensureSubmissionRow(r.assessment.id, r.studentId);
+    if (row.score !== null && row.score !== undefined) {
+      return res.status(400).json({ error: 'This submission has already been graded and can no longer be changed.' });
+    }
+    // The cap is on the submission as a whole, not on one upload request — otherwise
+    // five files could be added five times over.
+    const have = Number((await db.prepare('SELECT COUNT(*) c FROM submission_files WHERE submission_id=?').get(row.id)).c) || 0;
+    if (have + files.length > ATTACH_MAX_FILES) {
+      return res.status(400).json({ error: `You can attach at most ${ATTACH_MAX_FILES} files in total — ${have} already uploaded.` });
+    }
+
+    const saved = [];
+    for (const f of files) {
+      let stored;
+      try { stored = await storeFile(f, 'submissions'); }
+      catch (e) { return res.status(500).json({ error: 'File storage failed: ' + e.message }); }
+      const srow = await db.prepare(
+        `INSERT INTO submission_files (submission_id, file_name, file_url, file_key, content_type, size_bytes, uploaded_by)
+         VALUES (?,?,?,?,?,?,?) RETURNING *`
+      ).get(row.id, f.originalname, stored.file_url, stored.file_key, f.mimetype, f.size, req.user.id);
+      saved.push({
+        id: srow.id, submission_id: srow.submission_id, file_name: srow.file_name,
+        content_type: srow.content_type, size_bytes: Number(srow.size_bytes) || 0,
+        uploaded_at: srow.uploaded_at, uploaded_by_name: req.user.name || null,
+      });
+    }
+    await db.prepare("UPDATE submissions SET updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(row.id);
+    res.status(201).json({ submission_id: row.id, files: saved });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Who may read a student's submitted file: the student who uploaded it, and staff
+// who can already see the assessment (so a trainer can mark it). Deliberately not
+// other students — classmates' work is not shared.
+async function canSeeSubmissionFile(user, sub, assessment) {
+  if (!sub || !assessment) return false;
+  if (user.role === 'student') {
+    const info = await studentBatchIds(user.id);
+    return !!info && Number(info.studentId) === Number(sub.student_id);
+  }
+  return await canEditAssessment(user, assessment);
+}
+
+// ── GET /assessments/submission-files/:fileId — stream one submitted file ────
+// Registered before PUT/DELETE '/:id' below; a two-segment literal path cannot be
+// confused with them. Opened via window.open, which cannot set an Authorization
+// header, so the token may arrive as ?token= (middleware/auth.js accepts it).
+router.get('/submission-files/:fileId', async (req, res) => {
+  try {
+    const f = await db.prepare('SELECT * FROM submission_files WHERE id=?').get(req.params.fileId);
+    if (!f) return res.status(404).json({ error: 'File not found' });
+    const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(f.submission_id);
+    const a = sub ? await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id) : null;
+    if (!(await canSeeSubmissionFile(req.user, sub, a))) return res.status(403).json({ error: 'You do not have access to this file' });
+    if (!f.file_key) return res.status(404).json({ error: 'This attachment has no stored file' });
+    const obj = await s3.getObject(f.file_key);
+    res.setHeader('Content-Type', f.content_type || obj.contentType || 'application/octet-stream');
+    if (obj.contentLength != null) res.setHeader('Content-Length', obj.contentLength);
+    const safeName = (f.file_name || 'file').replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Disposition', 'inline; filename="' + safeName + '"');
+    obj.body.pipe(res);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── DELETE /assessments/submission-files/:fileId ─────────────────────────────
+// The student may remove their own file up until it has been graded; after that
+// the file is part of what the mark was given for. The S3 object is left in place,
+// as with assessment attachments, so an accidental delete stays recoverable.
+router.delete('/submission-files/:fileId', async (req, res) => {
+  try {
+    const f = await db.prepare('SELECT * FROM submission_files WHERE id=?').get(req.params.fileId);
+    if (!f) return res.status(404).json({ error: 'File not found' });
+    const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(f.submission_id);
+    const a = sub ? await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id) : null;
+    const isOwner = req.user.role === 'student'
+      && (await studentBatchIds(req.user.id) || {}).studentId === Number(sub && sub.student_id);
+    if (!isOwner && !(await canEditAssessment(req.user, a))) {
+      return res.status(403).json({ error: 'You cannot remove this file' });
+    }
+    if (isOwner && sub.score !== null && sub.score !== undefined) {
+      return res.status(400).json({ error: 'This submission has already been graded and can no longer be changed.' });
+    }
+    await db.prepare('DELETE FROM submission_files WHERE id=?').run(f.id);
+    res.json({ deleted: true, id: Number(f.id) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── GET /assessments/submissions/:id/files — staff read a student's work ─────
+router.get('/submissions/:id/files', async (req, res) => {
+  try {
+    const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Submission not found' });
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id);
+    if (!(await canSeeSubmissionFile(req.user, sub, a))) return res.status(403).json({ error: 'You do not have access to this submission' });
+    res.json({ submission: await shapeSubmission(sub) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 router.get('/grading-queue', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
+    // `late` was already computed at submit time but only ever returned to the
+    // student, so the trainer had no way to see it. Derived here rather than stored
+    // so that moving an assessment's due date re-evaluates every submission against
+    // the new date instead of leaving stale flags behind.
     let q = `SELECT sub.*, u.name as student_name, a.title as assessment_title,
-      a.total_marks, b.name as batch_name
+      a.total_marks, a.due_date, b.name as batch_name,
+      (a.due_date IS NOT NULL AND substr(sub.submitted_at,1,10) > a.due_date) as late
       FROM submissions sub JOIN students s ON sub.student_id=s.id JOIN users u ON s.user_id=u.id
       JOIN assessments a ON sub.assessment_id=a.id JOIN batches b ON a.batch_id=b.id
-      WHERE sub.score IS NULL`;
+      WHERE sub.score IS NULL AND sub.submitted_at IS NOT NULL`;
     if (req.user.role === 'trainer') {
       const scope = await trainerScope(req.user.id);
       q += ' AND a.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
     }
-    q += ' ORDER BY sub.submitted_at ASC';
+    // Oldest due date first: the work that has been waiting longest to be marked is
+    // the work that is holding a student up. Submissions with no due date sort last
+    // rather than jumping the queue on a NULL.
+    q += ' ORDER BY a.due_date ASC NULLS LAST, sub.submitted_at ASC';
     const rows = await db.prepare(q).all();
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -97,6 +757,16 @@ router.put('/submissions/:id/grade', requireRole('admin', 'coordinator', 'traine
     const sub = await db.prepare('SELECT * FROM submissions WHERE id=?').get(req.params.id);
     if (!sub) return res.status(404).json({ error: 'Submission not found' });
     const assessment = await db.prepare('SELECT * FROM assessments WHERE id=?').get(sub.assessment_id);
+    // A trainer may only mark work for their own batches — requireRole alone would let
+    // any trainer grade any submission by id.
+    if (!(await canEditAssessment(req.user, assessment))) {
+      return res.status(403).json({ error: 'You cannot grade submissions for this batch' });
+    }
+    // A row with no submitted_at is a progress marker, not handed-in work.
+    if (!sub.submitted_at) return res.status(400).json({ error: 'This student has not submitted anything yet' });
+    const n = Number(score);
+    if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: 'Score must be zero or more' });
+    if (n > assessment.total_marks) return res.status(400).json({ error: `Score cannot exceed the total of ${assessment.total_marks}` });
     const grade = computeGrade(score, assessment.total_marks);
     await db.prepare("UPDATE submissions SET score=?, grade=?, feedback=?, graded_by=?, graded_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(score, grade, feedback, req.user.id, req.params.id);
     const stuInfo = await db.prepare('SELECT u.name, u.email FROM students s JOIN users u ON s.user_id=u.id WHERE s.id=?').get(sub.student_id);
@@ -122,10 +792,15 @@ router.get('/summary', async (req, res) => {
       "SELECT COUNT(*) as cnt FROM assessments WHERE type='quiz' AND to_char(due_date::date,'YYYY-MM')=?" + (bf ? ' AND batch_id IN' + bf : '')
     ).get(monthStr)).cnt;
     const subJoin = bf ? ' JOIN assessments a ON submissions.assessment_id=a.id AND a.batch_id IN' + bf : '';
-    const totalSubs = (await db.prepare('SELECT COUNT(*) as cnt FROM submissions' + subJoin).get()).cnt;
-    const gradedSubs = (await db.prepare('SELECT COUNT(*) as cnt FROM submissions' + subJoin + ' WHERE score IS NOT NULL').get()).cnt;
-    const submissionRate = totalSubs > 0 ? Math.round((gradedSubs / totalSubs) * 100) : 0;
-    res.json({ quizzes_this_month: quizzesThisMonth, submission_rate: submissionRate, total_submissions: totalSubs, graded_submissions: gradedSubs });
+    // Only rows that were actually handed in — a submissions row can now exist purely
+    // to carry a student's progress marker.
+    const totalSubs = (await db.prepare('SELECT COUNT(*) as cnt FROM submissions' + subJoin + ' WHERE submissions.submitted_at IS NOT NULL').get()).cnt;
+    const gradedSubs = (await db.prepare('SELECT COUNT(*) as cnt FROM submissions' + subJoin + ' WHERE submissions.submitted_at IS NOT NULL AND score IS NOT NULL').get()).cnt;
+    // This is the share of received work that has been marked — a grading rate. It is
+    // reported under the historical `submission_rate` key so existing dashboard code
+    // keeps working, with the accurate name alongside it.
+    const gradingRate = totalSubs > 0 ? Math.round((gradedSubs / totalSubs) * 100) : 0;
+    res.json({ quizzes_this_month: quizzesThisMonth, submission_rate: gradingRate, grading_rate: gradingRate, total_submissions: totalSubs, graded_submissions: gradedSubs });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
