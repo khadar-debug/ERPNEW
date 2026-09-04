@@ -643,6 +643,9 @@ async function initDb() {
       batch_id INTEGER REFERENCES batches(id) ON DELETE CASCADE,
       module_id INTEGER,
       module_title TEXT,
+      -- 'completed' and 'reopened' are allowed too: the CHECK is widened by a
+      -- migration further down (batch_module_history_action_check), which also runs
+      -- on a fresh database, so this narrow list is never the live one.
       action TEXT NOT NULL CHECK(action IN ('added','removed')),
       trainer_id INTEGER,
       trainer_name TEXT,
@@ -930,6 +933,25 @@ async function initDb() {
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
 
+    // Supporting documents for a leave request — a medical certificate, a letter
+    // from a parent, a wedding invite. Same shape as ticket_attachments so the S3
+    // helpers and the streaming route behave identically; the bucket is private, so
+    // file_url is only a record of where the object lives and is never given to a
+    // browser. Rows are kept if a leave is rejected: the proof is the justification
+    // for the decision and deleting it would erase the audit trail.
+    `CREATE TABLE IF NOT EXISTS leave_attachments (
+      id SERIAL PRIMARY KEY,
+      leave_id INTEGER NOT NULL,
+      file_name TEXT,
+      file_url TEXT,
+      file_key TEXT,
+      content_type TEXT,
+      size_bytes INTEGER,
+      uploaded_by INTEGER,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_leave_attachments_leave ON leave_attachments(leave_id)`,
+
     // External (API) tickets — submitted by third-party apps via the public,
     // API-key-protected endpoint POST /api/external-tickets/submit. They are kept
     // separate from internal `tickets` (no escalation ladder / raiser role). Admin
@@ -1162,6 +1184,51 @@ async function initDb() {
     // inference — and pass them to everyone sitting it later. Defaults to false so a
     // newly created quiz starts closed; assignments ignore the column entirely.
     "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS results_released BOOLEAN DEFAULT FALSE",
+    // A new assessment is a DRAFT: it is invisible to students until a trainer
+    // presses Publish. Creating it and setting it up (uploading the brief, building
+    // the quiz paper, balancing the marks) used to happen in full view of the batch.
+    //
+    // The two statements below are a pair and the order matters. Adding the column
+    // with DEFAULT TRUE backfills every assessment that already exists as published,
+    // so nothing a student can currently see disappears from under them; the second
+    // statement then flips the default so everything created from now on starts as a
+    // draft. Re-running is harmless: ADD COLUMN IF NOT EXISTS does nothing the second
+    // time, and SET DEFAULT is idempotent.
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS published BOOLEAN DEFAULT TRUE",
+    "ALTER TABLE assessments ALTER COLUMN published SET DEFAULT FALSE",
+    // When it was first published. Kept separate from `published` so that
+    // unpublishing to make a correction and publishing again does not email the
+    // whole batch a second time.
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS published_at TEXT",
+    // The hour the work is due, as 'HH:MM', alongside the existing date-only
+    // due_date. A separate column rather than a wider due_date so that every
+    // existing ORDER BY, comparison and display of due_date keeps working untouched;
+    // a deadline with no time set simply means the end of that day.
+    "ALTER TABLE assessments ADD COLUMN IF NOT EXISTS due_time TEXT",
+    // Supporting documents on a leave request (medical certificate, letter, etc.).
+    // A coordinator can also ASK for one without deciding the leave — deliberately a
+    // flag and not a fourth `status`, because the status column has a CHECK constraint
+    // and because a leave awaiting paperwork is still genuinely pending: widening the
+    // status would have made the Pending count lie and created a limbo state nobody
+    // watches. Cleared back to NULL as soon as the applicant attaches something.
+    "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS documents_requested_at TEXT",
+    "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS documents_requested_note TEXT",
+    "ALTER TABLE leaves ADD COLUMN IF NOT EXISTS documents_requested_by INTEGER REFERENCES users(id)",
+    // Marking a module complete, and putting it back to active, are now both recorded
+    // in batch_module_history. The original CHECK only allowed 'added' and 'removed'
+    // because those were the only two things that could ever happen to a batch's
+    // module list; completion is reversible now, so the log has to be able to hold
+    // both halves of that. Dropped and re-added rather than widened in place because
+    // Postgres has no ALTER CONSTRAINT for a CHECK — the drop runs first on every
+    // boot, so the add always succeeds and re-running is harmless. No existing row
+    // is affected: 'added' and 'removed' remain valid.
+    "ALTER TABLE batch_module_history DROP CONSTRAINT IF EXISTS batch_module_history_action_check",
+    "ALTER TABLE batch_module_history ADD CONSTRAINT batch_module_history_action_check CHECK (action IN ('added','removed','completed','reopened'))",
+    // How many cancelled classes a reopen put back. sessions_created counts classes
+    // that were newly generated, which a reopen never does — it revives rows that
+    // were already there — so conflating the two would make the history read as if
+    // the schedule had grown.
+    "ALTER TABLE batch_module_history ADD COLUMN IF NOT EXISTS sessions_restored INTEGER DEFAULT 0",
   ];
   for (const sql of migrations) {
     try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }

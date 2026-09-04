@@ -229,7 +229,12 @@ function renderTemplate(str, vars) {
 // If that row is missing (e.g. deleted), falls back to the given subject/html so delivery never
 // silently breaks; if the row exists but is marked inactive, the send is skipped on purpose.
 async function sendTemplatedEmail(templateName, to, vars, fallback) {
-  const row = db.prepare("SELECT * FROM notification_templates WHERE name=? AND channel='email'").get(templateName);
+  // The `await` here is load-bearing. Without it db.prepare().get() returns a
+  // promise; a promise is truthy and its `is_active` is undefined, so
+  // `row && !row.is_active` was true on every single send and every templated
+  // email was skipped as "template inactive". Nothing threw and nothing was
+  // logged, which is why these mails simply never arrived.
+  const row = await db.prepare("SELECT * FROM notification_templates WHERE name=? AND channel='email'").get(templateName);
   if (row && !row.is_active) return { skipped: true, reason: 'template inactive' };
   const subject = row ? renderTemplate(row.subject, vars) : fallback.subject;
   const html = row ? renderTemplate(row.body, vars).replace(/\n/g, '<br>') : fallback.html;
@@ -385,6 +390,32 @@ async function notifyLeaveRejected({ applicantName, applicantPhone, applicantEma
 }
 
 /**
+ * A coordinator has asked the applicant for a supporting document (medical
+ * certificate, letter, etc.). Email is the reliable channel here: a new WhatsApp
+ * *template* would need Meta approval before WATI would send it, so the WhatsApp
+ * half goes out as a free-text session message — best effort, and it only lands if
+ * the applicant has messaged our number in the last 24 hours. The leave itself
+ * stays pending; this message is what stops the request sitting unnoticed.
+ */
+async function notifyLeaveDocumentsRequested({ applicantName, applicantPhone, applicantEmail, startDate, endDate, note, requestedBy }) {
+  const what = note || 'a supporting document';
+  if (applicantPhone) {
+    await sendWhatsAppText(applicantPhone,
+      `Hi ${applicantName}, your leave request for ${startDate}${endDate && endDate !== startDate ? ' to ' + endDate : ''} needs ${what}. Please open the ERP and attach it under Leaves so it can be approved. — Rooman Technologies`
+    ).catch(() => {});
+  }
+  await sendTemplatedEmail('Leave Documents Requested', applicantEmail,
+    { applicant_name: applicantName, start_date: startDate, end_date: endDate, note: what, requested_by: requestedBy || 'Your coordinator' },
+    { subject: '📎 Supporting document needed for your leave request — Rooman ERP',
+      html: `<p>Dear ${applicantName},</p>
+     <p>Your leave request from <strong>${startDate}</strong> to <strong>${endDate}</strong> is on hold until a supporting document is provided.</p>
+     <p><strong>What is needed:</strong> ${what}</p>
+     <p>Please log in to the ERP, open <strong>Leaves</strong>, and attach the document to this request. Your leave will stay pending until then.</p>
+     <br><p>— Rooman Technologies</p>` }
+  );
+}
+
+/**
  * Fee overdue reminder
  */
 async function notifyFeeOverdue({ studentName, parentPhone, studentEmail, amount, dueDate, installmentNo }) {
@@ -479,7 +510,22 @@ async function getBatchStudentEmails(batchId) {
  * "not submitted" list fills with people who were never told.
  */
 async function notifyAssignmentAssigned({ studentName, studentEmail, assessmentTitle, batchName, dueDate, totalMarks, kind }) {
-  const due = dueDate ? new Date(dueDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  // `dueDate` may arrive as 'YYYY-MM-DD' or, now that a deadline can carry an hour,
+  // as 'YYYY-MM-DD HH:MM'. Splitting first matters: appending 'T00:00:00' to a string
+  // that already has a time produced an Invalid Date, and the student would have been
+  // emailed a deadline reading "Invalid Date".
+  const dueParts = String(dueDate || '').trim().split(/[ T]/);
+  const dueDay = dueParts[0] || '';
+  const dueHm = (dueParts[1] || '').slice(0, 5);
+  let due = '';
+  if (dueDay) {
+    due = new Date(dueDay + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    if (/^\d{2}:\d{2}$/.test(dueHm)) {
+      const h = Number(dueHm.slice(0, 2)), m = dueHm.slice(3);
+      const ampm = h < 12 ? 'AM' : 'PM';
+      due += ', ' + (h % 12 === 0 ? 12 : h % 12) + ':' + m + ' ' + ampm;
+    }
+  }
   // Quizzes are the same kind of record as assignments, so they come through here
   // too; calling one "a new assignment" in the student's inbox would not match what
   // they then see in the portal. The template name is unchanged so the row already
@@ -616,6 +662,7 @@ module.exports = {
   notifyLeaveApplied,
   notifyLeaveApproved,
   notifyLeaveRejected,
+  notifyLeaveDocumentsRequested,
   notifyFeeOverdue,
   notifyPaymentReceived,
   notifyCertificateIssued,

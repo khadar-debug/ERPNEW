@@ -474,12 +474,55 @@ router.get('/:id', async (req, res) => {
     for (const c of sessionCounts) countByModule[c.module_id] = { total: Number(c.total) || 0, done: Number(c.done) || 0, first: c.first_date || null, last: c.last_date || null };
     const trainerByModule = {};
     for (const mt of moduleTrainers) trainerByModule[mt.module_id] = mt.trainer_name;
+
+    // Everyone who has ACTUALLY taken a class on each module, read from the session
+    // rows rather than from batch_module_trainers. Two reasons that table cannot answer
+    // this on its own:
+    //   1. UNIQUE(batch_id, module_id) — it holds exactly ONE trainer per module, so a
+    //      module handed over mid-way (batch 14 / Phase 4: Prashanthi for 9 classes,
+    //      then Masood for 2) can only ever name one of the two.
+    //   2. Saving the batch form deletes and re-inserts the whole batch's rows, and a
+    //      completed module is not in that payload — so its trainer name disappears
+    //      even though the classes are on record (batch 14 / Phase 1: Preethi, 17
+    //      classes, no row left).
+    // Sessions survive both, which makes them the source of truth for "who taught this".
+    // Suspended sessions are excluded to match sessionCounts above.
+    const taughtRows = await db.prepare(`SELECT s.module_id, s.trainer_id, u.name AS trainer_name,
+        COUNT(*) AS sessions, SUM(CASE WHEN s.status='completed' THEN 1 ELSE 0 END) AS conducted,
+        MIN(s.date) AS first_date, MAX(s.date) AS last_date
+      FROM sessions s
+      JOIN trainers t ON t.id = s.trainer_id
+      JOIN users u ON u.id = t.user_id
+      WHERE s.batch_id = ? AND s.trainer_id IS NOT NULL AND s.status <> 'suspended'
+      GROUP BY s.module_id, s.trainer_id, u.name
+      ORDER BY MIN(s.date), u.name`).all(b.id);
+    const taughtByModule = {};
+    for (const r of taughtRows) {
+      (taughtByModule[r.module_id] = taughtByModule[r.module_id] || []).push({
+        trainer_id: r.trainer_id,
+        trainer_name: r.trainer_name,
+        sessions: Number(r.sessions) || 0,
+        conducted: Number(r.conducted) || 0,
+        first_date: r.first_date || null,
+        last_date: r.last_date || null,
+      });
+    }
+    const assignedIdByModule = {};
+    for (const mt of moduleTrainers) assignedIdByModule[mt.module_id] = mt.trainer_id;
+
     const moduleProgress = progressModules.map(m => {
       const c = countByModule[m.id] || { total: 0, done: 0 };
+      const taught = taughtByModule[m.id] || [];
+      const assignedId = assignedIdByModule[m.id];
       return {
         module_id: m.id,
         title: m.title,
         trainer_name: trainerByModule[m.id] || null,
+        // Ordered by the date each trainer's first class fell on, so the list reads as
+        // the handover actually happened. `assigned` marks the one the Trainer dropdown
+        // is showing — that field stays single-valued because it decides who inherits
+        // UPCOMING classes (see the reassignment block in POST /:id/module-trainers).
+        taught_by: taught.map(t => ({ ...t, assigned: String(t.trainer_id) === String(assignedId) })),
         sessions_done: c.done,
         sessions_count: c.total,
         completion_pct: c.total > 0 ? Math.round((c.done / c.total) * 100) : 0,
@@ -496,6 +539,12 @@ router.get('/:id', async (req, res) => {
     // Module lifecycle: 'completed' modules show a badge instead of remove/complete
     // actions. Only scoped batches have batch_modules rows to carry a status, so
     // completable is false for whole-course batches (matching the complete endpoint).
+    // Reopening a completed module contradicts any certificate already issued off
+    // "every module complete" (see the reopen endpoint), so the read path checks once
+    // per batch. Carried as a REASON rather than by hiding the button: a completed
+    // module with no visible action and no explanation is exactly the dead end that
+    // made completion feel permanent in the first place.
+    const certIssued = Number((await db.prepare("SELECT COUNT(*) c FROM certificates WHERE batch_id=? AND status='issued'").get(b.id)).c) || 0;
     const bmStatus = {};
     for (const r of await db.prepare('SELECT module_id, status, actual_end_date, batch_module_uid, module_name_snap, start_date, end_date, start_date_override FROM batch_modules WHERE batch_id=?').all(b.id)) {
       bmStatus[r.module_id] = r;
@@ -512,6 +561,13 @@ router.get('/:id', async (req, res) => {
       m.module_start_override = st ? (st.start_date_override || null) : null;
       m.removable = coveredModuleIds.length > 1 && m.conducted_count === 0 && m.module_status !== 'completed';
       m.completable = !!st && m.module_status !== 'completed';
+      // The inverse of completable. Completion is no longer one-way: a module that was
+      // closed out by mistake, or that turns out to have a class left in it, goes back
+      // to active from the same card.
+      m.reopenable = !!st && m.module_status === 'completed';
+      m.reopen_block = (m.reopenable && certIssued)
+        ? certIssued + ' certificate' + (certIssued !== 1 ? 's have' : ' has') + ' already been issued for this batch on the strength of every module being complete — reopening would contradict a document students already hold.'
+        : null;
     }
 
     const moduleHistory = await db.prepare('SELECT * FROM batch_module_history WHERE batch_id=? ORDER BY created_at DESC, id DESC').all(b.id);
@@ -821,8 +877,25 @@ router.post('/:id/modules/:moduleId/complete', requirePerm('manage_batches'), as
       // the longest-running module, the batch genuinely ends sooner now.
       const last = await db.prepare("SELECT MAX(date) d FROM sessions WHERE batch_id=? AND status <> 'cancelled'").get(batchId);
       if (last && last.d) { newEnd = last.d; await db.prepare('UPDATE batches SET end_date=? WHERE id=?').run(newEnd, batchId); }
-      const slot = await db.prepare('SELECT time_slot FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+      const slot = await db.prepare('SELECT time_slot, trainer_id FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
       freedSlot = slot && slot.time_slot ? slot.time_slot : null;
+      // Completion is reversible now (see the reopen endpoint below), so it has to
+      // leave a record — otherwise a module that was completed, reopened and
+      // completed again shows no trace of any of it. sessions_removed carries the
+      // cancelled count: the classes are still on the plan, but they left the
+      // batch's live schedule exactly as a removal would have taken them.
+      let trainerName = null;
+      if (slot && slot.trainer_id) {
+        const t = await db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(slot.trainer_id);
+        trainerName = t ? t.name : null;
+      }
+      await db.prepare(`INSERT INTO batch_module_history
+        (batch_id, module_id, module_title, action, trainer_id, trainer_name, time_slot, sessions_removed, old_end_date, new_end_date, changed_by, changed_by_name)
+        VALUES (?,?,?,'completed',?,?,?,?,?,?,?,?)`)
+        .run(batchId, moduleId, mod ? mod.title : null, slot ? slot.trainer_id : null, trainerName, freedSlot, cancelled,
+          newEnd && newEnd !== batch.end_date ? batch.end_date : null,
+          newEnd && newEnd !== batch.end_date ? newEnd : null,
+          req.user ? req.user.id : null, req.user ? req.user.name : null);
       await db.exec('COMMIT');
     } catch (e) { await db.exec('ROLLBACK'); throw e; }
 
@@ -834,6 +907,136 @@ router.post('/:id/modules/:moduleId/complete', requirePerm('manage_batches'), as
       message: `"${mod ? mod.title : 'Module'}" marked complete — ${cancelled} remaining class${cancelled !== 1 ? 'es' : ''} cancelled.`
         + (freedSlot ? ` Slot ${freedSlot} is now free.` : ''),
       sessions_cancelled: cancelled, batch_end_date: newEnd || batch.end_date, freed_slot: freedSlot
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /:id/modules/:moduleId/reopen — put a completed module back to active.
+//
+// Completion used to be one-way, which meant a single mistaken click froze a module
+// for good: every field on its card goes read-only, its schedule refuses to change
+// and its actions disappear. This is the exact inverse, and it has to undo all four
+// things completion did, not just the status flag:
+//   1. the classes completion cancelled go back to 'scheduled'
+//   2. status returns to 'active' and actual_end_date is cleared — it did not end
+//   3. the batch end date grows back out to the latest class the batch now holds
+//   4. the module's own planned end date follows its live schedule again
+//
+// Restoring the classes is safe to do by status alone: batches.js's complete endpoint
+// is the ONLY place in the whole backend that ever writes status='cancelled' (every
+// other kind of lost class is 'suspended' with a cancel_type, see sessions.js), so a
+// cancelled class on a module is by construction one this module's completion
+// cancelled. Nothing with attendance was ever cancelled either — completion skips
+// those — so no marked attendance can be disturbed here.
+//
+// The classes come back ON THEIR ORIGINAL DATES, which for a module completed a while
+// ago means past-dated scheduled classes. That is deliberate: those are the days the
+// module really was meant to run, and showing them as a backlog is the truth. The
+// trainer can then conduct, cancel or shift them with the tools that already exist.
+router.post('/:id/modules/:moduleId/reopen', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const batchId = parseInt(req.params.id);
+    const moduleId = parseInt(req.params.moduleId);
+    const batch = await db.prepare('SELECT id, name, end_date FROM batches WHERE id=?').get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    const bm = await db.prepare('SELECT * FROM batch_modules WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+    if (!bm) return res.status(400).json({ error: 'This batch is not scoped to specific modules, so a single module cannot be reopened on it.' });
+    if (bm.status !== 'completed') return res.status(400).json({ error: 'This module is already active — only a completed module can be reopened.' });
+    const mod = await db.prepare('SELECT id, title FROM syllabus_modules WHERE id=?').get(moduleId);
+
+    // A certificate is issued off "every module of this batch is complete"
+    // (certificates.js courseComplete) plus the count of conducted classes. Reopening
+    // makes that false after the fact, and an issued certificate is a document already
+    // in a student's hands — it cannot be quietly contradicted. Refuse instead.
+    const issued = await db.prepare("SELECT COUNT(*) c FROM certificates WHERE batch_id=? AND status='issued'").get(batchId);
+    if (Number(issued.c) > 0) {
+      return res.status(409).json({ error: `${Number(issued.c)} certificate${Number(issued.c) !== 1 ? 's have' : ' has'} already been issued for this batch on the strength of every module being complete. Reopening a module would contradict a document students already hold — cancel those certificates first if this really has to be undone.` });
+    }
+
+    const toRestore = await db.prepare(`SELECT id, date FROM sessions
+      WHERE batch_id=? AND module_id=? AND status='cancelled' ORDER BY date, start_time`).all(batchId, moduleId);
+
+    // Completion reported the module's slot as freed, and + Add Module may well have
+    // scheduled another module straight into it — the scheduler only avoids days where
+    // something LIVE is running, and these classes were cancelled. Reviving them could
+    // therefore double-book a day, so check the real session rows (date + clock time)
+    // rather than the batch_module_trainers slot, which does not know about per-day
+    // moves. Rows with no times recorded are skipped: no window means no clash to find.
+    const clashes = await db.prepare(`SELECT c.date, c.start_time, c.end_time,
+        COALESCE(sm.title, 'another module') AS other_title
+      FROM sessions c
+      JOIN sessions o ON o.batch_id = c.batch_id AND o.date = c.date AND o.id <> c.id
+      LEFT JOIN syllabus_modules sm ON sm.id = o.module_id
+      WHERE c.batch_id=? AND c.module_id=? AND c.status='cancelled'
+        AND COALESCE(o.module_id,0) <> COALESCE(c.module_id,0)
+        AND o.status NOT IN ('cancelled','suspended')
+        AND c.start_time IS NOT NULL AND c.end_time IS NOT NULL
+        AND o.start_time IS NOT NULL AND o.end_time IS NOT NULL
+        AND c.start_time < o.end_time AND o.start_time < c.end_time
+      ORDER BY c.date`).all(batchId, moduleId);
+    if (clashes.length) {
+      const f = clashes[0];
+      return res.status(409).json({
+        error: `Reopening this module would put ${clashes.length} class${clashes.length !== 1 ? 'es' : ''} back on a day already taken — ${f.date} at ${f.start_time}\u2013${f.end_time} is "${f.other_title}". The slot was freed when the module was completed and has since been used. Move the clashing classes first.`
+      });
+    }
+
+    // A module whose batch_module_trainers row is gone reopens with no trainer in the
+    // Trainer dropdown. Worth saying out loud rather than refusing — an unassigned
+    // active module is exactly the state the batch form exists to fix, and refusing
+    // would trap the module in the frozen state this endpoint is here to escape.
+    const assign = await db.prepare('SELECT trainer_id, time_slot FROM batch_module_trainers WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
+    const trainerMissing = !(assign && assign.trainer_id);
+    let trainerName = null;
+    if (assign && assign.trainer_id) {
+      const t = await db.prepare('SELECT u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(assign.trainer_id);
+      trainerName = t ? t.name : null;
+    }
+
+    let restored = 0, newEnd = null;
+    await db.exec('BEGIN');
+    try {
+      if (toRestore.length) {
+        const r = await db.prepare(`UPDATE sessions SET status='scheduled'
+          WHERE id IN (${toRestore.map(() => '?').join(',')})`).run(...toRestore.map(s => s.id));
+        restored = (r && r.changes) || 0;
+      }
+      await db.prepare("UPDATE batch_modules SET status='active', actual_end_date=NULL WHERE batch_id=? AND module_id=?").run(batchId, moduleId);
+      // The batch end date shrank when the module completed; with these classes live
+      // again the batch genuinely runs longer, so recompute it the same way completion
+      // did — outward this time.
+      const last = await db.prepare("SELECT MAX(date) d FROM sessions WHERE batch_id=? AND status <> 'cancelled'").get(batchId);
+      if (last && last.d && last.d !== batch.end_date) {
+        newEnd = last.d;
+        await db.prepare('UPDATE batches SET end_date=? WHERE id=?').run(newEnd, batchId);
+      }
+      // Module planned end follows its live schedule, matching cancel-date's rule.
+      const mx = await db.prepare(`SELECT MAX(date) d FROM sessions WHERE batch_id=? AND module_id=? AND status NOT IN ('suspended','cancelled')`).get(batchId, moduleId);
+      if (mx && mx.d) await db.prepare('UPDATE batch_modules SET end_date=? WHERE id=?').run(mx.d, bm.id);
+      await db.prepare(`INSERT INTO batch_module_history
+        (batch_id, module_id, module_title, action, trainer_id, trainer_name, time_slot, sessions_restored, old_end_date, new_end_date, note, changed_by, changed_by_name)
+        VALUES (?,?,?,'reopened',?,?,?,?,?,?,?,?,?)`)
+        .run(batchId, moduleId, mod ? mod.title : null, assign ? assign.trainer_id : null, trainerName,
+          assign ? assign.time_slot : null, restored,
+          newEnd ? batch.end_date : null, newEnd || null,
+          bm.actual_end_date ? 'Was marked complete on ' + bm.actual_end_date : null,
+          req.user ? req.user.id : null, req.user ? req.user.name : null);
+      await db.exec('COMMIT');
+    } catch (e) { await db.exec('ROLLBACK'); throw e; }
+
+    // Deliberately silent. Completion emailed the batch that the module had finished;
+    // a "module reopened" message to every student turns an internal correction into
+    // 30 questions nobody can answer yet. Whatever changes for students next — a class
+    // rescheduled, a new deadline — notifies them on its own.
+    res.json({
+      message: `"${mod ? mod.title : 'Module'}" is active again`
+        + (restored ? ` — ${restored} cancelled class${restored !== 1 ? 'es are' : ' is'} back on the schedule, on ${restored !== 1 ? 'their' : 'its'} original date${restored !== 1 ? 's' : ''}.` : ' — it had no cancelled classes left to restore.')
+        + (newEnd ? ` Batch end date is now ${newEnd}.` : ''),
+      sessions_restored: restored,
+      first_restored_date: toRestore.length ? toRestore[0].date : null,
+      batch_end_date: newEnd || batch.end_date,
+      trainer_missing: trainerMissing,
+      was_completed_on: bm.actual_end_date || null,
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

@@ -794,7 +794,7 @@
 <div id="page-leaves" class="page">
   <div class="section-hdr">
     <h2>Leaves</h2>
-    <button id="btn-apply-leave" class="btn btn-primary" onclick="openModal('modal-apply-leave')" style="display:none">+ Apply Leave</button>
+    <button id="btn-apply-leave" class="btn btn-primary" onclick="openApplyLeave()" style="display:none">+ Apply Leave</button>
   </div>
   <div id="leaves-dynamic-content">
     <div style="text-align:center;padding:40px;color:var(--gray-400)">Loading...</div>
@@ -4711,7 +4711,7 @@
     <div class="modal-body">
       <div class="form-group">
         <label class="form-label">Leave Type</label>
-        <select class="form-control" id="al-type">
+        <select class="form-control" id="al-type" onchange="alTypeChanged()">
           <option value="short">Short Leave (1–3 days)</option>
           <option value="long">Long Leave (4+ days)</option>
         </select>
@@ -4721,10 +4721,79 @@
         <div class="form-group"><label class="form-label">To Date *</label><input type="date" class="form-control" id="al-end"></div>
       </div>
       <div class="form-group"><label class="form-label">Reason *</label><textarea class="form-control" rows="3" id="al-reason" placeholder="Reason for leave..."></textarea></div>
+      <div class="form-group">
+        <label class="form-label">Supporting Document <span id="al-doc-req" style="color:var(--danger);display:none">*</span></label>
+        <input type="file" class="form-control" id="al-files" accept="image/*,application/pdf" multiple onchange="alFilesChanged()">
+        <div id="al-doc-hint" style="font-size:11px;color:var(--gray-500);margin-top:4px"></div>
+        <div id="al-file-list" style="margin-top:6px"></div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-apply-leave')">Cancel</button>
       <button class="btn btn-primary" onclick="submitLeaveApplication()">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Leave Details Modal — read only. Actions stay on the row. -->
+<div class="modal-overlay" id="modal-leave-view">
+  <div class="modal-box">
+    <div class="modal-header"><h3>Leave Request</h3><button class="modal-close" onclick="closeModal('modal-leave-view')">×</button></div>
+    <div class="modal-body" id="lv-view-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-leave-view')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Ask the applicant for a supporting document. The leave stays PENDING — this is a
+     nudge with a notification attached, not a fourth decision. -->
+<div class="modal-overlay" id="modal-request-docs">
+  <div class="modal-box modal-sm">
+    <div class="modal-header"><h3>Ask for a Supporting Document</h3><button class="modal-close" onclick="closeModal('modal-request-docs')">×</button></div>
+    <div class="modal-body">
+      <div id="reqdoc-who" style="font-size:13px;color:var(--gray-600);margin-bottom:10px"></div>
+      <div class="form-group">
+        <label class="form-label">What do you need? <span style="color:var(--danger)">*</span></label>
+        <textarea class="form-control" rows="3" id="reqdoc-note" placeholder="e.g. A doctor's certificate covering 15 Sept" oninput="reqDocNoteChanged()"></textarea>
+        <div style="font-size:11px;color:var(--gray-500);margin-top:4px">The applicant is emailed this text and sees it on their leave. The request stays in Pending until they attach something.</div>
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <div style="font-size:12px;color:var(--gray-600)">Common requests:</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          <button class="btn btn-outline btn-sm" onclick="reqDocPreset('A doctor\'s certificate for these dates')">Medical certificate</button>
+          <button class="btn btn-outline btn-sm" onclick="reqDocPreset('A letter from your parent or guardian')">Parent letter</button>
+          <button class="btn btn-outline btn-sm" onclick="reqDocPreset('Proof of the event you are attending (invitation, ticket or booking)')">Event proof</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-request-docs')">Cancel</button>
+      <button class="btn btn-primary" id="btn-confirm-reqdoc" onclick="confirmRequestDocs()" disabled>Send Request</button>
+    </div>
+  </div>
+</div>
+
+<!-- Attach a document to a leave that has already been submitted. Used by the
+     applicant when a coordinator asks for proof after the fact. -->
+<div class="modal-overlay" id="modal-attach-doc">
+  <div class="modal-box modal-sm">
+    <div class="modal-header"><h3>Attach Supporting Document</h3><button class="modal-close" onclick="closeModal('modal-attach-doc')">×</button></div>
+    <div class="modal-body">
+      <div id="attachdoc-who" style="font-size:13px;color:var(--gray-600);margin-bottom:10px"></div>
+      <!-- Existing documents live here, with Remove. The read-only View popup only
+           links to them; changing them is an action, so it belongs in this modal. -->
+      <div id="attachdoc-existing" style="margin-bottom:12px"></div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">Document <span style="color:var(--danger)">*</span></label>
+        <input type="file" class="form-control" id="attachdoc-files" accept="image/*,application/pdf" multiple onchange="attachDocChanged()">
+        <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Images or PDF, up to 3 files of 10MB each.</div>
+        <div id="attachdoc-list" style="margin-top:6px"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-attach-doc')">Cancel</button>
+      <button class="btn btn-primary" id="btn-confirm-attachdoc" onclick="confirmAttachDoc()" disabled>Upload</button>
     </div>
   </div>
 </div>
@@ -4734,11 +4803,14 @@
   <div class="modal-box modal-sm">
     <div class="modal-header"><h3>Reject Leave Request</h3><button class="modal-close" onclick="closeModal('modal-reject-leave')">×</button></div>
     <div class="modal-body">
-      <div class="form-group"><label class="form-label">Rejection Reason</label><textarea class="form-control" rows="3" id="reject-reason" placeholder="Enter reason for rejection..."></textarea></div>
+      <div id="reject-leave-who" style="font-size:13px;color:var(--gray-600);margin-bottom:10px"></div>
+      <div class="form-group"><label class="form-label">Rejection Reason <span style="color:var(--danger)">*</span></label><textarea class="form-control" rows="3" id="reject-reason" placeholder="Why is this leave being rejected?" oninput="rejectReasonChanged()"></textarea>
+        <div style="font-size:11px;color:var(--gray-500);margin-top:4px">The applicant is shown this message, so keep it clear.</div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-reject-leave')">Cancel</button>
-      <button class="btn btn-danger" onclick="confirmRejectLeave()">Confirm Reject</button>
+      <button class="btn btn-danger" id="btn-confirm-reject" onclick="confirmRejectLeave()" disabled>Confirm Reject</button>
     </div>
   </div>
 </div>
@@ -5070,11 +5142,17 @@
         <label class="form-label">Title</label>
         <input type="text" class="form-control" id="cp-title" placeholder="Same title">
       </div>
-      <div class="form-group">
-        <label class="form-label">Due Date</label>
-        <input type="date" class="form-control" id="cp-due">
-        <div style="font-size:12px;color:var(--gray-500);margin-top:4px">Leave as-is to keep the original due date. The copy starts open with no submissions.</div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Due Date</label>
+          <input type="date" class="form-control" id="cp-due">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Due Time <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+          <input type="time" class="form-control" id="cp-due-time">
+        </div>
       </div>
+      <div style="font-size:12px;color:var(--gray-500);margin-top:-8px">Leave as-is to keep the original deadline. The copy is saved as a draft with no submissions &mdash; publish it when the new batch is ready for it.</div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-copy-assignment')">Cancel</button>
@@ -5108,6 +5186,16 @@
           <label class="form-label">Due Date *</label>
           <input type="date" class="form-control" id="ca-due">
         </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <!-- The hour the work is due. Optional: leaving it blank means any time on
+               the due date, which is how every assessment set before now behaved. -->
+          <label class="form-label">Due Time <span style="font-weight:400;color:var(--gray-400)">(optional)</span></label>
+          <input type="time" class="form-control" id="ca-due-time">
+          <div style="font-size:11px;color:var(--gray-500);margin-top:4px">Leave blank for any time on the due date.</div>
+        </div>
+        <div class="form-group"></div>
       </div>
       <div class="form-row">
         <div class="form-group">
@@ -5934,16 +6022,38 @@ function approveLeave(rowId, name) {
   if(btns) btns.innerHTML = '<span class="badge badge-green" style="font-size:13px;padding:6px 12px">✓ Approved</span>';
   toast(`Leave approved. WhatsApp notification sent to ${name}.`, 'success');
 }
+// Rejection needs a reason, so the Reject button opens this modal instead of firing
+// the API straight away. rejectRowId holds the numeric leave id.
 function openRejectLeave(rowId, name) {
-  rejectRowId = rowId; rejectName = name;
-  document.getElementById('reject-reason').value = '';
+  rejectRowId = rowId; rejectName = name || '';
+  const box = document.getElementById('reject-reason');
+  if (box) box.value = '';
+  const who = document.getElementById('reject-leave-who');
+  if (who) who.innerHTML = rejectName ? 'Rejecting the leave applied for by <strong>'+esc(rejectName)+'</strong>.' : '';
+  rejectReasonChanged();
   openModal('modal-reject-leave');
 }
-function confirmRejectLeave() {
-  closeModal('modal-reject-leave');
-  const btns = document.getElementById(rejectRowId+'-btns');
-  if(btns) btns.innerHTML = '<span class="badge badge-red" style="font-size:13px;padding:6px 12px">✕ Rejected</span>';
-  toast(`Leave rejected for ${rejectName}.`, 'error');
+// Confirm stays disabled until a reason is typed — the server rejects a blank one
+// anyway, and disabling is a clearer signal than an error toast after the fact.
+function rejectReasonChanged() {
+  const box = document.getElementById('reject-reason');
+  const btn = document.getElementById('btn-confirm-reject');
+  if (btn) btn.disabled = !(box && box.value.trim());
+}
+async function confirmRejectLeave() {
+  const reason = (document.getElementById('reject-reason')?.value || '').trim();
+  if (!reason) { toast('Please give a reason for rejecting this leave','error'); return; }
+  const btn = document.getElementById('btn-confirm-reject');
+  if (btn) btn.disabled = true;
+  try {
+    await api('PUT','/leaves/'+rejectRowId+'/reject', { reason });
+    closeModal('modal-reject-leave');
+    toast('Leave rejected'+(rejectName?' for '+rejectName:'')+'. They have been told why.','success');
+    loadLeaves();
+  } catch(e) {
+    toast('Failed: '+e.message,'error');
+    if (btn) btn.disabled = false;
+  }
 }
 
 // ===== PAYMENT MODAL =====
@@ -9844,7 +9954,12 @@ async function loadDashboard() {
     }
     if(kpis[4]) {
       kpis[4].querySelector('.kpi-value').textContent = feeSummary.overdue_count || dash.overdueCount || 0;
-      kpis[4].querySelector('.kpi-sub') && (kpis[4].querySelector('.kpi-sub').textContent = fmt(feeSummary.total_due || dash.overdueFees || 0) + ' pending');
+      // This card is labelled "Overdue Fees", so the rupee figure has to be overdue_amount.
+      // It used to read total_due — every unpaid installment, future ones included — which
+      // made the dashboard disagree with the Fees page's own Total Overdue card.
+      // Explicit null test, not ||, because a legitimate 0 must show as 0.
+      const odA = feeSummary.overdue_amount != null ? feeSummary.overdue_amount : (dash.overdueFees || 0);
+      kpis[4].querySelector('.kpi-sub') && (kpis[4].querySelector('.kpi-sub').textContent = fmt(odA) + ' overdue');
     }
     if(kpis[5]) kpis[5].querySelector('.kpi-value').textContent = (dash.avgAttendance || 0) + '%';
 
@@ -9938,7 +10053,11 @@ async function loadDashboard() {
       const gradingQ = await api('GET', '/assessments/grading-queue').catch(()=>[]);
       const actionsEl = document.querySelector('#page-dashboard .grid-2 .card:nth-child(2) > div:last-child');
       if(actionsEl) {
-        const pLc = leaves.length, ovC = feeSummary.overdue_count||0, ovA = feeSummary.total_due||0;
+        // ovA must be overdue_amount, not total_due: the tile says "Overdue Fees" and pairs
+        // the amount with ovC (the count of students who are actually past due), so mixing in
+        // total_due put 7 students beside the whole outstanding book.
+        const pLc = leaves.length, ovC = feeSummary.overdue_count||0;
+        const ovA = feeSummary.overdue_amount != null ? feeSummary.overdue_amount : 0;
         const gC = gradingQ.length, elC = dash.certsEligible||0;
         actionsEl.innerHTML =
           '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--gray-50);border-radius:8px"><div><div style="font-weight:600;font-size:13px">Leave Requests</div><div style="font-size:12px;color:var(--gray-500)">' + pLc + ' pending</div></div><button class="btn btn-outline btn-sm" onclick="showPage(\'leaves\',document.querySelector(\'[data-page=leaves]\'))">Review</button></div>' +
@@ -10953,8 +11072,38 @@ function renderModuleTrainerRows() {
     else if (frz) badge = '<span class="nbmc-badge b-frozen">🔒 Frozen</span>';
     else if (prog && (prog.sessions_count || 0) > 0) badge = '<span class="nbmc-badge b-active">⏳ Scheduled</span>';
     else if (prog) badge = '<span class="nbmc-badge b-sched">Not scheduled yet</span>';
-    const noTrainer = (!row.trainer_id && !done)
+    // Everyone who has actually taken a class on this module, from the batch payload's
+    // module_progress.taught_by (built from the session rows). A module handed over
+    // mid-way has more than one, which the single Trainer field below cannot show.
+    const taught = (prog && Array.isArray(prog.taught_by)) ? prog.taught_by : [];
+    // "⚠ no trainer" would be wrong on a module somebody demonstrably taught — that
+    // happens when the assignment row was dropped but the classes are on record.
+    const noTrainer = (!row.trainer_id && !done && !taught.length)
       ? '<span class="nbmc-badge b-sched" title="No trainer assigned to this module yet">⚠ no trainer</span>' : '';
+    const multiBadge = taught.length > 1
+      ? '<span class="nbmc-badge b-multi" title="' + esc2(taught.map(t => t.trainer_name).join(', '))
+        + '">👥 ' + taught.length + ' trainers</span>' : '';
+    // Handover order (earliest first class first), each with what they actually took.
+    const taughtLine = taught.length
+      ? '<div class="nbmc-taught"><span class="nbmc-taught-lbl">Taught by'
+        + (taught.length > 1 ? ' — ' + taught.length + ' trainers on this module' : '') + '</span>'
+        + taught.map(t => {
+            const n = Number(t.sessions) || 0;
+            const cd = Number(t.conducted) || 0;
+            const cls = n + ' class' + (n === 1 ? '' : 'es') + (cd < n ? ' (' + cd + ' conducted)' : '');
+            const span = (t.first_date === t.last_date)
+              ? (t.first_date || '—')
+              : (t.first_date || '?') + ' → ' + (t.last_date || '?');
+            return '<div class="nbmc-tb">'
+              + '<span class="nbmc-tb-name">' + esc2(t.trainer_name || 'Unknown') + '</span>'
+              + (t.assigned ? '<span class="nbmc-tb-cur">assigned</span>'
+                            : '<span class="nbmc-tb-past" title="Took classes on this module but is not its assigned trainer">past / covering</span>')
+              + '<span class="nbmc-tb-meta">' + cls + '</span>'
+              + '<span class="nbmc-tb-dates">📅 ' + span + '</span>'
+              + '</div>';
+          }).join('')
+        + '</div>'
+      : '';
     // Trainer qualification (Settings → Trainers → Modules): unqualified trainers are
     // listed but not selectable; a previously saved unqualified pick stays, with a warning.
     const qualifiedFor = t => { const q = trainerQualifiedMasterIds(t.id); return !q || !m.master_module_id || q.has(m.master_module_id); };
@@ -10982,7 +11131,9 @@ function renderModuleTrainerRows() {
         + '<span>📅 Start: <b>' + (prog.module_start_date || '—') + '</b></span>'
         + '<span>🏁 End: <b>' + (prog.module_end_date || '—') + '</b></span>'
         + '<span>📊 <b>' + (prog.sessions_done || 0) + '/' + (prog.sessions_count || 0) + '</b> classes conducted</span>'
-        + (prog.trainer_name ? '<span>👤 <b>' + esc2(prog.trainer_name) + '</b></span>' : '')
+        // Only when there is no Taught by block above — repeating one name beside a list
+        // of two would read as a contradiction.
+        + ((prog.trainer_name && !taught.length) ? '<span>👤 <b>' + esc2(prog.trainer_name) + '</b></span>' : '')
         + '</div>'
       : '';
     return '<div class="nbmc-card' + (frz ? ' frozen' : '') + (done ? ' completed' : '') + (open ? ' open' : '') + '">'
@@ -10990,7 +11141,7 @@ function renderModuleTrainerRows() {
       +   '<div class="nbmc-dot" style="background:' + NBMC_COLORS[idx % NBMC_COLORS.length] + '"></div>'
       +   (uid ? '<code class="nbmc-uid">' + esc2(uid) + '</code>' : '')
       +   '<span class="nbmc-name">' + esc2(m.title || 'Module') + '</span>'
-      +   noTrainer + badge
+      +   noTrainer + multiBadge + badge
       +   '<span style="color:var(--gray-400);font-size:13px;margin-left:4px">' + (open ? '▲' : '▼') + '</span>'
       + '</div>'
       + '<div class="nbmc-detail' + (open ? ' open' : '') + '">'
@@ -11033,6 +11184,7 @@ function renderModuleTrainerRows() {
       +       '<div class="nbmc-locked green" id="mt-wd-' + mid + '">' + workDays + '</div>'
       +       '<div class="nbmc-fn" style="color:#059669">= total hours ÷ hrs/day</div></div>'
       +   '</div>'
+      +   taughtLine
       +   datesLine
       +   nbModuleActionsRow(m, mid, prog, done)
       + '</div></div>';
@@ -11051,7 +11203,13 @@ function renderModuleTrainerRows() {
 // a visible button never ends in a refusal:
 //   removable   — nothing conducted yet, not completed, and not the batch's last module
 //   completable — the batch is scoped (has batch_modules rows), and not already complete
+//   reopenable  — the inverse: the module IS complete, so it can be put back to active
 //   cancel a day — only while the module still has classes to move
+//
+// A completed module used to qualify for none of these, so its card came back empty
+// and the freeze looked permanent. Reopen is always offered on one; when something
+// genuinely blocks it (a certificate already issued) the button is shown disabled
+// carrying the reason, because silence was the actual problem.
 function nbModuleActionsRow(m, mid, prog, done) {
   if (!prog || !canManageBatches()) return '';
   // The title is dropped into a JS string inside an onclick attribute, so it needs
@@ -11069,6 +11227,14 @@ function nbModuleActionsRow(m, mid, prog, done) {
   if (prog.completable && !done) {
     bits.push('<button type="button" class="nbmc-act success" onclick="completeBatchModule(event,' + mid + ')"'
       + ' title="Mark this module complete — remaining untaught classes are cancelled and its daily slot is freed.">Mark Complete</button>');
+  }
+  if (prog.reopenable) {
+    const blk = prog.reopen_block || '';
+    bits.push('<button type="button" class="nbmc-act reopen" ' + (blk ? 'disabled ' : '')
+      + 'onclick="reopenBatchModule(event,' + mid + ')"'
+      + ' title="' + (blk ? esc2(blk)
+          : 'Put this module back to active — its cancelled classes return to the schedule on their original dates and the card becomes editable again.')
+      + '">' + (blk ? '🔒 ' : '') + 'Reopen</button>');
   }
   if (!done && (Number(prog.sessions_count) || 0) > 0) {
     bits.push('<button type="button" class="nbmc-act warn" onclick="openCancelSessionDayModal(nbActionBatchId(),' + mid + ',\'' + t + '\')"'
@@ -12377,22 +12543,37 @@ async function openBatchModalAPI(id) {
         if (histSection) histSection.style.display = 'none';
       } else {
         if (histSection) histSection.style.display = '';
+        // Four kinds of entry, not two. This used to test `action === 'added'` and
+        // call everything else "Removed" in red, which would have labelled a module
+        // being marked complete — and a module being reopened — as a deletion.
+        const LABEL = { added: 'Added', removed: 'Removed', completed: 'Marked complete', reopened: 'Reopened' };
+        const COLOUR = { added: 'var(--success)', removed: 'var(--danger)', completed: '#0f766e', reopened: '#1d4ed8' };
         histList.innerHTML = hist.map(h => {
-          const added = h.action === 'added';
+          const act = h.action || 'added';
           const when = String(h.created_at || '').replace('T', ' ').slice(0, 16);
           const bits = [];
           if (h.trainer_name) bits.push('Trainer: ' + esc(h.trainer_name));
           if (h.time_slot) bits.push('Slot: ' + esc(h.time_slot).replace('-', ' – '));
-          if (added && h.starts_on) bits.push('From: ' + esc(h.starts_on));
-          if (added && h.sessions_created) bits.push(h.sessions_created + ' classes added');
-          if (!added && h.sessions_removed) bits.push(h.sessions_removed + ' scheduled classes deleted');
+          if (act === 'added' && h.starts_on) bits.push('From: ' + esc(h.starts_on));
+          if (act === 'added' && h.sessions_created) bits.push(h.sessions_created + ' classes added');
+          // sessions_removed carries two different meanings, so it needs two wordings:
+          // a removal really deletes the rows, completion only cancels them.
+          if (act === 'removed' && h.sessions_removed) bits.push(h.sessions_removed + ' scheduled classes deleted');
+          if (act === 'completed' && h.sessions_removed) bits.push(h.sessions_removed + ' remaining classes cancelled');
+          if (act === 'completed' && !h.sessions_removed) bits.push('no classes were left to cancel');
+          if (act === 'reopened') {
+            bits.push(h.sessions_restored
+              ? h.sessions_restored + ' cancelled class' + (Number(h.sessions_restored) !== 1 ? 'es' : '') + ' restored'
+              : 'no cancelled classes to restore');
+          }
           if (h.old_end_date && h.new_end_date && h.old_end_date !== h.new_end_date) {
             bits.push('End date ' + esc(h.old_end_date) + ' → ' + esc(h.new_end_date));
           }
-          return '<div style="border-left:3px solid ' + (added ? 'var(--success)' : 'var(--danger)')
+          if (act === 'reopened' && h.note) bits.push(esc(h.note));
+          return '<div style="border-left:3px solid ' + (COLOUR[act] || 'var(--gray-300)')
             + ';background:var(--gray-50);border-radius:0 6px 6px 0;padding:8px 12px;margin-bottom:6px;font-size:12px">'
             + '<div style="font-weight:600;color:var(--gray-700)">'
-            +   (added ? 'Added' : 'Removed') + ' &nbsp;' + esc(h.module_title || 'Module')
+            +   (LABEL[act] || esc(act)) + ' &nbsp;' + esc(h.module_title || 'Module')
             + '</div>'
             + (bits.length ? '<div style="color:var(--gray-500);margin-top:2px">' + bits.join(' &nbsp;•&nbsp; ') + '</div>' : '')
             + '<div style="color:var(--gray-400);margin-top:2px">'
@@ -12714,6 +12895,39 @@ async function completeBatchModule(ev, moduleId) {
       toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — '
         + (inForm ? 'use + Add Module below to schedule the next module into it.'
                   : 'use Edit Batch → + Add Module to schedule the next module into it.'), 'info');
+    }
+    if (typeof loadBatches === 'function') loadBatches().catch(() => {});
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+}
+
+// Put a completed module back to active — the inverse of completeBatchModule, and the
+// way out of a completion that was clicked too early or turns out to have a class
+// left in it. The classes that completion cancelled come back on their ORIGINAL
+// dates, so for a module completed a while ago they arrive as a past-dated backlog;
+// the confirm says so plainly, because that is the one surprising part of this.
+// Attendance is never involved: completion never cancelled a class that had any.
+async function reopenBatchModule(ev, moduleId) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const batchId = nbActionBatchId();
+  if (!batchId || !moduleId) return;
+  // The card already knows how many classes are waiting and when the module was
+  // closed, so the confirm can be specific instead of generic.
+  const prog = _nbModuleProgress ? _nbModuleProgress[Number(moduleId)] : null;
+  const wasOn = prog && prog.actual_end_date ? prog.actual_end_date : null;
+  if (!(await uiConfirm('This module goes back to active: the classes that were cancelled when it was marked complete return to the schedule on their original dates, and every field on its card becomes editable again.'
+    + (wasOn ? ' It was marked complete on ' + wasOn + ', so any restored class before today will show as a class still owed.' : '')
+    + ' Conducted classes and attendance are untouched. Students are not emailed about this.',
+    { title: 'Reopen module', okText: 'Reopen' }))) return;
+  try {
+    const r = await api('POST', '/batches/' + batchId + '/modules/' + moduleId + '/reopen');
+    toast(r.message || 'Module reopened', 'success');
+    if (!(await nbRefreshBatchAfterModuleAction(batchId))) await openBatchModalAPI(batchId);
+    // Completion may have been followed by a batch form save, which deletes and
+    // re-inserts every assignment row and silently drops the completed module's one.
+    // Reopening such a module leaves the Trainer dropdown blank, and saving the form
+    // in that state would write the blank back, so say it now.
+    if (r.trainer_missing) {
+      toast('This module has no trainer assigned — pick one in the Trainer field on its card before saving the batch.', 'warning');
     }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -15534,7 +15748,7 @@ async function loadStudentAssessments() {
           let st;
           if (r.score !== null && r.score !== undefined) st = '<span class="badge badge-green">Graded</span>';
           else if (r.submitted_at) st = '<span class="badge badge-blue">Submitted</span>';
-          else if (r.due_date && r.due_date < today) st = '<span class="badge badge-red">Overdue</span>';
+          else if (assessOverdue(r)) st = '<span class="badge badge-red">Overdue</span>';
           else st = '<span class="badge badge-yellow">Pending</span>';
           // The server blanks a quiz score until the trainer releases it, so an empty
           // score here would read as "not marked". This says which it is.
@@ -15571,7 +15785,7 @@ async function loadStudentAssessments() {
             + '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + r.id + ')">View</button>'
             + doBtn
             + '</div>';
-          return '<tr><td><strong>' + esc(r.title || '--') + '</strong></td><td>' + esc(r.type || 'assignment') + '</td><td>' + esc(r.batch_name || '--') + '</td><td>' + esc(r.due_date || '--') + '</td><td>' + assessFilesCell(r) + '</td><td>' + prog + '</td><td>' + st + '</td><td>' + score + '</td><td>' + act + '</td></tr>';
+          return '<tr><td><strong>' + esc(r.title || '--') + '</strong></td><td>' + esc(r.type || 'assignment') + '</td><td>' + esc(r.batch_name || '--') + '</td><td>' + fmtDue(r) + '</td><td>' + assessFilesCell(r) + '</td><td>' + prog + '</td><td>' + st + '</td><td>' + score + '</td><td>' + act + '</td></tr>';
         }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--gray-400);padding:16px">No assessments for your batch yet</td></tr>')
       + '</tbody></table></div></div>';
     cont.innerHTML = html;
@@ -15728,7 +15942,10 @@ function renderAssessmentTable(kind) {
     const isDueToday = a.due_date === today;
     // Closed wins over the date badges: once it stops accepting work, "Overdue" is
     // no longer the useful thing to say about it.
-    const sbdg = closed ? badge('Closed','bgr') : isOverdue ? badge('Overdue','br') : isDueToday ? badge('Due Today','by') : badge('Open','bg');
+    // Draft outranks every date badge: work the batch cannot see is not "Overdue",
+    // it simply has not been set yet.
+    const draft = isDraft(a);
+    const sbdg = draft ? badge('Draft','bgr') : closed ? badge('Closed','bgr') : isOverdue ? badge('Overdue','br') : isDueToday ? badge('Due Today','by') : badge('Open','bg');
     const nFiles = Number(a.attachment_count) || 0;
     const esq = s => String(s || '').replace(/'/g, "\\'");
     const filesBtn = '<button class="btn btn-outline btn-sm" title="Attached material" onclick="openAssessmentFiles(' + a.id + ',\'' + esq(a.title) + '\')">&#128206; Files' + (nFiles ? ' (' + nFiles + ')' : '') + '</button>';
@@ -15762,14 +15979,20 @@ function renderAssessmentTable(kind) {
       + (released ? 'Hide Results' : 'Release Results') + '</button>';
     // Submissions read as "handed in / people who were given it", so a batch that
     // has only half answered is obvious from the list without opening anything.
+    // The button that puts the work in front of the batch. Highlighted while it is
+    // still a draft, because a draft nobody publishes is work nobody gets to do.
+    const publishBtn = draft
+      ? '<button class="btn btn-primary btn-sm" title="Make this visible to the batch and email them" onclick="setAssessmentPublished(' + a.id + ', true)">Publish</button>'
+      : '<button class="btn btn-outline btn-sm" title="Take this back off the students\' list" onclick="setAssessmentPublished(' + a.id + ', false)">Unpublish</button>';
     const roster = Number(a.roster_count) || 0;
     const subs = (Number(a.submission_count) || 0) + (roster ? ' / ' + roster : '');
     const handedIn = (Number(a.submission_count) || 0) > 0;
-    return '<tr><td><strong>' + esc(a.title||'--') + '</strong></td><td>' + esc(a.batch_name||'--') + '</td><td>' + esc(a.due_date||'--') + '</td><td>' + subs + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td>'
+    return '<tr><td><strong>' + esc(a.title||'--') + '</strong></td><td>' + esc(a.batch_name||'--') + '</td><td>' + fmtDue(a) + '</td><td>' + subs + '</td><td>' + (a.avg_score ? a.avg_score+'%' : '--') + '</td><td>' + sbdg + '</td>'
       + '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'
       +   '<button class="btn btn-outline btn-sm" onclick="openAssessmentDetail(' + a.id + ')">View</button>'
       +   '<button class="btn btn-outline btn-sm" onclick="openEditAssignmentModal(' + a.id + ')">Edit</button>'
       +   questionsBtn
+      +   publishBtn
       +   releaseBtn
       +   '<button class="btn btn-outline btn-sm" title="Reuse this ' + cfg.noun + ' in another batch" onclick="openCopyAssignment(' + a.id + ')">Copy</button>'
       +   filesBtn
@@ -16171,7 +16394,7 @@ async function openTakeQuiz(assessmentId, title) {
     const total = _tqQuestions.reduce((s, q) => s + (Number(q.marks) || 0), 0);
     if (meta) {
       meta.textContent = _tqQuestions.length + ' question' + (_tqQuestions.length === 1 ? '' : 's') + ' \u00b7 ' + total + ' marks'
-        + (a.due_date ? ' \u00b7 due ' + qzDate(a.due_date) : '')
+        + (a.due_date ? ' \u00b7 due ' + qzDate(a.due_date) + (fmtDueTime(a.due_time) ? ', ' + fmtDueTime(a.due_time) : '') : '')
         + ' \u2014 you get one attempt, so check your answers before you submit.';
     }
     _tqQuestions.forEach(q => { _tqAnswers[q.id] = { selected_option_ids: [], answer_text: '' }; });
@@ -16275,8 +16498,10 @@ async function openMarkQuiz(submissionId, studentName) {
   _mqSubmissionId = submissionId;
   _mqQuestions = [];
   _mqMarks = {};
-  const heading = document.getElementById('mq-heading');
-  if (heading) heading.textContent = 'Mark Quiz' + (studentName ? ' \u2014 ' + studentName : '');
+  // Set from the fetched paper below; blanked here so a failed load cannot leave the
+  // previous student's name at the top of an empty popup.
+  const heading0 = document.getElementById('mq-heading');
+  if (heading0) heading0.textContent = 'Quiz Paper' + (studentName ? ' \u2014 ' + studentName : '');
   const list = document.getElementById('mq-list');
   if (list) list.innerHTML = '<div style="color:var(--gray-400);padding:12px">Loading&hellip;</div>';
   const fb = document.getElementById('mq-feedback');
@@ -16287,11 +16512,22 @@ async function openMarkQuiz(submissionId, studentName) {
   try {
     const data = await api('GET', '/assessments/submissions/' + submissionId + '/answers');
     _mqQuestions = data.questions || [];
+    const sub = data.submission || {};
+    // An all-objective paper is scored on submit, so it can be opened here having
+    // already been marked. Say so in the heading, and bring back the feedback that
+    // was written last time instead of opening on a blank box that would overwrite it.
+    const alreadyMarked = sub.score !== null && sub.score !== undefined;
+    const heading = document.getElementById('mq-heading');
+    if (heading) heading.textContent = (alreadyMarked ? 'Review Paper' : 'Mark Quiz') + (studentName ? ' \u2014 ' + studentName : '');
+    if (fb) fb.value = sub.feedback || '';
+    const saveBtn = document.getElementById('mq-save-btn');
+    if (saveBtn) saveBtn.textContent = alreadyMarked ? 'Update Marks' : 'Save Marks';
     const meta = document.getElementById('mq-meta');
     if (meta) {
       const a = data.assessment || {};
       meta.textContent = (a.title || 'Quiz') + ' \u00b7 out of ' + (Number(a.total_marks) || 0)
-        + (data.submission && data.submission.submitted_at ? ' \u00b7 submitted ' + qzDate(data.submission.submitted_at) : '');
+        + (sub.submitted_at ? ' \u00b7 submitted ' + qzDate(sub.submitted_at) : '')
+        + (alreadyMarked ? ' \u00b7 currently ' + sub.score + (sub.grade ? ' (' + sub.grade + ')' : '') : '');
     }
     _mqQuestions.forEach(q => {
       if (q.answer_id != null) _mqMarks[q.answer_id] = q.awarded_marks != null ? Number(q.awarded_marks) : 0;
@@ -16379,6 +16615,7 @@ async function mqSave() {
   if (negative) { toast('Marks cannot be negative', 'error'); return; }
 
   const btn = document.getElementById('mq-save-btn');
+  const btnLabel = btn ? btn.textContent : 'Save Marks';   // "Save Marks" or "Update Marks"
   try {
     if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
     await api('PUT', '/assessments/submissions/' + _mqSubmissionId + '/grade', {
@@ -16391,10 +16628,16 @@ async function mqSave() {
     // at a time while others are still sitting the paper.
     toast('Marks saved. Use Release Results when you want the students to see them.', 'success');
     loadAssessments();   // also refetches the grading queue this paper just left
+    // The paper may have been opened from the assessment popup, which is still open
+    // behind this one showing the old score. Refresh it rather than leave it stale.
+    if (_adAssessment && document.getElementById('modal-assessment-detail')) {
+      const dlg = document.getElementById('modal-assessment-detail');
+      if (dlg.open) adRefresh(_adAssessment.id);
+    }
   } catch (e) {
     toast(e.message || 'Could not save the marks', 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Save Marks'; }
+    if (btn) { btn.disabled = false; btn.textContent = btnLabel; }
   }
 }
 
@@ -16425,6 +16668,7 @@ async function openCopyAssignment(id) {
   document.getElementById('cp-title').value = '';
   document.getElementById('cp-title').placeholder = a ? a.title : 'Same title';
   document.getElementById('cp-due').value = (a && a.due_date) ? String(a.due_date).slice(0, 10) : '';
+  document.getElementById('cp-due-time').value = (a && a.due_time) ? String(a.due_time).slice(0, 5) : '';
   const sel = document.getElementById('cp-batch');
   sel.innerHTML = '<option value="">Loading…</option>';
   openModal('modal-copy-assignment');
@@ -16448,12 +16692,14 @@ async function copyAssignmentAPI() {
   const btn = document.getElementById('cp-btn');
   const title = document.getElementById('cp-title').value.trim();
   const due = document.getElementById('cp-due').value;
+  const dueTime = document.getElementById('cp-due-time').value;
   btn.disabled = true; btn.textContent = 'Copying…';
   try {
     const res = await api('POST', '/assessments/' + _cpSourceId + '/copy', {
       batch_id: Number(batchId),
       title: title || undefined,
       due_date: due || null,
+      due_time: dueTime || null,
     });
     toast(res.message || 'Copied', 'success');
     if (res.files_skipped) toast(res.files_skipped + ' file(s) could not be copied — re-upload them on the new assessment', 'error');
@@ -16568,6 +16814,7 @@ function caFill(a) {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; };
   set('ca-title', a ? a.title : '');
   set('ca-due', a ? (a.due_date || '') : '');
+  set('ca-due-time', a ? (a.due_time || '') : '');
   set('ca-marks', a ? (a.total_marks || 100) : 100);
   set('ca-description', a ? (a.description || '') : '');
   set('ca-type', a ? (a.type || 'assignment') : 'assignment');
@@ -16619,6 +16866,7 @@ async function saveAssignmentAPI() {
   const title = val('ca-title').trim();
   const batchId = val('ca-batch');
   const dueDate = val('ca-due');
+  const dueTime = val('ca-due-time');
   const type = val('ca-type') || 'assignment';
   const description = val('ca-description').trim();
   const marks = parseInt(val('ca-marks')) || 100;
@@ -16633,7 +16881,7 @@ async function saveAssignmentAPI() {
     if (btn) { btn.disabled = true; btn.textContent = _caEditId ? 'Saving\u2026' : 'Creating\u2026'; }
 
     if (_caEditId) {
-      const res = await api('PUT', '/assessments/' + _caEditId, { title, type, due_date: dueDate, total_marks: marks, description });
+      const res = await api('PUT', '/assessments/' + _caEditId, { title, type, due_date: dueDate, due_time: dueTime, total_marks: marks, description });
       // Newly picked files go up after the details save, for the same reason as on
       // create: if the upload fails the edit itself is still saved, and we say so
       // rather than reporting the whole thing as failed.
@@ -16657,7 +16905,7 @@ async function saveAssignmentAPI() {
       return;
     }
 
-    const created = await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type, due_date: dueDate, total_marks: marks, description });
+    const created = await api('POST', '/assessments', { title, batch_id: parseInt(batchId), type, due_date: dueDate, due_time: dueTime, total_marks: marks, description });
     // The assignment exists now. Files go up second because they need its id — so
     // a failed upload leaves a usable assignment, and we say exactly that rather
     // than reporting the whole thing as failed.
@@ -16670,7 +16918,7 @@ async function saveAssignmentAPI() {
         closeModal('modal-create-assignment');
         caResetFiles();
         caFill(null);
-        toast(noun + ' created, but the files did not upload: ' + upErr.message, 'warning');
+        toast(noun + ' saved as a draft, but the files did not upload: ' + upErr.message, 'warning');
         loadAssessments();
         if (isQuiz) openQuizQuestions(created.id, title);
         return;
@@ -16683,10 +16931,10 @@ async function saveAssignmentAPI() {
     // A quiz with no questions cannot be sat, so creating one drops the trainer
     // straight into the paper rather than back at a list row that looks finished.
     if (isQuiz) {
-      toast('Quiz created \u2014 now share its ' + marks + ' marks over the questions', 'success');
+      toast('Quiz saved as a draft \u2014 now share its ' + marks + ' marks over the questions, then press Publish', 'success');
       openQuizQuestions(created.id, title);
     } else {
-      toast('Assignment created successfully', 'success');
+      toast('Assignment saved as a draft \u2014 press Publish when it is ready for students', 'success');
     }
   } catch(e) { toast('Error: ' + e.message, 'error'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = btnLabel || ('Create ' + noun); } }
@@ -16716,6 +16964,58 @@ function assessFileSize(bytes) {
 // <video> and window.open cannot send an Authorization header.
 function assessFileUrl(fileId) {
   return API + '/assessments/files/' + fileId + '?token=' + encodeURIComponent(token || '');
+}
+
+// A deadline for display. The date is stored as YYYY-MM-DD and the hour, when one
+// was set, separately as HH:MM — a blank time means any time on that day, which is
+// how every assessment set before due times existed behaves.
+function fmtDueTime(t) {
+  const m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  const h = Number(m[1]);
+  return (h % 12 === 0 ? 12 : h % 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+// Past the deadline, to the minute when an hour was set. A due date with no time
+// is only overdue once the day itself has passed, which is how it read before.
+function assessOverdue(a) {
+  if (!a || !a.due_date) return false;
+  const d = String(a.due_date).slice(0, 10);
+  const now = new Date();
+  const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  if (d < todayStr) return true;
+  if (d > todayStr) return false;
+  const m = String(a.due_time || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return false;
+  const nowM = now.getHours() * 60 + now.getMinutes();
+  return nowM > Number(m[1]) * 60 + Number(m[2]);
+}
+function fmtDue(a) {
+  if (!a || !a.due_date) return '--';
+  const t = fmtDueTime(a.due_time);
+  return esc(String(a.due_date).slice(0, 10)) + (t ? ' <span style="color:var(--gray-500)">&middot; ' + t + '</span>' : '');
+}
+
+// An assessment is a draft until a trainer publishes it. Anything created before
+// due times and drafts existed has no `published` value at all, and those were
+// always visible to students — so only an explicit false counts as a draft.
+function isDraft(a) {
+  return a && (a.published === false || a.published === 0 || a.published === 'f');
+}
+
+// Publish / unpublish from the list or the detail popup. Publishing is what tells
+// the batch the work exists, so the confirmation names what just happened rather
+// than saying "Saved".
+async function setAssessmentPublished(id, publish) {
+  if (!publish && !confirm('Take this back off the students\' list?\n\nWork already handed in is kept, but nobody in the batch will be able to open it until you publish it again.')) return;
+  try {
+    const res = await api('PUT', '/assessments/' + id + '/publish', { published: !!publish });
+    toast(res.message || (publish ? 'Published' : 'Unpublished'), 'success');
+    loadAssessments();
+    const dlg = document.getElementById('modal-assessment-detail');
+    if (dlg && dlg.open && _adAssessment && Number(_adAssessment.id) === Number(id)) adRefresh(id);
+  } catch (e) {
+    toast(e.message || 'Could not change this', 'error');
+  }
 }
 
 // The paperclip shown in a table row. Renders a dash when there is no material, so
@@ -16971,12 +17271,22 @@ async function adRefresh(assessmentId) {
     document.getElementById('ad-title').textContent = (a.title || 'Assessment');
 
     const today = new Date().toISOString().split('T')[0];
-    const overdue = a.due_date && a.due_date < today;
+    const overdue = assessOverdue(a);
 
-    let html = '<div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;margin-bottom:14px">'
+    // Staff only. A student never reaches this screen for a draft — the server
+    // refuses — so the banner is purely a reminder to the trainer that the batch
+    // still cannot see any of what they are looking at.
+    let html = '';
+    if (isDraft(a) && currentUser && currentUser.role !== 'student') {
+      html += '<div style="background:var(--warning-bg,#fffbeb);border:1px solid var(--warning,#f59e0b);border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:13px">'
+        + '<strong>Draft.</strong> Nobody in this batch can see it yet. Press Publish when it is ready and they will be emailed.'
+        + '</div>';
+    }
+
+    html += '<div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;margin-bottom:14px">'
       + '<div><div style="font-size:11px;color:var(--gray-500)">Batch</div><strong>' + esc(a.batch_name || '--') + '</strong></div>'
       + '<div><div style="font-size:11px;color:var(--gray-500)">Type</div><strong style="text-transform:capitalize">' + esc(a.type || 'assignment') + '</strong></div>'
-      + '<div><div style="font-size:11px;color:var(--gray-500)">Due date</div><strong' + (overdue ? ' style="color:var(--danger,#dc2626)"' : '') + '>' + esc(a.due_date || 'Not set') + (overdue ? ' (overdue)' : '') + '</strong></div>'
+      + '<div><div style="font-size:11px;color:var(--gray-500)">Due</div><strong' + (overdue ? ' style="color:var(--danger,#dc2626)"' : '') + '>' + (a.due_date ? fmtDue(a) : 'Not set') + (overdue ? ' (overdue)' : '') + '</strong></div>'
       + '<div><div style="font-size:11px;color:var(--gray-500)">Total marks</div><strong>' + (a.total_marks || 100) + '</strong></div>'
       + (a.created_by_name ? '<div><div style="font-size:11px;color:var(--gray-500)">Set by</div><strong>' + esc(a.created_by_name) + '</strong></div>' : '')
       + '</div>';
@@ -17009,6 +17319,7 @@ async function adRefresh(assessmentId) {
 function adStaffSection(data) {
   const c = data.counts || {};
   const roster = data.roster || [];
+  const isQuizAssessment = String((data.assessment || {}).type || '').toLowerCase() === 'quiz';
   let html = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'
     + adStatCard('Submitted', c.submitted || 0, 'var(--success,#16a34a)')
     + adStatCard('Not submitted', c.not_submitted || 0, 'var(--danger,#dc2626)')
@@ -17040,9 +17351,15 @@ function adStaffSection(data) {
     if (r.content) bits.push('&#128221;');
     const score = (r.score !== null && r.score !== undefined)
       ? r.score + '/' + (data.assessment.total_marks || 100) + (r.grade ? ' (' + esc(r.grade) + ')' : '') : '--';
-    const act = r.submitted_at
-      ? '<button class="btn btn-outline btn-sm" onclick="adOpenSubmission(' + r.submission_id + ',\'' + String(r.student_name || '').replace(/'/g, "\\'") + '\')">Open</button>'
-      : '';
+    // A quiz was answered on screen, so there is no uploaded work to open — the paper
+    // itself is the submission. This is also the only way into a quiz that scored
+    // itself on submit: those never enter the grading queue, so without this button
+    // an all-objective paper could not be reviewed or a mark overridden at all.
+    const esq2 = s => String(s || '').replace(/'/g, "\\'");
+    const act = !r.submitted_at ? ''
+      : isQuizAssessment
+        ? '<button class="btn btn-outline btn-sm" onclick="openMarkQuiz(' + r.submission_id + ',\'' + esq2(r.student_name) + '\')">Review Paper</button>'
+        : '<button class="btn btn-outline btn-sm" onclick="adOpenSubmission(' + r.submission_id + ',\'' + esq2(r.student_name) + '\')">Open</button>';
     return '<tr><td>' + esc(r.student_name || r.student_code || '--') + left + '</td>'
       + '<td>' + work + '</td>'
       + '<td>' + (r.submitted_at ? esc(String(r.submitted_at).slice(0, 16)) : '<span style="color:var(--gray-400)">--</span>') + '</td>'
@@ -17099,8 +17416,14 @@ function adRenderFooter(data) {
       extra = '<button class="btn btn-primary" onclick="openSubmitWork(' + a.id + ')">Submit Work</button>';
     }
   } else if (data.can_edit) {
+    // Publish is the primary action while it is still a draft — that is the whole
+    // reason a trainer is looking at this screen before the batch has seen it.
+    const draft = isDraft(a);
     extra = '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\');openAssessmentFiles(' + a.id + ',\'' + (a.title || '').replace(/'/g, "\\'") + '\')">&#128206; Material</button>'
-      + '<button class="btn btn-primary" onclick="closeModal(\'modal-assessment-detail\');openEditAssignmentModal(' + a.id + ')">Edit</button>';
+      + '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\');openEditAssignmentModal(' + a.id + ')">Edit</button>'
+      + (draft
+          ? '<button class="btn btn-primary" onclick="setAssessmentPublished(' + a.id + ', true)">Publish</button>'
+          : '<button class="btn btn-outline" onclick="setAssessmentPublished(' + a.id + ', false)">Unpublish</button>');
   }
   f.innerHTML = '<button class="btn btn-outline" onclick="closeModal(\'modal-assessment-detail\')">Close</button>' + extra;
 }
@@ -17186,7 +17509,7 @@ async function openSubmitWork(assessmentId) {
     document.getElementById('sw-title').textContent = 'Submit \u2014 ' + (a.title || 'Assessment');
     const today = new Date().toISOString().split('T')[0];
     document.getElementById('sw-due').innerHTML = a.due_date
-      ? ('Due ' + esc(a.due_date) + (a.due_date < today ? ' <span class="badge badge-red">Overdue</span> \u2014 you can still submit; it will be recorded as late.' : ''))
+      ? ('Due ' + fmtDue(a) + (assessOverdue(a) ? ' <span class="badge badge-red">Overdue</span> \u2014 you can still submit; it will be recorded as late.' : ''))
       : 'No due date set.';
     // Anything already uploaded in an earlier sitting is shown, so a student does not
     // add the same file twice.
@@ -23585,6 +23908,10 @@ async function loadLeaves() {
 
   try {
     const leaves = await api('GET', '/leaves');
+    // Keep every row so openLeaveView() can render without a second request. Rebuilt
+    // from scratch each load so a leave that has been acted on cannot go stale.
+    lvCache = {};
+    leaves.forEach(l => { lvCache[l.id] = l; });
     if(!container) return;
 
     if(isApprover) {
@@ -23596,29 +23923,45 @@ async function loadLeaves() {
       const roleColor = r => r==='trainer'?'badge-blue':r==='student'?'badge-purple':r==='parent'?'badge-gray':'badge-orange';
       const pendingRows = pending.map(l => {
         const days = l.start_date && l.end_date ? Math.round((new Date(l.end_date)-new Date(l.start_date))/86400000)+1 : '?';
+        const docCount = Number(l.attachment_count || 0);
+        // A paperclip count so the queue shows at a glance which requests came with
+        // proof, and an amber note where proof has been asked for and not yet arrived.
+        const docChip = docCount
+          ? ' <span class="badge badge-gray" title="'+docCount+' supporting document'+(docCount!==1?'s':'')+' attached">📎 '+docCount+'</span>'
+          : '';
+        const waiting = l.documents_requested_at
+          ? '<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:6px 8px;margin-top:6px">Waiting on a document: '+esc(l.documents_requested_note||'requested')+'</div>'
+          : '';
         return '<div style="padding:14px;border:1px solid var(--gray-200);border-radius:8px;margin-bottom:10px">'
           +'<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">'
-          +'<div><div style="font-weight:700;font-size:14px">'+(l.applicant_name||'?')+' <span class="badge '+roleColor(l.applicant_type)+'">'+l.applicant_type+'</span></div>'
+          +'<div><div style="font-weight:700;font-size:14px">'+(l.applicant_name||'?')+' <span class="badge '+roleColor(l.applicant_type)+'">'+l.applicant_type+'</span>'+docChip+'</div>'
           +'<div style="font-size:12px;color:var(--gray-500);margin-top:4px">'+(l.start_date||'')+(l.end_date&&l.end_date!==l.start_date?' – '+l.end_date:'')+' ('+days+' day'+(days!==1?'s':'')+')'+(l.reason?' | '+l.reason:'')+'</div>'
+          +waiting
           +(l.applicant_type==='trainer'?'<div id="sub-container-'+l.id+'" style="margin-top:8px"></div>':'')
           +'</div>'
-          +'<div style="display:flex;gap:8px;align-items:center">'
-          +'<button class="btn btn-success btn-sm" onclick="approveLeaveAPI('+l.id+')">Approve</button>'
+          +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+          +'<button class="btn btn-outline btn-sm" onclick="openLeaveView('+l.id+')">View</button>'
+          +' <button class="btn btn-outline btn-sm" onclick="openRequestDocs('+l.id+')" title="Ask the applicant for proof. The leave stays pending.">Ask for Docs</button>'
+          +' <button class="btn btn-success btn-sm" onclick="approveLeaveAPI('+l.id+')">Approve</button>'
           +' <button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;border-radius:6px;padding:4px 12px;cursor:pointer" onclick="rejectLeaveAPI('+l.id+')">Reject</button>'
           +'</div></div></div>';
       }).join('') || '<div style="text-align:center;padding:20px;color:var(--gray-400)">No pending leave requests</div>';
 
+      // `approved_by` is a user id, so the Approved By column used to show a bare
+      // number; approver_name comes from the joined users row.
       const approvedRows = approved.map(l =>
         '<tr><td>'+(l.applicant_name||'?')+'</td><td><span class="badge '+roleColor(l.applicant_type)+'">'+l.applicant_type+'</span></td>'
         +'<td>'+(l.start_date||'')+(l.end_date&&l.end_date!==l.start_date?' – '+l.end_date:'')+'</td>'
-        +'<td>'+(l.reason||'—')+'</td><td>'+(l.approved_by||'—')+'</td><td>'+(l.applied_at?l.applied_at.slice(0,10):'—')+'</td></tr>'
-      ).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">No approved leaves</td></tr>';
+        +'<td>'+(l.reason||'—')+'</td><td>'+(l.approver_name||l.approved_by||'—')+'</td><td>'+(l.applied_at?l.applied_at.slice(0,10):'—')+'</td>'
+        +'<td><button class="btn btn-outline btn-sm" onclick="openLeaveView('+l.id+')">View</button></td></tr>'
+      ).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:20px">No approved leaves</td></tr>';
 
       const rejectedRows = rejected.map(l =>
         '<tr><td>'+(l.applicant_name||'?')+'</td><td><span class="badge '+roleColor(l.applicant_type)+'">'+l.applicant_type+'</span></td>'
         +'<td>'+(l.start_date||'')+(l.end_date&&l.end_date!==l.start_date?' – '+l.end_date:'')+'</td>'
-        +'<td>'+(l.reason||'—')+'</td><td>'+(l.rejection_reason||'—')+'</td><td>'+(l.applied_at?l.applied_at.slice(0,10):'—')+'</td></tr>'
-      ).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">No rejected leaves</td></tr>';
+        +'<td>'+(l.reason||'—')+'</td><td>'+(l.rejection_reason||'—')+'</td><td>'+(l.applied_at?l.applied_at.slice(0,10):'—')+'</td>'
+        +'<td><button class="btn btn-outline btn-sm" onclick="openLeaveView('+l.id+')">View</button></td></tr>'
+      ).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:20px">No rejected leaves</td></tr>';
 
       container.innerHTML =
         '<div class="tab-bar">'
@@ -23628,8 +23971,8 @@ async function loadLeaves() {
         +'</div>'
         +'<div id="lv-tabs">'
         +'<div id="lv-pending" class="tab-panel active"><div class="card">'+pendingRows+'</div></div>'
-        +'<div id="lv-approved" class="tab-panel"><div class="card"><div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Dates</th><th>Reason</th><th>Approved By</th><th>Applied On</th></tr></thead><tbody>'+approvedRows+'</tbody></table></div></div></div>'
-        +'<div id="lv-rejected" class="tab-panel"><div class="card"><div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Dates</th><th>Reason</th><th>Rejection Reason</th><th>Applied On</th></tr></thead><tbody>'+rejectedRows+'</tbody></table></div></div></div>'
+        +'<div id="lv-approved" class="tab-panel"><div class="card"><div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Dates</th><th>Reason</th><th>Approved By</th><th>Applied On</th><th></th></tr></thead><tbody>'+approvedRows+'</tbody></table></div></div></div>'
+        +'<div id="lv-rejected" class="tab-panel"><div class="card"><div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Dates</th><th>Reason</th><th>Rejection Reason</th><th>Applied On</th><th></th></tr></thead><tbody>'+rejectedRows+'</tbody></table></div></div></div>'
         +'</div>';
 
       // Populate substitute dropdown for trainer leaves
@@ -23707,25 +24050,361 @@ async function loadLeaves() {
     } else {
       // Trainer / Student: own leaves only
       const statusColor = s => s==='approved'?'badge-green':s==='pending'?'badge-yellow':'badge-red';
+      // A document request is the one thing on this page that needs the applicant to
+      // act, so it gets a banner above the table rather than a column they might miss.
+      const asked = leaves.filter(l => l.status === 'pending' && l.documents_requested_at);
+      const askedBanner = asked.length
+        ? '<div class="card" style="border-left:4px solid var(--warning);margin-bottom:12px">'
+          + '<div style="font-weight:700;font-size:14px;margin-bottom:6px">Document needed</div>'
+          + asked.map(l => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0">'
+              + '<div style="font-size:13px;color:var(--gray-700)">Your leave on <strong>'+esc(l.start_date||'')+'</strong>: '
+              + esc(l.documents_requested_note||'a supporting document was requested')+'</div>'
+              + '<button class="btn btn-primary btn-sm" onclick="openAttachDoc('+l.id+')">Attach Document</button>'
+              + '</div>').join('')
+          + '</div>'
+        : '';
       const rows = leaves.map(l => {
         const days = l.start_date && l.end_date ? Math.round((new Date(l.end_date)-new Date(l.start_date))/86400000)+1 : '?';
+        const docCount = Number(l.attachment_count || 0);
         return '<tr>'
           +'<td>'+(l.leave_type||'—')+'</td>'
           +'<td>'+(l.start_date||'')+(l.end_date&&l.end_date!==l.start_date?' – '+l.end_date:'')+'</td>'
           +'<td>'+days+' day'+(days!==1?'s':'')+'</td>'
           +'<td>'+(l.reason||'—')+'</td>'
-          +'<td><span class="badge '+statusColor(l.status)+'">'+l.status+'</span></td>'
+          +'<td><span class="badge '+statusColor(l.status)+'">'+l.status+'</span>'
+            +(l.status==='pending'&&l.documents_requested_at?' <span class="badge badge-yellow" title="'+esc(l.documents_requested_note||'')+'">document needed</span>':'')+'</td>'
           +'<td>'+(l.rejection_reason&&l.status==='rejected'?'<span style="color:var(--danger);font-size:12px">'+l.rejection_reason+'</span>':'—')+'</td>'
+          +'<td>'+(docCount?'📎 '+docCount:'—')+'</td>'
+          +'<td><button class="btn btn-outline btn-sm" onclick="openLeaveView('+l.id+')">View</button>'
+            +(l.status==='pending'?' <button class="btn btn-outline btn-sm" onclick="openAttachDoc('+l.id+')">Docs</button>':'')+'</td>'
           +'</tr>';
-      }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">No leave applications yet</td></tr>';
+      }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">No leave applications yet</td></tr>';
 
       container.innerHTML =
-        '<div class="card"><div class="table-wrap"><table>'
-        +'<thead><tr><th>Type</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Remarks</th></tr></thead>'
+        askedBanner
+        +'<div class="card"><div class="table-wrap"><table>'
+        +'<thead><tr><th>Type</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Remarks</th><th>Docs</th><th></th></tr></thead>'
         +'<tbody>'+rows+'</tbody></table></div></div>';
     }
   } catch(e) {
     if(container) container.innerHTML = '<div style="padding:20px;color:var(--danger)">Error: '+e.message+'</div>';
+  }
+}
+
+// Every leave fetched by the last loadLeaves(), keyed by id. The details popup reads
+// from here rather than re-fetching, which also lets it show the applicant's earlier
+// leaves for free — for an approver the list already holds everybody's.
+let lvCache = {};
+
+function lvDays(l) {
+  if (!l || !l.start_date || !l.end_date) return null;
+  return Math.round((new Date(l.end_date) - new Date(l.start_date)) / 86400000) + 1;
+}
+function lvStatusBadge(s) {
+  const cls = s === 'approved' ? 'badge-green' : s === 'pending' ? 'badge-yellow' : 'badge-red';
+  return '<span class="badge '+cls+'">'+esc(s || '?')+'</span>';
+}
+function lvField(label, value) {
+  return '<div style="margin-bottom:12px"><div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.5px;font-weight:600">'
+    + esc(label) + '</div><div style="font-size:14px;color:var(--gray-800);margin-top:2px">' + (value || '—') + '</div></div>';
+}
+
+// ── Supporting documents ─────────────────────────────────────────────────────
+// Mirrors the backend limits in backend/routes/leaves.js. Checked here too so the
+// applicant is told before a 10MB photo is uploaded and refused.
+const LV_MAX_DOCS = 3;
+const LV_MAX_BYTES = 10 * 1024 * 1024;
+function lvIsAllowedDoc(f) {
+  const t = String(f.type || '').toLowerCase();
+  return t === 'application/pdf' || t.indexOf('image/') === 0;
+}
+function lvSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+// The bucket is private, so documents are streamed through the API. window.open
+// cannot set an Authorization header, hence the token in the query string.
+function lvFileUrl(fileId) {
+  return API + '/leaves/attachments/' + fileId + '?token=' + encodeURIComponent(token || '');
+}
+function lvDocIcon(ct) {
+  return String(ct || '').toLowerCase() === 'application/pdf' ? '📄' : '🖼️';
+}
+
+// Validate a file input against the same rules the server enforces. Returns an
+// error string, or '' when the selection is acceptable.
+function lvCheckFiles(inputEl, alreadyAttached) {
+  const files = (inputEl && inputEl.files) ? Array.from(inputEl.files) : [];
+  if (!files.length) return '';
+  if (files.length + (alreadyAttached || 0) > LV_MAX_DOCS) {
+    return 'At most ' + LV_MAX_DOCS + ' documents per leave request'
+      + (alreadyAttached ? ' (this one already has ' + alreadyAttached + ').' : '.');
+  }
+  const wrong = files.find(f => !lvIsAllowedDoc(f));
+  if (wrong) return '"' + wrong.name + '" is not an image or PDF.';
+  const big = files.find(f => f.size > LV_MAX_BYTES);
+  if (big) return '"' + big.name + '" is ' + lvSize(big.size) + ' — the limit is 10MB per file.';
+  return '';
+}
+// Render the current selection under a file input, plus any validation complaint.
+function lvRenderPicked(inputEl, targetId, alreadyAttached) {
+  const target = document.getElementById(targetId);
+  if (!target) return '';
+  const files = (inputEl && inputEl.files) ? Array.from(inputEl.files) : [];
+  const err = lvCheckFiles(inputEl, alreadyAttached);
+  target.innerHTML = (err ? '<div style="font-size:12px;color:var(--danger);margin-bottom:4px">' + esc(err) + '</div>' : '')
+    + files.map(f => '<div style="font-size:12px;color:var(--gray-700)">' + lvDocIcon(f.type) + ' ' + esc(f.name)
+        + ' <span style="color:var(--gray-500)">(' + lvSize(f.size) + ')</span></div>').join('');
+  return err;
+}
+
+// ── Apply Leave modal ────────────────────────────────────────────────────────
+// A long leave cannot be submitted without proof, so say so before they fill the
+// form in rather than after they press Submit.
+function alTypeChanged() {
+  const isLong = (document.getElementById('al-type') || {}).value === 'long';
+  const star = document.getElementById('al-doc-req');
+  const hint = document.getElementById('al-doc-hint');
+  if (star) star.style.display = isLong ? '' : 'none';
+  if (hint) hint.textContent = isLong
+    ? 'Required for a long leave — attach the medical certificate, letter or other proof. Images or PDF, up to 3 files of 10MB each.'
+    : 'Optional. Images or PDF, up to 3 files of 10MB each.';
+}
+function alFilesChanged() {
+  lvRenderPicked(document.getElementById('al-files'), 'al-file-list', 0);
+}
+function openApplyLeave() {
+  const filesEl = document.getElementById('al-files');
+  if (filesEl) filesEl.value = '';
+  alTypeChanged();   // sets the hint and the * for whichever type is selected
+  alFilesChanged();  // clears any list left over from a previous application
+  openModal('modal-apply-leave');
+}
+
+// ── Coordinator: ask the applicant for a document ────────────────────────────
+let reqDocId = null, reqDocName = '';
+function openRequestDocs(id) {
+  const l = lvCache[id] || {};
+  reqDocId = id; reqDocName = l.applicant_name || '';
+  const note = document.getElementById('reqdoc-note');
+  if (note) note.value = l.documents_requested_note || '';
+  const who = document.getElementById('reqdoc-who');
+  if (who) who.innerHTML = (reqDocName ? 'Asking <strong>' + esc(reqDocName) + '</strong> for proof of the leave on ' + esc(l.start_date || '') + '.' : '')
+    + (l.documents_requested_at ? '<div style="margin-top:6px;color:var(--warning)">A request was already sent on ' + esc(String(l.documents_requested_at).slice(0, 16)) + '. Sending again will replace it.</div>' : '');
+  reqDocNoteChanged();
+  openModal('modal-request-docs');
+}
+function reqDocPreset(text) {
+  const note = document.getElementById('reqdoc-note');
+  if (note) { note.value = text; reqDocNoteChanged(); note.focus(); }
+}
+function reqDocNoteChanged() {
+  const note = document.getElementById('reqdoc-note');
+  const btn = document.getElementById('btn-confirm-reqdoc');
+  if (btn) btn.disabled = !(note && note.value.trim());
+}
+async function confirmRequestDocs() {
+  const note = (document.getElementById('reqdoc-note')?.value || '').trim();
+  if (!note) { toast('Please say what document is needed','error'); return; }
+  const btn = document.getElementById('btn-confirm-reqdoc');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('POST','/leaves/'+reqDocId+'/request-documents', { note });
+    closeModal('modal-request-docs');
+    toast(r.message || 'Document requested', r.notified === false ? 'error' : 'success');
+    loadLeaves();
+  } catch(e) {
+    toast('Failed: '+e.message,'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ── Attach / remove documents on an existing leave ───────────────────────────
+let attachDocId = null;
+async function openAttachDoc(id) {
+  attachDocId = id;
+  const l = lvCache[id] || {};
+  const input = document.getElementById('attachdoc-files');
+  if (input) input.value = '';
+  const picked = document.getElementById('attachdoc-list');
+  if (picked) picked.innerHTML = '';
+  const who = document.getElementById('attachdoc-who');
+  if (who) who.innerHTML = 'Leave on <strong>' + esc(l.start_date || '') + '</strong>'
+    + (l.applicant_name ? ' for ' + esc(l.applicant_name) : '')
+    + (l.documents_requested_note ? '<div style="margin-top:6px;padding:8px 10px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;color:#92400e">Requested: ' + esc(l.documents_requested_note) + '</div>' : '');
+  document.getElementById('btn-confirm-attachdoc').disabled = true;
+  openModal('modal-attach-doc');
+  await renderAttachDocExisting();
+}
+async function renderAttachDocExisting() {
+  const box = document.getElementById('attachdoc-existing');
+  if (!box) return;
+  box.innerHTML = '<div style="font-size:12px;color:var(--gray-500)">Loading documents…</div>';
+  try {
+    const files = await api('GET','/leaves/'+attachDocId+'/attachments');
+    box.dataset.count = String(files.length);
+    box.innerHTML = files.length
+      ? '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.5px;font-weight:600;margin-bottom:6px">Already attached</div>'
+        + files.map(f => '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">'
+            + '<a href="' + lvFileUrl(f.id) + '" target="_blank" rel="noopener" style="flex:1;font-size:13px">' + lvDocIcon(f.content_type) + ' ' + esc(f.file_name || 'Document') + '</a>'
+            + '<span style="font-size:11px;color:var(--gray-500)">' + lvSize(f.size_bytes) + '</span>'
+            + '<button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;border-radius:6px;padding:2px 8px;cursor:pointer" onclick="removeLeaveDoc(' + f.id + ')">Remove</button>'
+            + '</div>').join('')
+      : '<div style="font-size:12px;color:var(--gray-500)">No documents attached yet.</div>';
+  } catch(e) {
+    box.dataset.count = '0';
+    box.innerHTML = '<div style="font-size:12px;color:var(--danger)">Could not load documents: ' + esc(e.message) + '</div>';
+  }
+  attachDocChanged();
+}
+function attachDocChanged() {
+  const input = document.getElementById('attachdoc-files');
+  const already = Number((document.getElementById('attachdoc-existing') || {}).dataset?.count || 0);
+  const err = lvRenderPicked(input, 'attachdoc-list', already);
+  const btn = document.getElementById('btn-confirm-attachdoc');
+  if (btn) btn.disabled = !!err || !(input && input.files && input.files.length);
+}
+// Raw multipart fetch — the JSON api() helper cannot send files.
+async function uploadLeaveDocs(leaveId, inputEl) {
+  const fd = new FormData();
+  for (const f of inputEl.files) fd.append('files', f);
+  const r = await fetch(API + '/leaves/' + leaveId + '/attachments', {
+    method: 'POST',
+    headers: token ? { 'Authorization': 'Bearer ' + token } : {},
+    body: fd
+  });
+  if (!r.ok) {
+    let msg = 'Upload failed';
+    try { msg = (await r.json()).error || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+async function confirmAttachDoc() {
+  const input = document.getElementById('attachdoc-files');
+  const btn = document.getElementById('btn-confirm-attachdoc');
+  if (!input || !input.files.length) { toast('Please choose a file','error'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Uploading…'; }
+  try {
+    await uploadLeaveDocs(attachDocId, input);
+    toast('Document attached','success');
+    input.value = '';
+    await loadLeaves();
+    await renderAttachDocExisting();
+  } catch(e) {
+    toast('Failed: '+e.message,'error');
+  } finally {
+    if (btn) btn.textContent = 'Upload';
+    attachDocChanged();
+  }
+}
+async function removeLeaveDoc(fileId) {
+  if (!confirm('Remove this document?')) return;
+  try {
+    await api('DELETE','/leaves/attachments/'+fileId);
+    toast('Document removed','success');
+    await loadLeaves();
+    await renderAttachDocExisting();
+  } catch(e) { toast('Failed: '+e.message,'error'); }
+}
+
+function openLeaveView(id) {
+  const l = lvCache[id];
+  const body = document.getElementById('lv-view-body');
+  if (!body) return;
+  if (!l) { toast('Could not find that leave request — refreshing','error'); loadLeaves(); return; }
+
+  const days = lvDays(l);
+  const dates = (l.start_date || '—') + (l.end_date && l.end_date !== l.start_date ? ' &nbsp;to&nbsp; ' + l.end_date : '')
+    + (days ? ' <span style="color:var(--gray-500)">(' + days + ' day' + (days !== 1 ? 's' : '') + ')</span>' : '');
+
+  const contactBits = [];
+  if (l.applicant_phone) contactBits.push('<a href="tel:'+esc(l.applicant_phone)+'">'+esc(l.applicant_phone)+'</a>');
+  if (l.applicant_parent_phone) contactBits.push('Parent: <a href="tel:'+esc(l.applicant_parent_phone)+'">'+esc(l.applicant_parent_phone)+'</a>');
+  if (l.applicant_email) contactBits.push('<a href="mailto:'+esc(l.applicant_email)+'">'+esc(l.applicant_email)+'</a>');
+
+  // Decision block — only meaningful once somebody has acted on it. A pending leave
+  // waiting on paperwork says so here; it is still pending, just blocked.
+  let decision = '';
+  if (l.status === 'pending' && l.documents_requested_at) {
+    decision = '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:13px;color:#92400e">'
+      + '<strong>Waiting on a supporting document.</strong>'
+      + '<div style="margin-top:4px">' + esc(l.documents_requested_note || 'A document was requested.') + '</div>'
+      + '<div style="margin-top:4px;font-size:12px">Asked by ' + esc(l.documents_requested_by_name || 'a coordinator')
+      + ' on ' + esc(String(l.documents_requested_at).slice(0, 16)) + '.</div></div>';
+  } else if (l.status === 'pending') {
+    decision = '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:13px;color:#92400e">'
+      + 'Awaiting a decision. Use Approve or Reject on the request in the list.</div>';
+  } else {
+    decision = lvField(l.status === 'approved' ? 'Approved by' : 'Rejected by',
+        esc(l.approver_name || 'Unknown') + (l.updated_at ? ' <span style="color:var(--gray-500)">on ' + esc(String(l.updated_at).slice(0, 16)) + '</span>' : ''));
+    if (l.status === 'rejected') {
+      decision += lvField('Reason given to the applicant',
+        '<span style="color:var(--danger)">' + esc(l.rejection_reason || 'No reason was recorded') + '</span>');
+    }
+  }
+
+  const subs = [];
+  if (l.substitute_name) subs.push(esc(l.substitute_name));
+  if (l.substitute_online_name && l.substitute_online_name !== l.substitute_name) subs.push(esc(l.substitute_online_name) + ' <span style="color:var(--gray-500)">(online)</span>');
+
+  // Earlier leaves by the same person, so a repeated pattern is visible at a glance.
+  const history = Object.values(lvCache)
+    .filter(x => String(x.applicant_id) === String(l.applicant_id) && String(x.id) !== String(id))
+    .sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')));
+  const historyHtml = history.length
+    ? '<div class="table-wrap"><table><thead><tr><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th></tr></thead><tbody>'
+      + history.slice(0, 10).map(x => '<tr><td>' + esc(x.start_date || '—')
+        + (x.end_date && x.end_date !== x.start_date ? ' – ' + esc(x.end_date) : '') + '</td>'
+        + '<td>' + (lvDays(x) || '?') + '</td><td>' + esc(x.reason || '—') + '</td><td>' + lvStatusBadge(x.status) + '</td></tr>').join('')
+      + '</tbody></table></div>'
+      + (history.length > 10 ? '<div style="font-size:11px;color:var(--gray-500);margin-top:6px">Showing the 10 most recent of ' + history.length + '.</div>' : '')
+    : '<div style="font-size:13px;color:var(--gray-500)">No other leave requests on record.</div>';
+
+  body.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px">'
+    +   '<div><div style="font-weight:700;font-size:16px">' + esc(l.applicant_name || '?')
+    +     ' <span class="badge badge-purple">' + esc(l.applicant_type || '') + '</span></div>'
+    +     (contactBits.length ? '<div style="font-size:12px;color:var(--gray-600);margin-top:4px">' + contactBits.join(' &nbsp;·&nbsp; ') + '</div>' : '')
+    +   '</div>'
+    +   '<div>' + lvStatusBadge(l.status) + '</div>'
+    + '</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 20px">'
+    +   lvField('Dates', dates)
+    +   lvField('Leave type', esc(l.leave_type || '—'))
+    + '</div>'
+    + lvField('Reason given by the applicant', esc(l.reason || '—'))
+    + lvField('Applied on', l.applied_at ? esc(String(l.applied_at).slice(0, 16)) : '—')
+    + (l.applicant_type === 'trainer' ? lvField('Substitute trainer', subs.length ? subs.join('<br>') : 'None assigned') : '')
+    + '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.5px;font-weight:600;margin-bottom:6px">Supporting documents</div>'
+    + '<div id="lv-docs" style="margin-bottom:12px"><div style="font-size:13px;color:var(--gray-500)">Loading…</div></div>'
+    + '<div style="border-top:1px solid var(--gray-200);margin:16px 0 14px"></div>'
+    + decision
+    + '<div style="border-top:1px solid var(--gray-200);margin:16px 0 14px"></div>'
+    + '<div style="font-size:11px;color:var(--gray-500);text-transform:uppercase;letter-spacing:.5px;font-weight:600;margin-bottom:8px">Earlier leaves by this person</div>'
+    + historyHtml;
+
+  openModal('modal-leave-view');
+  lvRenderDocs(id);
+}
+
+// Documents are fetched after the popup is on screen so opening it stays instant.
+// Read-only: the links open the file, and changing the set of documents is done from
+// the Attach Document modal, not from here.
+async function lvRenderDocs(id) {
+  const box = document.getElementById('lv-docs');
+  if (!box) return;
+  try {
+    const files = await api('GET','/leaves/'+id+'/attachments');
+    box.innerHTML = files.length
+      ? files.map(f => '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">'
+          + '<a href="' + lvFileUrl(f.id) + '" target="_blank" rel="noopener" style="font-size:13px">' + lvDocIcon(f.content_type) + ' ' + esc(f.file_name || 'Document') + '</a>'
+          + '<span style="font-size:11px;color:var(--gray-500)">' + lvSize(f.size_bytes) + '</span></div>').join('')
+      : '<div style="font-size:13px;color:var(--gray-500)">Nothing attached.</div>';
+  } catch(e) {
+    box.innerHTML = '<div style="font-size:13px;color:var(--danger)">Could not load documents: ' + esc(e.message) + '</div>';
   }
 }
 
@@ -23734,15 +24413,46 @@ async function submitLeaveApplication() {
   const start_date = document.getElementById('al-start')?.value;
   const end_date   = document.getElementById('al-end')?.value;
   const reason     = document.getElementById('al-reason')?.value?.trim();
+  const filesEl    = document.getElementById('al-files');
+  const files      = (filesEl && filesEl.files) ? Array.from(filesEl.files) : [];
   if(!start_date||!end_date||!reason) { toast('Please fill all required fields','error'); return; }
   if(end_date < start_date) { toast('End date cannot be before start date','error'); return; }
+  // The server refuses this too; catching it here means they are not told off only
+  // after the form has been submitted.
+  if(leave_type === 'long' && !files.length) { toast('A long leave needs a supporting document — please attach the proof','error'); return; }
+  const fileErr = lvCheckFiles(filesEl, 0);
+  if(fileErr) { toast(fileErr,'error'); return; }
   try {
-    await api('POST', '/leaves', { leave_type, start_date, end_date, reason, applicant_type: currentRole });
+    // Sent as multipart when a document is attached, since files cannot ride on the
+    // JSON api() helper. The route accepts either shape.
+    if (files.length) {
+      const fd = new FormData();
+      fd.append('leave_type', leave_type);
+      fd.append('start_date', start_date);
+      fd.append('end_date', end_date);
+      fd.append('reason', reason);
+      fd.append('applicant_type', currentRole);
+      files.forEach(f => fd.append('files', f));
+      const r = await fetch(API + '/leaves', {
+        method: 'POST',
+        headers: token ? { 'Authorization': 'Bearer ' + token } : {},
+        body: fd
+      });
+      if (!r.ok) {
+        let msg = 'Submit failed';
+        try { msg = (await r.json()).error || msg; } catch (e) {}
+        throw new Error(msg);
+      }
+    } else {
+      await api('POST', '/leaves', { leave_type, start_date, end_date, reason, applicant_type: currentRole });
+    }
     toast('Leave application submitted!', 'success');
     closeModal('modal-apply-leave');
     document.getElementById('al-start').value='';
     document.getElementById('al-end').value='';
     document.getElementById('al-reason').value='';
+    if (filesEl) filesEl.value='';
+    alFilesChanged();
     loadLeaves();
   } catch(e) { toast('Failed: '+e.message, 'error'); }
 }
@@ -23770,9 +24480,10 @@ async function approveLeaveAPI(id) {
     loadLeaves();
   } catch(e) { toast('Failed: '+e.message,'error'); }
 }
-async function rejectLeaveAPI(id) {
-  try { await api('PUT','/leaves/'+id+'/reject'); toast('Leave rejected','success'); loadLeaves(); }
-  catch(e) { toast('Failed: '+e.message,'error'); }
+// Reject is never immediate — the applicant is shown the reason, so the approver has
+// to type one. The API rejects a reasonless request too, so this is not the only guard.
+function rejectLeaveAPI(id) {
+  openRejectLeave(id, (lvCache[id] && lvCache[id].applicant_name) || '');
 }
 
 // ===================================================
