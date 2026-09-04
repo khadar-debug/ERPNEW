@@ -569,6 +569,22 @@ router.post('/:id/followup', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Pull the human-readable reason out of an Exotel error response. Exotel answers
+// with JSON on some endpoints and a Twilio-style XML envelope on others, both
+// carrying a RestException; anything else we cannot interpret, so return '' and
+// let the caller fall back to the bare HTTP status.
+function exotelReason(raw) {
+  if (!raw) return '';
+  try {
+    const j = JSON.parse(raw);
+    const ex = j.RestException || (j.response && j.response.RestException);
+    const msg = (ex && (ex.Message || ex.message)) || j.Message || j.message;
+    if (msg) return String(msg).trim();
+  } catch (e) { /* not JSON — fall through to XML */ }
+  const m = String(raw).match(/<Message>([\s\S]*?)<\/Message>/i);
+  return m ? m[1].trim() : '';
+}
+
 // ── POST /leads/:id/call — Exotel click-to-call ───────────────────────────────
 router.post('/:id/call', async (req, res) => {
   try {
@@ -621,8 +637,23 @@ router.post('/:id/call', async (req, res) => {
     const body = new URLSearchParams({ From: agentFrom, To: '0'+cleanPhone, CallerId: callerId, Record: 'true', RecordingChannels: 'dual' });
     const auth = Buffer.from(`${key}:${token}`).toString('base64');
     const r = await fetch(url, { method:'POST', body, headers:{'Content-Type':'application/x-www-form-urlencoded','Authorization':`Basic ${auth}`} });
-    if (!r.ok) return res.status(400).json({ error: 'Exotel error: '+r.status });
-    await logActivity(l.id,'call','Call initiated to '+l.phone,req.user.id);
+    const rawBody = await r.text().catch(() => '');
+    if (!r.ok) {
+      // Exotel explains itself in the response body, which used to be thrown away —
+      // the telecaller just saw "Exotel error: 500" and the reason was unrecoverable
+      // (2026-09-04). The body is JSON on some endpoints and XML on others, so try
+      // both and fall back to the bare status when neither parses.
+      const reason = exotelReason(rawBody);
+      console.error('[Exotel] connect.json HTTP', r.status, 'CallerId', callerId, 'From', agentFrom, '->', rawBody.slice(0, 500));
+      await logActivity(l.id, 'call', 'Call failed — ' + (reason || 'Exotel HTTP ' + r.status), req.user.id);
+      return res.status(400).json({ error: reason ? 'Exotel: ' + reason : 'Exotel error: ' + r.status });
+    }
+    // Keep Exotel's call id so a failed call can be traced back to its record at
+    // /v1/Accounts/<sid>/Calls/<Sid>.json. The note must still start with
+    // "Call initiated" — the call-storm guard above matches on that prefix.
+    let callSid = '';
+    try { const j = JSON.parse(rawBody); callSid = (j.Call && j.Call.Sid) || ''; } catch (e) { /* not JSON — no Sid to keep */ }
+    await logActivity(l.id,'call','Call initiated to '+l.phone+(callSid ? ' ['+callSid+']' : ''),req.user.id);
     // NOTE (2026-08-24): last_contact is intentionally NOT set here. Dialing is
     // not contact — unanswered/switched-off calls were marking the lead as
     // contacted, which silently dropped it from the Follow-up Queue for 3 days

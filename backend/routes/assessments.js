@@ -87,6 +87,37 @@ async function studentOnRoster(userId, batchId) {
   return info.batchIds.includes(Number(batchId)) ? info : null;
 }
 
+// True unless the assessment is explicitly a draft. A missing or null `published`
+// counts as published on purpose: every assessment that existed before the column
+// was added is one students could already see, and a deploy must not make work
+// vanish from under a batch part-way through a course.
+function isPublished(assessment) {
+  return !assessment || assessment.published === undefined || assessment.published === null
+    ? true
+    : assessment.published === true || assessment.published === 1 || assessment.published === 't';
+}
+
+// Accepts what an <input type="time"> sends ('17:00', or '17:00:30' in some
+// browsers) and returns a stored 'HH:MM', or null for anything else. Returning null
+// rather than throwing means a blank time is simply "no time set", which is the
+// normal case for an assignment due "by Friday".
+function normalizeTime(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const m = String(v).trim().match(/^([01]?\d|2[0-3]):([0-5]\d)/);
+  return m ? String(m[1]).padStart(2, '0') + ':' + m[2] : null;
+}
+
+// The deadline as one comparable 'YYYY-MM-DD HH:MM' string, or null if no due date
+// was set. A due date with no time means the end of that day, so it is compared at
+// 23:59 — otherwise anything handed in during the afternoon of the due date would
+// be counted late.
+function dueMoment(assessment) {
+  if (!assessment || !assessment.due_date) return null;
+  const d = String(assessment.due_date).slice(0, 10);
+  const t = assessment.due_time ? String(assessment.due_time).slice(0, 5) : '23:59';
+  return d + ' ' + t;
+}
+
 // Who may DOWNLOAD an assessment's attachments. Deliberately stricter than the
 // list endpoints: a direct file link must not become a way for a student in one
 // batch to read another batch's question paper.
@@ -96,6 +127,10 @@ async function studentOnRoster(userId, batchId) {
 async function canSeeAssessment(user, assessment) {
   if (!assessment) return false;
   if (user.role === 'student') {
+    // A draft does not exist as far as a student is concerned. Checked here rather
+    // than only in the list query because this is also what guards the attachment
+    // download links, and an unpublished brief is often the question paper itself.
+    if (!isPublished(assessment)) return false;
     const stu = await studentOnRoster(user.id, assessment.batch_id);
     return !!stu;
   }
@@ -161,7 +196,7 @@ router.get('/', async (req, res) => {
       const scope = await trainerScope(req.user.id);
       q += ' AND a.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
     }
-    q += ' GROUP BY a.id, b.name ORDER BY a.due_date DESC';
+    q += ' GROUP BY a.id, b.name ORDER BY a.due_date DESC, a.due_time DESC';
     res.json(await db.prepare(q).all(...params));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -186,7 +221,11 @@ router.get('/my', async (req, res) => {
       FROM assessments a LEFT JOIN batches b ON a.batch_id=b.id
       LEFT JOIN submissions sub ON sub.assessment_id=a.id AND sub.student_id=?
       WHERE a.batch_id IN (` + inClause(info.batchIds) + `)
-      ORDER BY a.due_date DESC`).all(info.studentId);
+      -- Drafts are invisible: the trainer is still writing the brief or building the
+      -- paper. COALESCE keeps every pre-existing assessment visible (see the column's
+      -- migration note) rather than hiding rows written before the flag existed.
+      AND COALESCE(a.published, TRUE) = TRUE
+      ORDER BY a.due_date DESC, a.due_time DESC`).all(info.studentId);
     res.json(rows.map(withheldForStudent));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -204,7 +243,7 @@ function withheldForStudent(row) {
 
 router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
   try {
-    const { batch_id, title, type, due_date, total_marks, description } = req.body;
+    const { batch_id, title, type, due_date, due_time, total_marks, description } = req.body;
     if (!batch_id) return res.status(400).json({ error: 'A batch is required' });
     if (!title || !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
     // Same test PUT already makes, and matched to the CHECK constraint on
@@ -221,21 +260,14 @@ router.post('/', requireRole('admin', 'coordinator', 'trainer'), async (req, res
       if (!allowed) return res.status(403).json({ error: 'You can only create assessments for your own batches' });
     }
     const kind = type === 'quiz' ? 'quiz' : 'assignment';
-    const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status,description,created_by) VALUES (?,?,?,?,?,?,?,?)')
-      .run(batch_id, String(title).trim(), kind, due_date || null, total_marks || 100, 'open', description || null, req.user.id);
-    // Tell the batch the work exists. Until now the only way a student found out was
-    // by happening to open the Assessments tab, so work went unsubmitted by people
-    // who were never told. Fire-and-forget: a mail outage must not fail the create
-    // and leave the trainer unsure whether it saved.
-    const batch = await db.prepare('SELECT name FROM batches WHERE id=?').get(batch_id);
-    notify.notifyBatchAssignmentAssigned(batch_id, {
-      assessmentTitle: String(title).trim(),
-      batchName: batch ? batch.name : '',
-      dueDate: due_date || null,
-      totalMarks: total_marks || 100,
-      kind,   // so a quiz is not announced to students as a new assignment
-    });
-    res.status(201).json({ id: r.lastInsertRowid, message: 'Assessment created' });
+    // `published` is left to the column default (false), so this is a draft: nobody
+    // in the batch can see it and nobody is emailed until the trainer presses
+    // Publish. That is also why the batch notification that used to fire here has
+    // moved to PUT /:id/publish — announcing work students could not yet open told
+    // them about something that was still being written.
+    const r = await db.prepare('INSERT INTO assessments (batch_id,title,type,due_date,due_time,total_marks,status,description,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(batch_id, String(title).trim(), kind, due_date || null, normalizeTime(due_time), total_marks || 100, 'open', description || null, req.user.id);
+    res.status(201).json({ id: r.lastInsertRowid, published: false, message: 'Saved as a draft — press Publish when it is ready for students.' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -402,7 +434,7 @@ router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, r
     if (!a) return res.status(404).json({ error: 'Assessment not found' });
     if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot edit this assessment' });
 
-    const { title, type, due_date, total_marks, description, status } = req.body;
+    const { title, type, due_date, due_time, total_marks, description, status } = req.body;
     if (title !== undefined && !String(title).trim()) return res.status(400).json({ error: 'A title is required' });
     if (type !== undefined && !['assignment', 'quiz'].includes(type)) return res.status(400).json({ error: 'Type must be assignment or quiz' });
 
@@ -425,11 +457,12 @@ router.put('/:id', requireRole('admin', 'coordinator', 'trainer'), async (req, r
       }
     }
 
-    await db.prepare(`UPDATE assessments SET title=?, type=?, due_date=?, total_marks=?, description=?, status=? WHERE id=?`)
+    await db.prepare(`UPDATE assessments SET title=?, type=?, due_date=?, due_time=?, total_marks=?, description=?, status=? WHERE id=?`)
       .run(
         title === undefined ? a.title : String(title).trim(),
         type === undefined ? a.type : type,
         due_date === undefined ? a.due_date : (due_date || null),
+        due_time === undefined ? a.due_time : normalizeTime(due_time),
         nextMarks,
         description === undefined ? a.description : (description || null),
         status === undefined ? a.status : status,
@@ -483,7 +516,7 @@ router.post('/:id/copy', requireRole('admin', 'coordinator', 'trainer'), async (
     if (!src) return res.status(404).json({ error: 'Assessment not found' });
     if (!(await canEditAssessment(req.user, src))) return res.status(403).json({ error: 'You cannot copy this assessment' });
 
-    const { batch_id, due_date, title } = req.body;
+    const { batch_id, due_date, due_time, title } = req.body;
     if (!batch_id) return res.status(400).json({ error: 'Choose a batch to copy this assessment into' });
     if (Number(batch_id) === Number(src.batch_id)) {
       return res.status(400).json({ error: 'That is the batch this assessment is already in — choose a different one' });
@@ -501,12 +534,16 @@ router.post('/:id/copy', requireRole('admin', 'coordinator', 'trainer'), async (
 
     // The copy starts open with no submissions, whatever state the original is in —
     // copying a closed assessment is how a trainer reuses last term's paper.
+    // It also starts as a draft even when the original is published, because the new
+    // batch's copy usually needs a different due date and, for a quiz, a paper of its
+    // own — none of which the students should watch being assembled.
     const newTitle = (title && String(title).trim()) || src.title;
     const newDue = due_date === undefined ? src.due_date : (due_date || null);
+    const newDueTime = due_time === undefined ? src.due_time : normalizeTime(due_time);
     const ins = await db.prepare(
-      `INSERT INTO assessments (batch_id,title,type,due_date,total_marks,status,description,created_by)
-       VALUES (?,?,?,?,?,'open',?,?) RETURNING id`
-    ).get(batch_id, newTitle, src.type, newDue, src.total_marks, src.description, req.user.id);
+      `INSERT INTO assessments (batch_id,title,type,due_date,due_time,total_marks,status,description,created_by)
+       VALUES (?,?,?,?,?,?,'open',?,?) RETURNING id`
+    ).get(batch_id, newTitle, src.type, newDue, newDueTime, src.total_marks, src.description, req.user.id);
 
     // Attachments are best-effort: a copied assessment with no files is recoverable
     // (the trainer re-uploads), but failing the whole request after the row is in
@@ -526,16 +563,13 @@ router.post('/:id/copy', requireRole('admin', 'coordinator', 'trainer'), async (
       } catch (e) { skipped++; }
     }
 
-    notify.notifyBatchAssignmentAssigned(batch_id, {
-      assessmentTitle: newTitle,
-      batchName: target.name,
-      dueDate: newDue,
-      totalMarks: src.total_marks,
-    });
+    // No batch notification here any more — the copy is a draft, so there is nothing
+    // for its students to open yet. Publishing it is what tells them.
 
     res.status(201).json({
       id: ins.id,
-      message: `Copied to ${target.name}` + (copied ? ` with ${copied} file(s)` : ''),
+      published: false,
+      message: `Copied to ${target.name} as a draft` + (copied ? ` with ${copied} file(s)` : ''),
       files_copied: copied,
       files_skipped: skipped,
     });
@@ -673,7 +707,7 @@ router.get('/:id/questions', async (req, res) => {
     const answered = await quizAnswerCount(a.id);
     const marks = await quizMarksState(a.id);
     res.json({
-      assessment: { id: a.id, title: a.title, type: a.type, total_marks: a.total_marks, status: a.status, due_date: a.due_date },
+      assessment: { id: a.id, title: a.title, type: a.type, total_marks: a.total_marks, status: a.status, due_date: a.due_date, due_time: a.due_time },
       questions: await loadQuestions(a.id, canEdit),
       can_edit: canEdit,
       // The builder shows how much of the declared total is still to be given out,
@@ -791,6 +825,70 @@ router.put('/:id/release-results', requireRole('admin', 'coordinator', 'trainer'
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// PUT /assessments/:id/publish — make the work visible to the batch, or pull it back.
+//
+// This is the moment an assessment stops being the trainer's draft and becomes the
+// batch's work: it appears in every student's list, its attachments become
+// downloadable, and the "new work has been set" email goes out. Everything before
+// this point — writing the brief, uploading the paper, building and balancing the
+// quiz questions — now happens in private.
+router.put('/:id/publish', requireRole('admin', 'coordinator', 'trainer'), async (req, res) => {
+  try {
+    const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await canEditAssessment(req.user, a))) return res.status(403).json({ error: 'You cannot publish this assessment' });
+    const publish = req.body.published === undefined ? true : !!req.body.published;
+
+    if (publish) {
+      // Publishing is a promise to the batch that the work is there to be done, so a
+      // quiz that cannot actually be sat must not go out. Both of these are already
+      // refused at the moment a student presses Take Quiz; catching them here means
+      // the trainer hears about it instead of the students.
+      if (String(a.type || '').toLowerCase() === 'quiz') {
+        const st = await quizMarksState(a.id);
+        if (!st.count) return res.status(400).json({ error: 'This quiz has no questions yet, so there is nothing for students to sit. Add the questions first.' });
+        if (!st.balanced) {
+          return res.status(400).json({ error: `The questions add up to ${st.allocated} of ${st.total} marks. Finish giving out the marks before publishing.` });
+        }
+      }
+      if (!a.due_date) return res.status(400).json({ error: 'Set a due date before publishing, so students know when the work is expected.' });
+    } else if (!isPublished(a)) {
+      return res.json({ published: false, message: 'This is already a draft' });
+    }
+
+    // published_at records the FIRST time it went out and is never overwritten. That
+    // is what makes unpublishing to fix a typo safe: republishing does not email the
+    // batch a second time about work they were told about days ago.
+    const firstTime = publish && !a.published_at;
+    await db.prepare(
+      firstTime
+        ? "UPDATE assessments SET published=?, published_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?"
+        : 'UPDATE assessments SET published=? WHERE id=?'
+    ).run(publish, a.id);
+
+    if (firstTime) {
+      // Fire-and-forget, as at creation: a mail outage must not fail the publish and
+      // leave the trainer unsure whether the batch can see the work.
+      const batch = await db.prepare('SELECT name FROM batches WHERE id=?').get(a.batch_id);
+      notify.notifyBatchAssignmentAssigned(a.batch_id, {
+        assessmentTitle: a.title,
+        batchName: batch ? batch.name : '',
+        dueDate: dueMoment(a),
+        totalMarks: a.total_marks,
+        kind: String(a.type || '').toLowerCase() === 'quiz' ? 'quiz' : 'assignment',
+      });
+    }
+
+    res.json({
+      published: publish,
+      notified: firstTime,
+      message: publish
+        ? (firstTime ? 'Published — the batch can see it now and has been emailed.' : 'Published — the batch can see it again.')
+        : 'Unpublished — students can no longer see this. Work already handed in is untouched.',
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── Student submission ───────────────────────────────────────────────────────
 // Finds or creates this student's single row for the assessment. Created with
 // submitted_at NULL on purpose: the row may exist only to hold a progress marker
@@ -830,6 +928,10 @@ async function shapeSubmission(sub) {
 async function requireRosteredStudent(req, assessmentId) {
   const a = await db.prepare('SELECT * FROM assessments WHERE id=?').get(assessmentId);
   if (!a) return { error: { code: 404, message: 'Assessment not found' } };
+  // Answered as "not found" rather than "not published": a draft should not be
+  // discoverable by guessing ids, and a student who has never been shown the work
+  // has no reason to be told it is being prepared.
+  if (!isPublished(a)) return { error: { code: 404, message: 'Assessment not found' } };
   const info = await studentBatchIds(req.user.id);
   if (!info) return { error: { code: 403, message: 'Only students can submit work.' } };
   if (!info.batchIds.includes(Number(a.batch_id))) {
@@ -902,7 +1004,10 @@ router.post('/:id/submit', async (req, res) => {
     res.status(201).json({
       id: row.id,
       message: row.submitted_at ? 'Submission updated' : 'Submitted successfully',
-      late: !!(r.assessment.due_date && saved.submitted_at && saved.submitted_at.slice(0, 10) > r.assessment.due_date),
+      // Compared to the minute now that a deadline can carry a time. A due date with
+      // no time set is treated as the end of that day, so nothing that was on time
+      // before becomes late.
+      late: !!(dueMoment(r.assessment) && saved.submitted_at && saved.submitted_at.slice(0, 16) > dueMoment(r.assessment)),
       submission: await shapeSubmission(saved),
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1024,7 +1129,10 @@ router.get('/submissions/:id/answers', requireRole('admin', 'coordinator', 'trai
     const byQ = new Map(answers.map(x => [Number(x.question_id), x]));
     res.json({
       assessment: { id: a.id, title: a.title, total_marks: a.total_marks },
-      submission: { id: sub.id, score: sub.score, grade: sub.grade, submitted_at: sub.submitted_at },
+      // feedback comes back so that re-opening a paper that has already been marked
+      // shows what was written last time. Without it the box opens empty and saving
+      // again silently wipes the feedback the student was given.
+      submission: { id: sub.id, score: sub.score, grade: sub.grade, feedback: sub.feedback, submitted_at: sub.submitted_at },
       questions: questions.map(q => {
         const ans = byQ.get(Number(q.id));
         let selected = [];
@@ -1228,7 +1336,12 @@ router.put('/submissions/:id/grade', requireRole('admin', 'coordinator', 'traine
     await db.prepare("UPDATE submissions SET score=?, grade=?, feedback=?, graded_by=?, graded_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?").run(n, grade, feedback, req.user.id, req.params.id);
     score = n;
     const stuInfo = await db.prepare('SELECT u.name, u.email FROM students s JOIN users u ON s.user_id=u.id WHERE s.id=?').get(sub.student_id);
-    if (stuInfo && stuInfo.email) {
+    // A quiz whose results are still withheld must not have its score emailed out —
+    // the mail would carry the very number the release gate exists to hold back, and
+    // an early recipient could work out the answer key for everyone still to sit it.
+    // Assignments are unaffected: their marks are visible the moment they are given.
+    const withheldQuiz = String(assessment.type || '').toLowerCase() === 'quiz' && !assessment.results_released;
+    if (stuInfo && stuInfo.email && !withheldQuiz) {
       notify.notifyAssignmentGraded({ studentName: stuInfo.name, studentEmail: stuInfo.email, assessmentTitle: assessment.title, score, grade, feedback }).catch(() => {});
     }
     res.json({ message: 'Graded', grade });

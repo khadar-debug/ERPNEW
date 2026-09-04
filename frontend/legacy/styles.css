@@ -613,6 +613,9 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
 .nbmc-badge.b-sched { background: #f3f4f6; color: #6b7280; }
 .nbmc-badge.b-done { background: #dcfce7; color: #166534; }
 .nbmc-badge.b-frozen { background: #fef9c3; color: #854d0e; }
+/* Header chip flagging a module that more than one trainer has taught, so a handover
+   is visible without expanding the card. */
+.nbmc-badge.b-multi { background: #ede9fe; color: #5b21b6; }
 .nbmc-detail { padding: 0 13px 12px; display: none; }
 .nbmc-detail.open { display: block; }
 .nbmc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 9px; }
@@ -625,6 +628,22 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
 .nbmc-dates { font-size: 10px; color: var(--gray-500); padding: 5px 9px; background: var(--gray-50); border-radius: 5px; display: flex; gap: 12px; flex-wrap: wrap; }
 .nbmc-dates b { color: var(--gray-700); }
 .nbmc-freeze { padding: 6px 10px; background: #fef3c7; border: 1px solid #fde047; border-radius: 5px; font-size: 10px; color: #713f12; margin-bottom: 8px; line-height: 1.6; }
+/* "Taught by" — the read-only record of everyone who has actually taken a class on
+   this module, in handover order. Read from the session rows, so it still names the
+   trainer of a module whose assignment row was dropped. Deliberately not a control:
+   the editable Trainer field above stays single-valued because it decides who
+   inherits the module's UPCOMING classes. */
+.nbmc-taught { margin-bottom: 9px; padding: 6px 9px; background: var(--gray-50); border: 1px solid var(--gray-200); border-radius: 5px; }
+.nbmc-taught-lbl { display: block; font-size: 9px; text-transform: uppercase; letter-spacing: .5px; color: var(--gray-400); font-weight: 700; margin-bottom: 5px; }
+.nbmc-tb { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 3px 0; flex-wrap: wrap; }
+.nbmc-tb + .nbmc-tb { border-top: 1px dashed var(--gray-200); }
+.nbmc-tb-name { font-weight: 700; color: var(--gray-700); }
+.nbmc-tb-meta { color: var(--gray-500); font-size: 10px; }
+.nbmc-tb-dates { margin-left: auto; color: var(--gray-500); font-size: 10px; white-space: nowrap; }
+.nbmc-tb-cur { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; background: #dbeafe; color: #1d4ed8; padding: 1px 5px; border-radius: 20px; }
+/* Named on the classes but not the module's assigned trainer — a past or covering
+   trainer. Flagged rather than hidden: their classes are on record. */
+.nbmc-tb-past { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; background: #f3e8ff; color: #6b21a8; padding: 1px 5px; border-radius: 20px; }
 /* Per-module actions (remove / mark complete / cancel a day / edit hours). Only in
    the Edit Batch form, only inside an expanded card — the batch View window is
    read-only. Kept visually quiet so they read as tools, not as the primary path. */
@@ -638,3 +657,11 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
 .nbmc-act.success:hover { background: #f0fdf4; border-color: #86efac; }
 .nbmc-act.warn { color: #b45309; border-color: #fde68a; }
 .nbmc-act.warn:hover { background: #fffbeb; border-color: #fcd34d; }
+/* Reopen: putting a completed module back to active. Blue rather than green — it is
+   not a second kind of "done", it is a correction to one. */
+.nbmc-act.reopen { color: #1d4ed8; border-color: #bfdbfe; }
+.nbmc-act.reopen:hover { background: #eff6ff; border-color: #93c5fd; }
+/* A blocked action stays on the card, disabled, so its reason can be read on hover.
+   Hiding it is what made a completed module look permanently frozen. */
+.nbmc-act:disabled { opacity: .55; cursor: not-allowed; }
+.nbmc-act:disabled:hover { background: #fff; border-color: var(--gray-200); }
