@@ -382,6 +382,16 @@ async function checkTrainerConflictDB(db, trainerId, startDate, endDate, timeSlo
   return null;
 }
 
+// Date columns come back either as 'YYYY-MM-DD' text or as a pg Date depending on the
+// column's declared type, so normalise before any string comparison.
+function _ymd(v) {
+  if (!v) return null;
+  if (v instanceof Date) {
+    return v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0');
+  }
+  return String(v).slice(0, 10);
+}
+
 router.use(authenticate);
 
 function validate(req, res) {
@@ -421,8 +431,45 @@ router.get('/', async (req, res) => {
         FROM batches b LEFT JOIN courses c ON b.course_id=c.id LEFT JOIN trainers t ON b.trainer_id=t.id
         LEFT JOIN users u ON t.user_id=u.id LEFT JOIN centers ctr ON b.center_id=ctr.id${centerFilter} ORDER BY b.id`).all();
     }
+    // --- Timing column: the module running RIGHT NOW, not the batch-level window ---
+    // batches.time_slot is derived as earliest-start → latest-end across every module
+    // the batch has ever covered, finished ones included. So a batch whose first module
+    // ran 11:00-13:00 keeps advertising an 11:00 start long after that module closed,
+    // even though the only class still running starts at 12:00. Resolve the live slot
+    // here (one query for the whole list) and let the client fall back to b.time_slot
+    // when nothing is running.
+    const today = (await db.prepare("SELECT to_char(CURRENT_DATE,'YYYY-MM-DD') AS d").get()).d;
+    const activeModRows = await db.prepare(`SELECT bm.batch_id, bm.module_id, bm.start_date, bm.end_date,
+        sm.title AS module_title, sm.module_number, bmt.time_slot
+      FROM batch_modules bm
+      LEFT JOIN syllabus_modules sm ON sm.id = bm.module_id
+      LEFT JOIN batch_module_trainers bmt ON bmt.batch_id = bm.batch_id AND bmt.module_id = bm.module_id
+      WHERE bm.status = 'active'
+      ORDER BY bm.start_date NULLS LAST, sm.module_number, bm.module_id`).all();
+    const activeModsByBatch = {};
+    for (const m of activeModRows) (activeModsByBatch[m.batch_id] = activeModsByBatch[m.batch_id] || []).push(m);
+    // Parallel batches run several modules side by side in different slots, so this
+    // deliberately returns a list rather than picking one winner.
+    const pickCurrentModules = (mods) => {
+      if (!mods || !mods.length) return { modules: [], upcoming: false };
+      const running = mods.filter(m => {
+        const s = _ymd(m.start_date), e = _ymd(m.end_date);
+        return s && s <= today && (!e || e >= today);
+      });
+      if (running.length) return { modules: running, upcoming: false };
+      // Nothing running today (a gap between modules) — name what starts next, so the
+      // column still says something true instead of falling back to a stale window.
+      const future = mods.filter(m => { const s = _ymd(m.start_date); return s && s > today; });
+      if (future.length) {
+        const soonest = future.reduce((a, m) => (_ymd(m.start_date) < _ymd(a.start_date) ? m : a), future[0]);
+        return { modules: future.filter(m => _ymd(m.start_date) === _ymd(soonest.start_date)), upcoming: true };
+      }
+      return { modules: [], upcoming: false };
+    };
     const result = [];
     for (const b of rows) {
+      const cur = pickCurrentModules(activeModsByBatch[b.id]);
+      const curSlots = [...new Set(cur.modules.map(m => (m.time_slot || '').trim()).filter(Boolean))];
       const studentCount = (await db.prepare('SELECT COUNT(*) as cnt FROM students WHERE batch_id=?').get(b.id)).cnt;
       const sessionsDone = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).cnt;
       // Suspended rows are kept as records but are not live classes — counting them
@@ -433,7 +480,12 @@ router.get('/', async (req, res) => {
       // drifts from reality (a parallel batch generates rows for every module running
       // side by side), which pushed the bar past 100%.
       const completionPct = sessionsCount > 0 ? Math.round((sessionsDone / sessionsCount) * 100) : 0;
-      result.push({ ...b, student_count: studentCount, sessions_done: sessionsDone, sessions_count: sessionsCount, completion_pct: completionPct });
+      result.push({ ...b, student_count: studentCount, sessions_done: sessionsDone, sessions_count: sessionsCount, completion_pct: completionPct,
+        current_time_slot: curSlots.length ? curSlots.join(', ') : null,
+        current_module_names: cur.modules.map(m => m.module_title).filter(Boolean),
+        current_module_upcoming: cur.upcoming,
+        current_module_start: cur.modules.length ? _ymd(cur.modules[0].start_date) : null,
+        current_module_end: cur.modules.length ? _ymd(cur.modules[0].end_date) : null });
     }
     res.json(result);
   } catch (e) { res.status(500).json({ error: e.message }); }

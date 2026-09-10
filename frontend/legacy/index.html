@@ -10449,6 +10449,21 @@ function renderBatchRows(batches) {
       // Server-side enforced too (requirePerm / checkFieldEdits in routes/batches.js).
       const canEditB = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.manage_batches));
       const canDeleteB = currentUser && (currentUser.role === 'admin' || (currentUser.perms && currentUser.perms.delete_batches));
+      // Timing shows the module that is running today (current_time_slot, resolved
+      // server-side), not b.time_slot — that one spans every module the batch has ever
+      // had, so a finished 11:00-13:00 module keeps dragging the displayed start back to
+      // 11:00. Falls back to the batch window only when no module is live or upcoming.
+      const tSlot = b.current_time_slot || b.time_slot || '';
+      const tMods = b.current_module_names || [];
+      const tTitle = b.current_time_slot
+        ? (b.current_module_upcoming ? 'Starts ' : 'Currently running: ') + tMods.join(', ')
+            + (b.current_module_start ? ' (' + b.current_module_start + (b.current_module_end ? ' → ' + b.current_module_end : '') + ')' : '')
+        : (b.time_slot ? 'No module running today — showing the batch window' : '');
+      const timingCell = tSlot
+        ? '<span title="' + esc(tTitle) + '"' + (b.current_module_upcoming ? ' style="color:var(--gray-500)"' : '') + '>'
+            + esc(tSlot.replace('-', ' – ')) + '</span>'
+            + (tMods.length ? '<div style="font-size:10px;color:var(--gray-400);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px" title="' + esc(tTitle) + '">' + (b.current_module_upcoming ? 'next: ' : '') + esc(tMods.join(', ')) + '</div>' : '')
+        : '<span style="color:var(--gray-300)">—</span>';
       let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button>';
       if (canEditB) {
         sb += ' <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
@@ -10465,7 +10480,7 @@ function renderBatchRows(batches) {
           sb += ' <button class="btn btn-outline btn-sm" style="font-size:11px" onclick="changeBatchStatus('+b.id+',\'active\')">&#8635; Reactivate</button>';
         }
       }
-      return '<tr><td style="width:36px"><input type="checkbox" class="batch-row-cb" value="'+b.id+'" onchange="onBatchCheck()" style="cursor:pointer;width:15px;height:15px"></td><td><strong>' + b.name + '</strong></td><td>' + (b.course_name||'--') + '</td><td>' + (b.center_name||'--') + '</td><td><span class="badge ' + mC + '">' + mL + '</span></td><td>' + (b.start_date||'--') + '</td><td>' + (b.end_date||'--') + '</td><td>' + (b.time_slot ? b.time_slot.replace('-',' – ') : '<span style="color:var(--gray-300)">—</span>') + '</td><td>' + (b.trainer_name||'--') + '</td><td>' + (b.student_count||0) + '</td><td>' + (b.sessions_done||0) + '/' + sessTotal + '</td><td><div style="display:flex;align-items:center;gap:6px"><div class="progress-bar" style="width:60px"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div>' + pct + '%</div></td><td>' + statusBadge(b.status) + '</td><td style="white-space:nowrap">' + sb + '</td></tr>';
+      return '<tr><td style="width:36px"><input type="checkbox" class="batch-row-cb" value="'+b.id+'" onchange="onBatchCheck()" style="cursor:pointer;width:15px;height:15px"></td><td><strong>' + b.name + '</strong></td><td>' + (b.course_name||'--') + '</td><td>' + (b.center_name||'--') + '</td><td><span class="badge ' + mC + '">' + mL + '</span></td><td>' + (b.start_date||'--') + '</td><td>' + (b.end_date||'--') + '</td><td>' + timingCell + '</td><td>' + (b.trainer_name||'--') + '</td><td>' + (b.student_count||0) + '</td><td>' + (b.sessions_done||0) + '/' + sessTotal + '</td><td><div style="display:flex;align-items:center;gap:6px"><div class="progress-bar" style="width:60px"><div class="progress-fill ' + progressClass(pct) + '" style="width:' + pct + '%"></div></div>' + pct + '%</div></td><td>' + statusBadge(b.status) + '</td><td style="white-space:nowrap">' + sb + '</td></tr>';
     }).join('') || '<tr><td colspan="14" style="text-align:center;color:var(--gray-400);padding:20px">No batches found</td></tr>';
 }
 
