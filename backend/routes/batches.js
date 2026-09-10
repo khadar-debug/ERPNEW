@@ -357,15 +357,31 @@ async function sessionsForModules(moduleIds, hoursPerDay) {
 
 // All (period, slot) engagements for a trainer: batches where they are the default
 // trainer, plus per-module assignments (which may carry their own daily slot).
+//
+// A module-level assignment only counts while the module is still being taught, and
+// only for the dates that module actually runs. Both of those used to be ignored,
+// which held a trainer's slot long after they had stopped teaching it: Prashanthi S
+// finished AF-2026-007 Phase 4 on 2026-09-10 and the system still refused to give
+// her 16:00-18:00 until the batch's own end date on 2026-09-17. The trainers page
+// already excluded finished work (via session status), so the two screens disagreed.
 async function getTrainerEngagements(db, trainerId, excludeBatchId) {
   const ex = excludeBatchId || -1;
   const asDefault = await db.prepare(
     `SELECT id, name, start_date, end_date, time_slot FROM batches
-     WHERE trainer_id=? AND status!='cancelled' AND id!=?`).all(trainerId, ex);
+     WHERE trainer_id=? AND status<>'cancelled' AND id<>?`).all(trainerId, ex);
+  // COALESCE on the dates: a module that has not been scheduled yet has no window of
+  // its own, and it is still a live commitment, so it keeps blocking the whole batch
+  // period rather than silently freeing the trainer.
   const asModule = await db.prepare(
-    `SELECT b.id, b.name, b.start_date, b.end_date, COALESCE(bmt.time_slot, b.time_slot) AS time_slot
-     FROM batch_module_trainers bmt JOIN batches b ON b.id=bmt.batch_id
-     WHERE bmt.trainer_id=? AND b.status!='cancelled' AND b.id!=?`).all(trainerId, ex);
+    `SELECT b.id, b.name,
+       COALESCE(bm.start_date, b.start_date) AS start_date,
+       COALESCE(bm.end_date, b.end_date) AS end_date,
+       COALESCE(bmt.time_slot, b.time_slot) AS time_slot
+     FROM batch_module_trainers bmt
+     JOIN batches b ON b.id=bmt.batch_id
+     LEFT JOIN batch_modules bm ON bm.batch_id=bmt.batch_id AND bm.module_id=bmt.module_id
+     WHERE bmt.trainer_id=? AND b.status<>'cancelled' AND b.id<>?
+       AND (bm.status IS NULL OR bm.status<>'completed')`).all(trainerId, ex);
   return [...asDefault, ...asModule];
 }
 
@@ -436,39 +452,43 @@ router.get('/', async (req, res) => {
     // the batch has ever covered, finished ones included. So a batch whose first module
     // ran 11:00-13:00 keeps advertising an 11:00 start long after that module closed,
     // even though the only class still running starts at 12:00. Resolve the live slot
-    // here (one query for the whole list) and let the client fall back to b.time_slot
-    // when nothing is running.
+    // here (one query for the whole list). When nothing is running the column shows a
+    // dash rather than b.time_slot: re-displaying the stale window is what made
+    // AF-2026-006 advertise 10:00-14:00 after all four of its modules had finished.
     const today = (await db.prepare("SELECT to_char(CURRENT_DATE,'YYYY-MM-DD') AS d").get()).d;
-    const activeModRows = await db.prepare(`SELECT bm.batch_id, bm.module_id, bm.start_date, bm.end_date,
+    const allModRows = await db.prepare(`SELECT bm.batch_id, bm.module_id, bm.status, bm.start_date, bm.end_date,
         sm.title AS module_title, sm.module_number, bmt.time_slot
       FROM batch_modules bm
       LEFT JOIN syllabus_modules sm ON sm.id = bm.module_id
       LEFT JOIN batch_module_trainers bmt ON bmt.batch_id = bm.batch_id AND bmt.module_id = bm.module_id
-      WHERE bm.status = 'active'
       ORDER BY bm.start_date NULLS LAST, sm.module_number, bm.module_id`).all();
-    const activeModsByBatch = {};
-    for (const m of activeModRows) (activeModsByBatch[m.batch_id] = activeModsByBatch[m.batch_id] || []).push(m);
+    const modsByBatch = {};
+    for (const m of allModRows) (modsByBatch[m.batch_id] = modsByBatch[m.batch_id] || []).push(m);
     // Parallel batches run several modules side by side in different slots, so this
-    // deliberately returns a list rather than picking one winner.
-    const pickCurrentModules = (mods) => {
-      if (!mods || !mods.length) return { modules: [], upcoming: false };
+    // deliberately returns a list rather than picking one winner. `state` tells the
+    // client why the list is empty, so a dash can explain itself on hover.
+    const pickCurrentModules = (all) => {
+      if (!all || !all.length) return { modules: [], upcoming: false, state: 'no_modules' };
+      const mods = all.filter(m => m.status !== 'completed');
+      if (!mods.length) return { modules: [], upcoming: false, state: 'all_complete' };
       const running = mods.filter(m => {
         const s = _ymd(m.start_date), e = _ymd(m.end_date);
         return s && s <= today && (!e || e >= today);
       });
-      if (running.length) return { modules: running, upcoming: false };
+      if (running.length) return { modules: running, upcoming: false, state: 'running' };
       // Nothing running today (a gap between modules) — name what starts next, so the
       // column still says something true instead of falling back to a stale window.
       const future = mods.filter(m => { const s = _ymd(m.start_date); return s && s > today; });
       if (future.length) {
         const soonest = future.reduce((a, m) => (_ymd(m.start_date) < _ymd(a.start_date) ? m : a), future[0]);
-        return { modules: future.filter(m => _ymd(m.start_date) === _ymd(soonest.start_date)), upcoming: true };
+        return { modules: future.filter(m => _ymd(m.start_date) === _ymd(soonest.start_date)), upcoming: true, state: 'upcoming' };
       }
-      return { modules: [], upcoming: false };
+      // Live modules exist but none is dated — nothing truthful to show.
+      return { modules: [], upcoming: false, state: 'unscheduled' };
     };
     const result = [];
     for (const b of rows) {
-      const cur = pickCurrentModules(activeModsByBatch[b.id]);
+      const cur = pickCurrentModules(modsByBatch[b.id]);
       const curSlots = [...new Set(cur.modules.map(m => (m.time_slot || '').trim()).filter(Boolean))];
       const studentCount = (await db.prepare('SELECT COUNT(*) as cnt FROM students WHERE batch_id=?').get(b.id)).cnt;
       const sessionsDone = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).cnt;
@@ -484,6 +504,7 @@ router.get('/', async (req, res) => {
         current_time_slot: curSlots.length ? curSlots.join(', ') : null,
         current_module_names: cur.modules.map(m => m.module_title).filter(Boolean),
         current_module_upcoming: cur.upcoming,
+        current_module_state: cur.state,
         current_module_start: cur.modules.length ? _ymd(cur.modules[0].start_date) : null,
         current_module_end: cur.modules.length ? _ymd(cur.modules[0].end_date) : null });
     }
@@ -697,11 +718,22 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
     // A slot that only partly overlaps an existing one can neither run beside it nor
     // queue cleanly behind it. An identical slot is fine — the module simply takes its
     // turn on days the other is not running.
-    const existingSlots = await db.prepare('SELECT module_id, time_slot FROM batch_module_trainers WHERE batch_id=?').all(batchId);
+    //
+    // Only modules still being taught hold a slot. A completed one has given its slot
+    // back, and counting it blocked the replacement that is meant to take it over:
+    // AF-2026-006 refused Phase 2 at 12:00-16:00 because Phase 5 had "used" 12:00-14:00
+    // until it was completed earlier the same day. The message names the module too,
+    // since "another module in this batch" sent people hunting for a live clash that
+    // was not there.
+    const existingSlots = await db.prepare(`SELECT bmt.module_id, bmt.time_slot, sm.title
+      FROM batch_module_trainers bmt
+      LEFT JOIN batch_modules bm ON bm.batch_id=bmt.batch_id AND bm.module_id=bmt.module_id
+      LEFT JOIN syllabus_modules sm ON sm.id=bmt.module_id
+      WHERE bmt.batch_id=? AND (bm.status IS NULL OR bm.status<>'completed')`).all(batchId);
     if (timeSlot) {
       for (const r of existingSlots) {
         if (r.time_slot && r.time_slot !== timeSlot && slotsOverlap(r.time_slot, timeSlot)) {
-          return res.status(400).json({ error: `Slot ${timeSlot} partly overlaps ${r.time_slot}, which another module in this batch already uses. Use the same slot to take turns, or one that does not clash.` });
+          return res.status(400).json({ error: `Slot ${timeSlot} partly overlaps ${r.time_slot}, still in use by "${r.title || 'another module'}" in this batch. Use the same slot to take turns, or one that does not clash.` });
         }
       }
     }
@@ -909,7 +941,7 @@ router.post('/:id/modules/:moduleId/complete', requirePerm('manage_batches'), as
   try {
     const batchId = parseInt(req.params.id);
     const moduleId = parseInt(req.params.moduleId);
-    const batch = await db.prepare('SELECT id, name, end_date FROM batches WHERE id=?').get(batchId);
+    const batch = await db.prepare('SELECT id, name, end_date, status FROM batches WHERE id=?').get(batchId);
     if (!batch) return res.status(404).json({ error: 'Batch not found' });
     const bm = await db.prepare('SELECT * FROM batch_modules WHERE batch_id=? AND module_id=?').get(batchId, moduleId);
     // Whole-course batches store no batch_modules rows; writing one here would silently
@@ -955,10 +987,15 @@ router.post('/:id/modules/:moduleId/complete', requirePerm('manage_batches'), as
       notify.notifyBatchWide(batchId, notify.notifyModuleCompleted, { batchName: batch.name, moduleTitle: mod.title }).catch(() => {});
     }
 
+    // If that was the last one, say so. The client offers to close the batch; nothing
+    // here closes it, because a batch going Completed is the admin's call to make.
+    const stillOpen = (await db.prepare("SELECT COUNT(*) AS c FROM batch_modules WHERE batch_id=? AND status<>'completed'").get(batchId)).c;
+
     res.json({
       message: `"${mod ? mod.title : 'Module'}" marked complete — ${cancelled} remaining class${cancelled !== 1 ? 'es' : ''} cancelled.`
         + (freedSlot ? ` Slot ${freedSlot} is now free.` : ''),
-      sessions_cancelled: cancelled, batch_end_date: newEnd || batch.end_date, freed_slot: freedSlot
+      sessions_cancelled: cancelled, batch_end_date: newEnd || batch.end_date, freed_slot: freedSlot,
+      all_modules_complete: stillOpen === 0, batch_status: batch.status
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -1090,6 +1127,28 @@ router.post('/:id/modules/:moduleId/reopen', requirePerm('manage_batches'), asyn
       trainer_missing: trainerMissing,
       was_completed_on: bm.actual_end_date || null,
     });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /:id/complete — close out the whole batch.
+//
+// Offered, never applied automatically, when the last module is marked complete.
+// Without it a finished batch sits at Active forever: AF-2026-006 was 42/42 with all
+// four of its modules done and still listed as running. Closing is a deliberate click,
+// the same rule module completion follows. Deliberately not routed through PUT /:id,
+// which recomputes end_date from the session count and would undo the shrink that
+// module completion just applied.
+router.post('/:id/complete', requirePerm('manage_batches'), async (req, res) => {
+  try {
+    const batchId = parseInt(req.params.id);
+    const batch = await db.prepare('SELECT id, name, status FROM batches WHERE id=?').get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    if (batch.status === 'completed') return res.status(400).json({ error: 'This batch is already marked complete.' });
+    if (batch.status === 'cancelled') return res.status(400).json({ error: 'This batch is cancelled, so it cannot be marked complete.' });
+    const open = (await db.prepare("SELECT COUNT(*) AS c FROM batch_modules WHERE batch_id=? AND status<>'completed'").get(batchId)).c;
+    if (open > 0) return res.status(400).json({ error: `${open} module${open !== 1 ? 's are' : ' is'} still active — complete them before closing the batch.` });
+    await db.prepare("UPDATE batches SET status='completed' WHERE id=?").run(batchId);
+    res.json({ message: `"${batch.name}" marked complete.`, status: 'completed' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

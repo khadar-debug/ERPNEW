@@ -10452,18 +10452,23 @@ function renderBatchRows(batches) {
       // Timing shows the module that is running today (current_time_slot, resolved
       // server-side), not b.time_slot — that one spans every module the batch has ever
       // had, so a finished 11:00-13:00 module keeps dragging the displayed start back to
-      // 11:00. Falls back to the batch window only when no module is live or upcoming.
-      const tSlot = b.current_time_slot || b.time_slot || '';
+      // 11:00. When nothing is running the cell shows a dash and explains itself on
+      // hover: falling back to b.time_slot re-displayed a window nobody was teaching.
+      const tSlot = b.current_time_slot || '';
       const tMods = b.current_module_names || [];
-      const tTitle = b.current_time_slot
+      const tWhy = { all_complete: 'All modules are complete — nothing is running',
+                     no_modules: 'No modules scheduled for this batch',
+                     unscheduled: 'Modules are assigned but not yet scheduled' }[b.current_module_state]
+                   || 'No module running today';
+      const tTitle = tSlot
         ? (b.current_module_upcoming ? 'Starts ' : 'Currently running: ') + tMods.join(', ')
             + (b.current_module_start ? ' (' + b.current_module_start + (b.current_module_end ? ' → ' + b.current_module_end : '') + ')' : '')
-        : (b.time_slot ? 'No module running today — showing the batch window' : '');
+        : tWhy + (b.time_slot ? ' (batch window was ' + b.time_slot + ')' : '');
       const timingCell = tSlot
         ? '<span title="' + esc(tTitle) + '"' + (b.current_module_upcoming ? ' style="color:var(--gray-500)"' : '') + '>'
             + esc(tSlot.replace('-', ' – ')) + '</span>'
             + (tMods.length ? '<div style="font-size:10px;color:var(--gray-400);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px" title="' + esc(tTitle) + '">' + (b.current_module_upcoming ? 'next: ' : '') + esc(tMods.join(', ')) + '</div>' : '')
-        : '<span style="color:var(--gray-300)">—</span>';
+        : '<span style="color:var(--gray-300)" title="' + esc(tTitle) + '">—</span>';
       let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button>';
       if (canEditB) {
         sb += ' <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
@@ -12910,6 +12915,21 @@ async function completeBatchModule(ev, moduleId) {
       toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — '
         + (inForm ? 'use + Add Module below to schedule the next module into it.'
                   : 'use Edit Batch → + Add Module to schedule the next module into it.'), 'info');
+    }
+    // That was the last module. Offer to close the batch rather than doing it — a
+    // batch left at Active with every module finished is easy to miss (AF-2026-006 sat
+    // at 42/42 for days), but closing it is still the admin's decision, not a
+    // side-effect of ticking off a module.
+    if (r.all_modules_complete && r.batch_status === 'active') {
+      if (await uiConfirm('Every module in this batch is now complete. Mark the batch itself as Completed? It stops appearing as a running batch. You can set it back to Active from Edit Batch.',
+        { title: 'All modules complete', okText: 'Mark Batch Complete' })) {
+        try {
+          const br = await api('POST', '/batches/' + batchId + '/complete');
+          toast(br.message || 'Batch marked complete', 'success');
+          const stillInForm = await nbRefreshBatchAfterModuleAction(batchId);
+          if (!stillInForm) await openBatchModalAPI(batchId);
+        } catch (e2) { toast('Error: ' + e2.message, 'error'); }
+      }
     }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
