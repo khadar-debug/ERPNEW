@@ -18357,6 +18357,64 @@ function identityFormatError(email, phone, opts) {
 // A failed lookup returns true. This check is a convenience that catches mistakes early;
 // the guards that cannot be clicked past are the UNIQUE index on users.email and the 409
 // on duplicate courses. A network blip must not make admissions unsaveable.
+// Warn when the ticked batches would have the student in two classes at once.
+//
+// Sitting in several batches is allowed and normal, so this asks rather than refuses:
+// a student attending part of a session, or a batch that is about to be re-dated, is
+// something the ERP still has to be able to record. Returns true to carry on saving.
+//
+// The server does the comparing (GET /students/batch-clashes) because it needs the
+// session timetable, which the form never loads. It looks only at non-completed
+// batches, only at today onward, and only at genuine overlaps — back-to-back slots
+// like 10:00-12:00 then 12:00-14:00 are how the centre already schedules and are not
+// worth a prompt.
+//
+// A failed lookup returns true, exactly as confirmIdentityClash does. Nothing here is
+// a rule the save must obey; it is a heads-up, and a network blip must not make a
+// student unsaveable.
+async function confirmBatchTimeClash(batchIds) {
+  const ids = (batchIds || []).map(Number).filter(Boolean);
+  if (ids.length < 2) return true;
+  let found;
+  try {
+    found = await api('GET', '/students/batch-clashes?batch_ids=' + ids.join(','));
+  } catch (err) {
+    return true;
+  }
+  const clashes = (found && found.clashes) || [];
+  if (!clashes.length) return true;
+  // '2026-09-11' -> '11 Sep 2026'. Matches how dates are written everywhere else in
+  // the app, and avoids the ISO form, which reads as a code rather than a date.
+  const d = s => { const t = new Date(s); return isNaN(t) ? s
+    : t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  // 90 -> '1 hour 30 minutes'. "They overlap" is not actionable on its own; how MUCH
+  // they overlap is what tells the reader whether this is a clerical slip or a real
+  // impossibility.
+  const dur = m => {
+    const h = Math.floor(m / 60), mm = m % 60;
+    const hp = h ? h + (h === 1 ? ' hour' : ' hours') : '';
+    const mp = mm ? mm + (mm === 1 ? ' minute' : ' minutes') : '';
+    return (hp && mp) ? hp + ' ' + mp : (hp || mp || 'less than a minute');
+  };
+  const block = c =>
+    c.a_name + ' runs ' + c.a_time + '\n'
+    + c.b_name + ' runs ' + c.b_time + '\n'
+    + 'Both run between ' + c.overlap_start + ' and ' + c.overlap_end
+    + ' — ' + dur(c.overlap_minutes) + ' — on '
+    + c.dates + (c.dates === 1 ? ' class day, ' : ' class days, ')
+    + (c.dates === 1 ? d(c.first_date) : d(c.first_date) + ' to ' + d(c.last_date)) + '.'
+    + (c.times_vary ? '\n(Times differ on some days; the longest overlap is shown.)' : '');
+  return await uiConfirm(
+    'This student would be in two classes at the same time.\n\n'
+    + clashes.map(block).join('\n\n')
+    + '\n\nA student can only attend one of them. They will be marked absent in the '
+    + 'other, which lowers that batch\u2019s attendance and can count against their '
+    + 'certificate.\n\n'
+    + 'Untick one of the batches to fix this, or choose Save anyway if the student is '
+    + 'only attending part of one.',
+    { title: 'Batch timings overlap', okText: 'Save anyway', danger: true });
+}
+
 async function confirmIdentityClash(email, phone, opts) {
   const o = opts || {};
   let found;
@@ -21222,6 +21280,10 @@ async function saveStudentAPI() {
   const stuFmtErr = identityFormatError(email, phone, { emailRequired: !editId });
   if (stuFmtErr) { toast(stuFmtErr, 'error'); return; }
   if (!await confirmIdentityClash(email, phone, { excludeStudentId: editId || null })) return;
+  // Asked after identity, before anything is written. Sitting in two batches at the same
+  // hour is allowed but usually a mistake, so it is worth one question — and worth
+  // asking while the form is still open and the ticks are still easy to change.
+  if (!await confirmBatchTimeClash(batch_ids)) return;
   // Guardian name + email are mandatory when creating a new student. Credentials
   // are emailed to the guardian, so a valid guardian email is required.
   if(!editId) {
