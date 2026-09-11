@@ -16691,6 +16691,32 @@ async function setQuizResultsReleased(assessmentId, release) {
   } catch (e) { toast(e.message || 'Could not change the results setting', 'error'); }
 }
 
+// The <option> list shared by BOTH batch dropdowns on Assessments — Create/Edit and
+// Copy. Every batch the caller can see is offered, closed and not-yet-started ones
+// included.
+//
+// Assessment work outlives a batch's "active" window: a backlog is set after the
+// course ends, a missed assignment is re-issued, a quiz is re-run for students who
+// were absent, and last term's paper gets copied into this term's batch. Filtering to
+// status==='active' meant reopening the batch first — a far bigger act than setting
+// one assignment. Nothing about a batch changes by appearing in this list.
+//
+// The status is spelled out on the option and non-active batches sort to the bottom,
+// so choosing a closed batch is deliberate rather than a slip. `skipId` drops exactly
+// one batch: the copy source, which the server rejects copying onto itself, so
+// offering it could only produce an error.
+function assessmentBatchOptions(batches, skipId) {
+  const rank = b => (b.status === 'active' ? 0 : (b.status === 'completed' ? 2 : 1));
+  return (batches || [])
+    .filter(b => skipId == null || Number(b.id) !== Number(skipId))
+    .sort((a, b) => rank(a) - rank(b))
+    .map(b => {
+      const st = String(b.status || '').trim();
+      const label = (b.name || ('Batch ' + b.id)) + ((st && st !== 'active') ? ' (' + st + ')' : '');
+      return '<option value="' + b.id + '">' + esc(label) + '</option>';
+    }).join('');
+}
+
 // ── Copy an assessment into another batch ────────────────────────────────────
 let _cpSourceId = null;
 
@@ -16709,12 +16735,10 @@ async function openCopyAssignment(id) {
   openModal('modal-copy-assignment');
   try {
     const batches = await api('GET', '/batches');
-    // Active batches only, matching the create form — copying into a finished batch
-    // sets work nobody will do. The source batch is left out because the server
-    // rejects copying onto itself, so offering it would only produce an error.
-    sel.innerHTML = '<option value="">-- Select Batch --</option>' + (batches || [])
-      .filter(b => b.status === 'active' && (!a || Number(b.id) !== Number(a.batch_id)))
-      .map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+    // Every batch, matching the create form — reusing an old paper in a finished
+    // batch is a real thing trainers do. Only the source batch is held back.
+    sel.innerHTML = '<option value="">-- Select Batch --</option>'
+      + assessmentBatchOptions(batches, a ? a.batch_id : null);
   } catch (e) {
     sel.innerHTML = '<option value="">Could not load batches</option>';
     toast(e.message || 'Could not load batches', 'error');
@@ -16787,12 +16811,10 @@ async function caLoadBatches(includeId) {
   if (!bSel) return;
   try {
     const batches = await api('GET', '/batches');
-    // An assignment can outlive its batch's "active" window, so when editing, the
-    // assessment's own batch is kept in the list even if it is no longer active —
-    // otherwise the dropdown would silently show the wrong batch.
-    const usable = batches.filter(b => b.status === 'active' || Number(b.id) === Number(includeId));
-    bSel.innerHTML = '<option value="">-- Select Batch --</option>' +
-      usable.map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+    // Every batch the caller can see — see assessmentBatchOptions for why closed ones
+    // belong here. `includeId` is now redundant (nothing is filtered out) but is still
+    // accepted so the edit path can keep passing the assessment's own batch.
+    bSel.innerHTML = '<option value="">-- Select Batch --</option>' + assessmentBatchOptions(batches, null);
   } catch (e) {}
 }
 
@@ -20610,6 +20632,12 @@ function updateStudentCourseLabel() {
 // also a checkbox dropdown. This set holds the currently-ticked batch ids (strings).
 let _stuSelectedBatchIds = new Set();
 
+// On EDIT, the batch that was already this record's primary (students.batch_id).
+// Saving keeps it as the primary whenever it is still ticked, so re-saving a
+// multi-batch student can't promote a different batch — a swap the backend reads
+// as a transfer and would close the old enrolment out. null on Add.
+let _stuEditPrimaryBatchId = null;
+
 // Batches belonging to ANY of the selected courses (and the centre when set),
 // rendered as a checkbox menu showing each batch's timing. `keepValue` seeds the
 // selection: a single id (edit), an array of ids, or '' to clear.
@@ -20990,6 +21018,9 @@ async function openStudentFormAPI(editId) {
   const _payRef = document.getElementById('as-pay-ref'); if(_payRef) _payRef.value = '';
   const _payAmt = document.getElementById('as-pay-amount'); if(_payAmt) _payAmt.value = '';
   const _payDate = document.getElementById('as-pay-date'); if(_payDate) _payDate.value = new Date().toISOString().slice(0,10);
+  // Cleared before either branch: the modal is reused, so a failed GET on Edit would
+  // otherwise leave the PREVIOUS student's primary batch sitting here.
+  _stuEditPrimaryBatchId = null;
   if(editId) {
     try {
       const s = await api('GET', '/students/' + editId);
@@ -21006,7 +21037,13 @@ async function openStudentFormAPI(editId) {
       // course adds it; the backend also skips anything already enrolled.
       _stuEnrolledNames = _liveCourseNames(s);
       renderStudentCourses('');
-      populateStudentBatches(s.batch_id || '');
+      // Tick every batch the student is actually enrolled in, not just the one in
+      // students.batch_id — the extras were saved but never shown, so re-opening Edit
+      // made them look lost. _stuEditPrimaryBatchId remembers which one is primary so
+      // saving can't hand that title to a different batch (see saveStudentAPI).
+      _stuEditPrimaryBatchId = Number(s.batch_id) || null;
+      const _stuBatchTicks = _stuBatchIds(s);
+      populateStudentBatches(_stuBatchTicks.length ? _stuBatchTicks : '');
       const fpSel = document.getElementById('as-fee-plan');
       if(fpSel) fpSel.value = s.fee_plan || '';
       // The modal is reused, so a schedule typed into Add Student earlier in this page
@@ -21150,9 +21187,18 @@ async function saveStudentAPI() {
   const total_fee = parseFloat(document.getElementById('as-fee')?.value||'0')||null;
   const admission_date = document.getElementById('as-admission-date')?.value||new Date().toISOString().slice(0,10);
   // A student can be enrolled in multiple batches. batch_ids is the full ticked
-  // list; batch_id keeps the first one as the primary (back-compat).
+  // list; batch_id keeps ONE of them as the primary (back-compat).
+  //
+  // Which one matters. The backend treats a changed primary as a transfer and closes
+  // the previous enrolment out as 'transferred'. Now that Edit pre-ticks every batch,
+  // falling back to batch_ids[0] would make that decision on checkbox order — so
+  // simply re-saving a two-batch student could demote the real primary and mark it
+  // transferred. Keep the existing primary whenever it is still ticked; first-ticked
+  // remains the rule on Add and whenever the primary has genuinely been unticked.
   const batch_ids = getSelectedStudentBatchIds();
-  const batch_id = batch_ids.length ? batch_ids[0] : null;
+  const batch_id = batch_ids.length
+    ? (batch_ids.indexOf(Number(_stuEditPrimaryBatchId)) >= 0 ? Number(_stuEditPrimaryBatchId) : batch_ids[0])
+    : null;
   const center_id = parseInt(document.getElementById('as-center')?.value||'0')||null;
   const fee_plan = document.getElementById('as-fee-plan')?.value||'';
   // Multiple courses can be selected. Build an itemised list for the invoice and a
@@ -21852,9 +21898,32 @@ function _wireSendRow(studentId, s) {
   wireDoc('rcpt', function(v) { return { installment_id: Number(v) }; }, 'Receipt');
 }
 
+// Every batch this record is CURRENTLY enrolled in, primary first. GET /students/:id
+// returns enrolled_batches (primary + active enrolments); the students LIST endpoint
+// still carries only batch_name, so fall back to it and the display is byte-for-byte
+// what it was before. Never returns a batch the old single-batch line didn't show.
+function _stuBatchNames(s) {
+  const list = (s && Array.isArray(s.enrolled_batches)) ? s.enrolled_batches : [];
+  const names = list.map(e => e && e.batch_name).filter(Boolean);
+  if (!names.length && s && s.batch_name) names.push(s.batch_name);
+  return names;
+}
+
+// The batch ids behind the same list — what the Edit form ticks.
+function _stuBatchIds(s) {
+  const list = (s && Array.isArray(s.enrolled_batches)) ? s.enrolled_batches : [];
+  const ids = list.map(e => Number(e && e.batch_id) || 0).filter(Boolean);
+  if (!ids.length && s && s.batch_id) ids.push(Number(s.batch_id));
+  return ids;
+}
+
 function _renderStudentCourseSection(s, opts) {
   opts = opts || {};
   const pct = s.attendance_pct || 0;
+  // A student can hold more than one batch (one per course they took on). Both the
+  // header chip and the Batch line below list all of them instead of just the one
+  // that happens to sit in students.batch_id.
+  const _bNames = _stuBatchNames(s);
   const attClick = "openAttendanceBreakdown(" + s.id + "," + (s.batch_id||0) + ",'" + (s.name||'').replace(/'/g,"\\'") + "','" + (s.batch_name||'').replace(/'/g,"\\'") + "');return false";
   // Collapse each cancel-and-reissue CHAIN to a single logical installment for this
   // summary view. A correction creates a new row linked to the one it replaces via
@@ -22170,7 +22239,9 @@ function _renderStudentCourseSection(s, opts) {
           // from a skip-invoice admission — name them rather than saying "Course".
           +(s.enrolled_course||s.course_name||_pendList.map(p=>esc(p.name)).join(' + ')||'Course')+'</div>'
         +'<div style="display:flex;align-items:center;gap:8px;flex-shrink:0">'
-        +'<span class="badge badge-blue" style="font-size:11px">'+(s.batch_name||'No batch')+'</span>'
+        +(_bNames.length
+            ? _bNames.map(n=>'<span class="badge badge-blue" style="font-size:11px">'+esc(n)+'</span>').join(' ')
+            : '<span class="badge badge-blue" style="font-size:11px">No batch</span>')
         +addInvBtn
         +'</div>'
       +'</div>'
@@ -22188,7 +22259,8 @@ function _renderStudentCourseSection(s, opts) {
       +(opts.courseLabel||s.enrolled_course||s.course_name
         ||( _pendList.length ? _pendList.map(p=>esc(p.name)).join(', ')+' <span style="color:#b45309;font-size:11px">(not yet invoiced)</span>' : '')
         ||'--')+'</p>'
-    +'<p style="margin:4px 0"><strong>Batch:</strong> '+(s.batch_name||'<em>Not assigned</em>')+'</p>'
+    +'<p style="margin:4px 0"><strong>Batch'+(_bNames.length>1?'es':'')+':</strong> '
+      +(_bNames.length ? _bNames.map(esc).join(', ') : '<em>Not assigned</em>')+'</p>'
     +'<p style="margin:4px 0"><strong>Centre:</strong> '+(s.center_name||'--')+'</p>'
     +'<p style="margin:4px 0"><strong>Admitted:</strong> '+(s.admission_date||'--')+'</p>'
     +'</div>'
