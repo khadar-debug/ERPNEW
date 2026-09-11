@@ -484,7 +484,29 @@ router.get('/:id', async (req, res) => {
     // reliable course indicator). Fall back to the batch's course name.
     let enrolled_course = s.course_name || null;
     if (invoices.length && invoices[0].course_name) enrolled_course = invoices[0].course_name;
-    res.json({ ...s, ...(await getAttPct(s.id, s.batch_id)), installments, invoices, recent_attendance: attendance, enrolled_course });
+    // A student can sit in SEVERAL batches at once. Only students.batch_id — a single
+    // legacy column — is joined above, so every profile screen could show just one
+    // batch even when `enrollments` held two, and the extras looked lost. Return the
+    // live set as well; batch_id/batch_name stay exactly as they were for callers
+    // that read them.
+    //
+    // The primary is always element 0, even when it has no `enrollments` row (legacy
+    // records carry a batch_id without one). That keeps this list a SUPERSET of what
+    // the old single-batch display showed, so nothing can disappear from a profile.
+    // Only 'active' enrolments join it — a 'transferred' row is a past batch, and
+    // showing it would read as a current one.
+    const activeEnr = await db.prepare(
+      `SELECT e.batch_id, b.name AS batch_name, e.status
+         FROM enrollments e LEFT JOIN batches b ON b.id = e.batch_id
+        WHERE e.student_id = ? AND e.status = 'active'
+        ORDER BY e.id`).all(s.id);
+    const enrolled_batches = [];
+    if (s.batch_id) enrolled_batches.push({ batch_id: s.batch_id, batch_name: s.batch_name, status: 'active', primary: true });
+    for (const e of activeEnr) {
+      if (Number(e.batch_id) === Number(s.batch_id)) continue;
+      enrolled_batches.push({ batch_id: e.batch_id, batch_name: e.batch_name, status: e.status, primary: false });
+    }
+    res.json({ ...s, ...(await getAttPct(s.id, s.batch_id)), installments, invoices, recent_attendance: attendance, enrolled_course, enrolled_batches });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -2040,9 +2062,20 @@ router.put('/:id', async (req, res) => {
         const admDate = (stu.admission_date || todayIST());
         const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status, invoice_id) VALUES (?,?,?,?,?,?)');
         // Map each ticked batch to its course so a new course can claim its own batch.
+        //
+        // Batches the student is ALREADY actively enrolled in (other than the primary)
+        // are held back from this map. The edit form now pre-ticks them so the field
+        // reflects reality, and without this guard a newly added course could claim
+        // one and move it onto a brand-new student record — an existing enrolment
+        // silently relocating because the form finally displayed it. Only genuinely
+        // new ticks are up for grabs, which is what the ticked list used to contain.
+        const heldBatchIds = new Set(
+          (await db.prepare("SELECT batch_id FROM enrollments WHERE student_id=? AND status='active'").all(req.params.id))
+            .map(r => Number(r.batch_id)).filter(bid => bid && bid !== Number(batch_id ?? 0)));
+        const claimable = tickedBatchIds.filter(b => !heldBatchIds.has(Number(b)));
         const batchByCourse = new Map();
-        if (tickedBatchIds.length) {
-          const rows = await db.prepare(`SELECT id, course_id FROM batches WHERE id IN (${tickedBatchIds.map(() => '?').join(',')})`).all(...tickedBatchIds);
+        if (claimable.length) {
+          const rows = await db.prepare(`SELECT id, course_id FROM batches WHERE id IN (${claimable.map(() => '?').join(',')})`).all(...claimable);
           for (const r of rows) { if (r.course_id != null && !batchByCourse.has(Number(r.course_id))) batchByCourse.set(Number(r.course_id), r.id); }
         }
         for (const nc of newCourses) {
