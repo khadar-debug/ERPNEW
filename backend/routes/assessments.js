@@ -124,6 +124,42 @@ function dueMoment(assessment) {
 //   students  — only their own batch
 //   trainers  — only batches they teach (same rule the rest of this router uses)
 //   staff     — anyone else who can already see the assessment in the UI
+// A trainer sees only the work they set themselves.
+//
+// Teaching a batch is not the same as owning its assessments. A batch can carry
+// several trainers — AF-2026-006 has three, one per module — and being attached to
+// it used to be enough to read, edit, regrade, unpublish and delete another
+// trainer's quiz. One trainer's paper is not their colleagues' to touch.
+//
+// Two deliberate exceptions, so that tightening this cannot strand work:
+//
+//   Staff-set work stays visible to the batch's trainers. When an admin or a
+//   coordinator sets an assignment, somebody has to mark it, and that somebody is
+//   the trainer. Ownership is only enforced between trainers.
+//
+//   A row with no recorded creator is treated as staff-set. created_by is populated
+//   today, but a NULL must fail towards the old behaviour — losing sight of an
+//   assessment is worse than seeing one too many, and an ungradeable submission
+//   queue would be invisible damage.
+async function trainerOwnsAssessment(user, assessment) {
+  if (Number(assessment.created_by) === Number(user.id)) return true;
+  if (assessment.created_by == null) return true;
+  const creator = await db.prepare('SELECT role FROM users WHERE id=?').get(assessment.created_by);
+  return !creator || creator.role !== 'trainer';
+}
+
+// The same rule as SQL, for the list endpoints that cannot load each row first.
+// The id is interpolated as a coerced integer rather than bound, matching inClause()
+// above: this fragment is appended to queries whose '?' parameters are positional,
+// and slipping an extra placeholder into the middle of one would silently renumber
+// the rest.
+function trainerOwnSql(alias, userId) {
+  const a = alias ? alias + '.' : '';
+  const uid = Number(userId) || 0;
+  return ` AND (${a}created_by = ${uid} OR ${a}created_by IS NULL`
+    + ` OR COALESCE((SELECT u_c.role FROM users u_c WHERE u_c.id = ${a}created_by), '') <> 'trainer')`;
+}
+
 async function canSeeAssessment(user, assessment) {
   if (!assessment) return false;
   if (user.role === 'student') {
@@ -136,7 +172,8 @@ async function canSeeAssessment(user, assessment) {
   }
   if (user.role === 'trainer') {
     const scope = await trainerScope(user.id);
-    return !!scope && scope.batchIds.includes(Number(assessment.batch_id));
+    if (!scope || !scope.batchIds.includes(Number(assessment.batch_id))) return false;
+    return await trainerOwnsAssessment(user, assessment);
   }
   return true;
 }
@@ -147,7 +184,8 @@ async function canEditAssessment(user, assessment) {
   if (!['admin', 'coordinator', 'trainer'].includes(user.role)) return false;
   if (user.role === 'trainer') {
     const scope = await trainerScope(user.id);
-    return !!scope && scope.batchIds.includes(Number(assessment.batch_id));
+    if (!scope || !scope.batchIds.includes(Number(assessment.batch_id))) return false;
+    return await trainerOwnsAssessment(user, assessment);
   }
   return true;
 }
@@ -195,6 +233,8 @@ router.get('/', async (req, res) => {
     if (req.user.role === 'trainer') {
       const scope = await trainerScope(req.user.id);
       q += ' AND a.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
+      // ...and, of those, only the ones this trainer set. See trainerOwnsAssessment.
+      q += trainerOwnSql('a', req.user.id);
     }
     q += ' GROUP BY a.id, b.name ORDER BY a.due_date DESC, a.due_time DESC';
     res.json(await db.prepare(q).all(...params));
@@ -1283,6 +1323,9 @@ router.get('/grading-queue', requireRole('admin', 'coordinator', 'trainer'), asy
     if (req.user.role === 'trainer') {
       const scope = await trainerScope(req.user.id);
       q += ' AND a.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
+      // A trainer marks their own work. Without this the queue would offer up a
+      // colleague's submissions to grade — the very thing the list now hides.
+      q += trainerOwnSql('a', req.user.id);
     }
     // Oldest due date first: the work that has been waiting longest to be marked is
     // the work that is holding a student up. Submissions with no due date sort last
@@ -1353,16 +1396,21 @@ router.get('/summary', async (req, res) => {
   try {
     const monthStr = monthIST();
     // Trainers only see numbers for their own batches
-    let bf = '';
+    let bf = '', ownBare = '', ownA = '';
     if (req.user.role === 'trainer') {
       const scope = await trainerScope(req.user.id);
       bf = ' (' + inClause(scope ? scope.batchIds : []) + ')';
+      // The cards have to count exactly what the list shows. Leaving them batch-wide
+      // would report a backlog built from colleagues' work the trainer cannot open —
+      // a "3 pending" badge that never clears however much marking they do.
+      ownBare = trainerOwnSql('', req.user.id);
+      ownA = trainerOwnSql('a', req.user.id);
     }
     // No created_at on assessments — use due_date as month proxy
     const quizzesThisMonth = (await db.prepare(
-      "SELECT COUNT(*) as cnt FROM assessments WHERE type='quiz' AND to_char(due_date::date,'YYYY-MM')=?" + (bf ? ' AND batch_id IN' + bf : '')
+      "SELECT COUNT(*) as cnt FROM assessments WHERE type='quiz' AND to_char(due_date::date,'YYYY-MM')=?" + (bf ? ' AND batch_id IN' + bf + ownBare : '')
     ).get(monthStr)).cnt;
-    const subJoin = bf ? ' JOIN assessments a ON submissions.assessment_id=a.id AND a.batch_id IN' + bf : '';
+    const subJoin = bf ? ' JOIN assessments a ON submissions.assessment_id=a.id AND a.batch_id IN' + bf + ownA : '';
     // Only rows that were actually handed in — a submissions row can now exist purely
     // to carry a student's progress marker.
     const totalSubs = (await db.prepare('SELECT COUNT(*) as cnt FROM submissions' + subJoin + ' WHERE submissions.submitted_at IS NOT NULL').get()).cnt;
