@@ -98,6 +98,7 @@ app.use('/api/assessments',  require('./routes/assessments'));
 app.use('/api/certificates', require('./routes/certificates'));
 app.use('/api/enquiry',      require('./routes/enquiry')); // public website enquiry form (no auth)
 app.use('/api/leads',        require('./routes/leads'));
+app.use('/api/lead-reports', require('./routes/lead-reports')); // lead report builder — reuses the leads visibility scope
 app.use('/api/forms',        require('./routes/forms')); // form builder (staff) + public fill/submit under /public
 app.use('/api/track',        require('./routes/track')); // public email open/click tracking (UUID only)
 app.use('/api/reports',      require('./routes/reports'));
