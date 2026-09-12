@@ -449,6 +449,92 @@ router.get('/lookup-identity', requirePerm('view_students'), async (req, res) =>
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Would these batches put one student in two classes at the same moment?
+//
+// Multi-batch students are legitimate, so this reports rather than forbids — the form
+// asks for confirmation and saves anyway if the answer is yes. Someone attending half
+// a session, or a batch about to be re-dated, is a real situation the ERP has to be
+// able to record.
+//
+// Compared on SESSIONS, never on batches.time_slot. That column is a min/max across a
+// batch's modules, finished ones included, so it is wider than any class actually is:
+// batch 13 advertises 11:00-14:00 while its live sessions run 12:00-14:00. Checking the
+// column would invent clashes for students whose real timetable is clear.
+//
+// Three exclusions, each deliberate. Completed batches are already over and cannot
+// collide with anything. Dates before today have happened, and a warning nobody can act
+// on is a warning people learn to click through. Cancelled and suspended sessions are
+// not being taught. Touching slots are left alone too: '<' on both sides means
+// 10:00-12:00 and 12:00-14:00 pass, which is the shape of the centre's own back-to-back
+// scheduling and not something to nag about.
+//
+// Defined above /:id — Express matches in order, and this path would otherwise be read
+// as a student id.
+router.get('/batch-clashes', requirePerm('view_students'), async (req, res) => {
+  try {
+    const ids = [...new Set(String(req.query.batch_ids || '').split(',')
+      .map(n => parseInt(n) || 0).filter(Boolean))];
+    // One batch cannot clash with itself, so there is nothing to look up.
+    if (ids.length < 2) return res.json({ clashes: [] });
+    const ph = ids.map(() => '?').join(',');
+    const rows = await db.prepare(
+      `SELECT s1.batch_id AS a_id, b1.name AS a_name, s1.start_time AS a_start, s1.end_time AS a_end,
+              s2.batch_id AS b_id, b2.name AS b_name, s2.start_time AS b_start, s2.end_time AS b_end,
+              s1.date AS date
+         FROM sessions s1
+         JOIN sessions s2 ON s2.date = s1.date AND s2.batch_id > s1.batch_id
+         JOIN batches b1 ON b1.id = s1.batch_id
+         JOIN batches b2 ON b2.id = s2.batch_id
+        WHERE s1.batch_id IN (${ph}) AND s2.batch_id IN (${ph})
+          AND COALESCE(b1.status,'') <> 'completed' AND COALESCE(b2.status,'') <> 'completed'
+          AND COALESCE(s1.status,'') NOT IN ('cancelled','suspended')
+          AND COALESCE(s2.status,'') NOT IN ('cancelled','suspended')
+          AND s1.date >= ?
+          AND s1.start_time IS NOT NULL AND s1.end_time IS NOT NULL
+          AND s2.start_time IS NOT NULL AND s2.end_time IS NOT NULL
+          AND s1.start_time < s2.end_time AND s2.start_time < s1.end_time
+        ORDER BY s1.date`).all(...ids, ...ids, todayIST());
+    // Collapsed to one entry per batch PAIR. A clash usually repeats every class day,
+    // and listing 40 dates would bury the one fact that matters: which two batches.
+    //
+    // overlap_start/overlap_end are the hours actually lost — the later of the two
+    // starts to the earlier of the two ends. Two batches can both read "10:00-12:00"
+    // and collide for the full two hours, or read "11:00-13:00" and "12:00-14:00" and
+    // collide for one. The message says which, so the reader can judge it instead of
+    // being told only that something overlaps.
+    //
+    // A pair's sessions need not keep the same hours every day, so the WIDEST overlap
+    // is kept and times_vary records that the rest are shorter. Reporting the worst day
+    // cannot understate the problem.
+    const mins = t => { const [h, m] = String(t).split(':'); return (parseInt(h) || 0) * 60 + (parseInt(m) || 0); };
+    const byPair = new Map();
+    for (const r of rows) {
+      const key = r.a_id + '-' + r.b_id;
+      let p = byPair.get(key);
+      if (!p) {
+        p = { a_id: r.a_id, a_name: r.a_name, a_time: r.a_start + '-' + r.a_end,
+              b_id: r.b_id, b_name: r.b_name, b_time: r.b_start + '-' + r.b_end,
+              overlap_start: null, overlap_end: null, overlap_minutes: 0, times_vary: false,
+              dates: 0, first_date: r.date, last_date: r.date };
+        byPair.set(key, p);
+      }
+      p.dates++;
+      if (r.date < p.first_date) p.first_date = r.date;
+      if (r.date > p.last_date) p.last_date = r.date;
+      const oStart = r.a_start > r.b_start ? r.a_start : r.b_start;
+      const oEnd = r.a_end < r.b_end ? r.a_end : r.b_end;
+      const oMin = mins(oEnd) - mins(oStart);
+      if (p.overlap_start !== null && (p.a_time !== r.a_start + '-' + r.a_end
+          || p.b_time !== r.b_start + '-' + r.b_end)) p.times_vary = true;
+      if (oMin > p.overlap_minutes) {
+        p.overlap_minutes = oMin; p.overlap_start = oStart; p.overlap_end = oEnd;
+        p.a_time = r.a_start + '-' + r.a_end; p.b_time = r.b_start + '-' + r.b_end;
+      }
+    }
+    res.json({ clashes: [...byPair.values()] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.get('/:id', async (req, res) => {
   try {
     const s = await db.prepare(`SELECT s.*, u.name, u.email as user_email, b.name as batch_name, c.name as course_name, ctr.name as center_name,
@@ -484,7 +570,29 @@ router.get('/:id', async (req, res) => {
     // reliable course indicator). Fall back to the batch's course name.
     let enrolled_course = s.course_name || null;
     if (invoices.length && invoices[0].course_name) enrolled_course = invoices[0].course_name;
-    res.json({ ...s, ...(await getAttPct(s.id, s.batch_id)), installments, invoices, recent_attendance: attendance, enrolled_course });
+    // A student can sit in SEVERAL batches at once. Only students.batch_id — a single
+    // legacy column — is joined above, so every profile screen could show just one
+    // batch even when `enrollments` held two, and the extras looked lost. Return the
+    // live set as well; batch_id/batch_name stay exactly as they were for callers
+    // that read them.
+    //
+    // The primary is always element 0, even when it has no `enrollments` row (legacy
+    // records carry a batch_id without one). That keeps this list a SUPERSET of what
+    // the old single-batch display showed, so nothing can disappear from a profile.
+    // Only 'active' enrolments join it — a 'transferred' row is a past batch, and
+    // showing it would read as a current one.
+    const activeEnr = await db.prepare(
+      `SELECT e.batch_id, b.name AS batch_name, e.status
+         FROM enrollments e LEFT JOIN batches b ON b.id = e.batch_id
+        WHERE e.student_id = ? AND e.status = 'active'
+        ORDER BY e.id`).all(s.id);
+    const enrolled_batches = [];
+    if (s.batch_id) enrolled_batches.push({ batch_id: s.batch_id, batch_name: s.batch_name, status: 'active', primary: true });
+    for (const e of activeEnr) {
+      if (Number(e.batch_id) === Number(s.batch_id)) continue;
+      enrolled_batches.push({ batch_id: e.batch_id, batch_name: e.batch_name, status: e.status, primary: false });
+    }
+    res.json({ ...s, ...(await getAttPct(s.id, s.batch_id)), installments, invoices, recent_attendance: attendance, enrolled_course, enrolled_batches });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -2040,9 +2148,20 @@ router.put('/:id', async (req, res) => {
         const admDate = (stu.admission_date || todayIST());
         const insertInst = db.prepare('INSERT INTO installments (student_id, installment_number, amount, due_date, status, invoice_id) VALUES (?,?,?,?,?,?)');
         // Map each ticked batch to its course so a new course can claim its own batch.
+        //
+        // Batches the student is ALREADY actively enrolled in (other than the primary)
+        // are held back from this map. The edit form now pre-ticks them so the field
+        // reflects reality, and without this guard a newly added course could claim
+        // one and move it onto a brand-new student record — an existing enrolment
+        // silently relocating because the form finally displayed it. Only genuinely
+        // new ticks are up for grabs, which is what the ticked list used to contain.
+        const heldBatchIds = new Set(
+          (await db.prepare("SELECT batch_id FROM enrollments WHERE student_id=? AND status='active'").all(req.params.id))
+            .map(r => Number(r.batch_id)).filter(bid => bid && bid !== Number(batch_id ?? 0)));
+        const claimable = tickedBatchIds.filter(b => !heldBatchIds.has(Number(b)));
         const batchByCourse = new Map();
-        if (tickedBatchIds.length) {
-          const rows = await db.prepare(`SELECT id, course_id FROM batches WHERE id IN (${tickedBatchIds.map(() => '?').join(',')})`).all(...tickedBatchIds);
+        if (claimable.length) {
+          const rows = await db.prepare(`SELECT id, course_id FROM batches WHERE id IN (${claimable.map(() => '?').join(',')})`).all(...claimable);
           for (const r of rows) { if (r.course_id != null && !batchByCourse.has(Number(r.course_id))) batchByCourse.set(Number(r.course_id), r.id); }
         }
         for (const nc of newCourses) {

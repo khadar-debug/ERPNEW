@@ -1038,6 +1038,7 @@
     <div style="display:flex;align-items:center;gap:10px">
       <button id="btn-enquiry-forms" class="btn btn-outline fb-ibtn" style="display:none" onclick="showPage('forms', document.querySelector('.nav-item[data-page=&quot;forms&quot;]'))"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M8 12h8"/><path d="M8 16h5"/></svg> Enquiry Forms</button>
       <button id="btn-email-templates" class="btn btn-outline" style="display:none" onclick="openEmailTemplatesPage()">&#9993; Email Templates</button>
+      <button id="btn-lead-reports" class="btn btn-outline" onclick="openLeadReportWizard()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-3"/></svg> Reports</button>
     </div>
   </div>
   <div class="kpi-row kpi-4">
@@ -1196,6 +1197,147 @@
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-change-owner')">Cancel</button>
       <button class="btn btn-primary" onclick="submitChangeOwner()">Change Owner</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== MODAL: CREATE NEW REPORT (report builder, step 1) ==========
+     A user must be chosen before the primary module list unlocks, and both
+     before Continue enables. -->
+<div class="modal-overlay" id="modal-lead-report-new">
+  <div class="modal-box" style="max-width:560px;width:95%">
+    <div class="modal-header">
+      <h3>Create New Report</h3>
+      <button class="modal-close" onclick="closeModal('modal-lead-report-new')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-weight:600;font-size:14px;margin-bottom:4px">Select Primary Module</div>
+      <div style="font-size:12px;color:var(--gray-500);line-height:1.6;margin-bottom:14px">
+        Select the module that you would like to create a report for. For example, if you want to see
+        every enquiry a telecaller took last month, select that telecaller and then Leads.
+      </div>
+      <div class="form-group">
+        <label class="form-label">Select User</label>
+        <div class="lrp-picker">
+          <button type="button" class="form-control lrp-picker-btn" id="lrw-user-btn" onclick="lrwTogglePicker('user')">
+            <span id="lrw-user-label">&mdash;Select User&mdash;</span><span class="lrp-caret">&#9662;</span>
+          </button>
+          <div class="lrp-picker-menu" id="lrw-user-menu">
+            <input type="text" class="form-control lrp-search" id="lrw-user-search" placeholder="Search users&#8230;" oninput="lrwRenderUsers()">
+            <div id="lrw-user-list" class="lrp-checklist"></div>
+          </div>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom:6px">
+        <label class="form-label">Select Primary Module</label>
+        <div id="lrw-module-wrap" class="lrp-disabled">
+          <input type="text" class="form-control lrp-search" id="lrw-module-search" placeholder="Search Primary Module" oninput="lrwRenderModules()" style="margin-bottom:8px">
+          <div id="lrw-module-list" class="lrp-checklist" style="max-height:200px"></div>
+        </div>
+        <div id="lrw-module-hint" style="font-size:12px;color:var(--danger);margin-top:6px">Select a user first to choose modules.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-lead-report-new')">Cancel</button>
+      <button class="btn btn-primary" id="lrw-continue" disabled onclick="lrwContinue()">Continue</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== PAGE: LEAD REPORT (steps 2 and 3, plus the run/saved view) ==========
+     Reached from the Reports button on Leads & Enquiries. One page, four
+     mutually exclusive sections, switched by lrpShow(). -->
+<div id="page-lead-report" class="page">
+  <div class="section-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:12px;min-width:0">
+      <button class="btn btn-outline btn-sm" onclick="lrpBackToLeads()" style="font-size:12px">&#8592; Back to Leads</button>
+      <div style="min-width:0">
+        <h2 id="lrp-title" style="margin:0;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Untitled Report</h2>
+        <div id="lrp-subtitle" style="font-size:12px;color:var(--gray-500);margin-top:2px"></div>
+      </div>
+    </div>
+    <div id="lrp-header-actions" style="display:flex;align-items:center;gap:8px"></div>
+  </div>
+
+  <!-- Saved reports list -->
+  <div id="lrp-saved" style="display:none">
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Report Name</th><th>Module</th><th>Owner</th><th>Last Updated</th><th style="text-align:right">Actions</th></tr></thead>
+          <tbody id="lrp-saved-tbody"><tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step 2: related modules canvas -->
+  <div id="lrp-step2" style="display:none">
+    <div class="card" style="padding:18px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+        <div style="font-weight:600;font-size:14px">Select Related Modules</div>
+        <div style="display:flex;align-items:center;gap:16px;font-size:12px;color:var(--gray-600)">
+          <span><span class="lrp-dot" style="background:var(--success)"></span> Parent Module</span>
+          <span><span class="lrp-dot" style="background:var(--primary)"></span> Child Module</span>
+        </div>
+      </div>
+      <div id="lrp-canvas" class="lrp-canvas"></div>
+      <div style="font-size:12px;color:var(--gray-500);margin-top:10px">
+        This ERP keeps every lead in one table, so a lead report has no parent or child module to attach.
+        The primary module below is the whole report.
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn btn-outline" onclick="lrpBackToLeads()">Cancel</button>
+      <button class="btn btn-primary" onclick="lrpShow('step3')">Continue</button>
+    </div>
+  </div>
+
+  <!-- Step 3: the builder -->
+  <div id="lrp-step3" style="display:none">
+    <div class="lrp-builder">
+      <div class="lrp-rail card">
+        <div class="tab-bar" style="margin:0 0 12px">
+          <button class="tab-btn active" onclick="lrpRailTab(this,'columns')">Columns</button>
+          <button class="tab-btn" onclick="lrpRailTab(this,'grouping')">Grouping</button>
+          <button class="tab-btn" onclick="lrpRailTab(this,'filters')">Filters</button>
+        </div>
+        <div id="lrp-rail-columns"></div>
+        <div id="lrp-rail-grouping" style="display:none"></div>
+        <div id="lrp-rail-filters" style="display:none"></div>
+      </div>
+      <div class="lrp-preview card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap">
+          <div style="font-size:12px;color:var(--gray-500)" id="lrp-preview-note"></div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gray-600);cursor:pointer">
+            <input type="checkbox" id="lrp-show-details" onchange="lrpRenderPreview()"> Show Details
+          </label>
+        </div>
+        <div class="table-wrap"><table id="lrp-preview-table"><thead></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn btn-outline" onclick="lrpBackToLeads()">Cancel</button>
+      <button class="btn btn-outline" onclick="lrpRun()">Run</button>
+      <button class="btn btn-primary" onclick="lrpSave()">Save</button>
+    </div>
+  </div>
+
+  <!-- Run / saved report view -->
+  <div id="lrp-view" style="display:none">
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--gray-200)">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" onclick="lrpShow('step3');lrpRailTab(null,'filters')">&#9776; Filter</button>
+          <span style="font-size:13px;color:var(--gray-700);font-weight:600" id="lrp-total"></span>
+          <span style="font-size:12px;color:var(--gray-500)" id="lrp-ownedby"></span>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gray-600);cursor:pointer">
+          <input type="checkbox" id="lrp-view-details" onchange="lrpRenderResults()"> Show Details
+        </label>
+      </div>
+      <div class="table-wrap"><table id="lrp-result-table"><thead></thead><tbody></tbody></table></div>
+      <div id="lrp-truncated" style="display:none;font-size:12px;color:var(--warning);padding:10px 14px;border-top:1px solid var(--gray-200)"></div>
     </div>
   </div>
 </div>
@@ -5444,7 +5586,8 @@ const pageTitles = {
   leads:'Leads & Enquiries', admissions:'Admissions', mis:'MIS Reports',
   settings:'Settings', qr:'QR Check-in', 'trainer-schedule':'Batch Schedule',
   tickets:'Support Tickets', 'email-templates':'Email Templates',
-  sentmails:'Sent Mails', forms:'Enquiry Forms', 'form-builder':'Form Builder'
+  sentmails:'Sent Mails', forms:'Enquiry Forms', 'form-builder':'Form Builder',
+  'lead-report':'Lead Reports'
 };
 const topbarBtns = {
   // "+ New Batch" follows the Settings matrix "Add Batches" checkbox
@@ -8955,7 +9098,10 @@ const pageLoaders = {
   tickets: loadTickets,
   'email-templates': loadEmailTemplates,
   sentmails: loadSentMails,
-  forms: loadForms
+  forms: loadForms,
+  // Only a fallback: the report page is normally entered with a spec already in
+  // hand, and the loader just redirects to the saved list when there isn't one.
+  'lead-report': loadLeadReportPage
   // NOTE: 'form-builder' deliberately has NO loader. It is opened with state
   // already in hand (fbNewForm / fbEditForm), and a loader would refetch and
   // discard whatever the user has unsaved when showPage runs.
@@ -10452,18 +10598,23 @@ function renderBatchRows(batches) {
       // Timing shows the module that is running today (current_time_slot, resolved
       // server-side), not b.time_slot — that one spans every module the batch has ever
       // had, so a finished 11:00-13:00 module keeps dragging the displayed start back to
-      // 11:00. Falls back to the batch window only when no module is live or upcoming.
-      const tSlot = b.current_time_slot || b.time_slot || '';
+      // 11:00. When nothing is running the cell shows a dash and explains itself on
+      // hover: falling back to b.time_slot re-displayed a window nobody was teaching.
+      const tSlot = b.current_time_slot || '';
       const tMods = b.current_module_names || [];
-      const tTitle = b.current_time_slot
+      const tWhy = { all_complete: 'All modules are complete — nothing is running',
+                     no_modules: 'No modules scheduled for this batch',
+                     unscheduled: 'Modules are assigned but not yet scheduled' }[b.current_module_state]
+                   || 'No module running today';
+      const tTitle = tSlot
         ? (b.current_module_upcoming ? 'Starts ' : 'Currently running: ') + tMods.join(', ')
             + (b.current_module_start ? ' (' + b.current_module_start + (b.current_module_end ? ' → ' + b.current_module_end : '') + ')' : '')
-        : (b.time_slot ? 'No module running today — showing the batch window' : '');
+        : tWhy + (b.time_slot ? ' (batch window was ' + b.time_slot + ')' : '');
       const timingCell = tSlot
         ? '<span title="' + esc(tTitle) + '"' + (b.current_module_upcoming ? ' style="color:var(--gray-500)"' : '') + '>'
             + esc(tSlot.replace('-', ' – ')) + '</span>'
             + (tMods.length ? '<div style="font-size:10px;color:var(--gray-400);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px" title="' + esc(tTitle) + '">' + (b.current_module_upcoming ? 'next: ' : '') + esc(tMods.join(', ')) + '</div>' : '')
-        : '<span style="color:var(--gray-300)">—</span>';
+        : '<span style="color:var(--gray-300)" title="' + esc(tTitle) + '">—</span>';
       let sb = '<button class="btn btn-outline btn-sm" onclick="openBatchModalAPI('+b.id+')">View</button>';
       if (canEditB) {
         sb += ' <button class="btn btn-outline btn-sm" onclick="openBatchFormAPI('+b.id+')">Edit</button>'
@@ -12910,6 +13061,21 @@ async function completeBatchModule(ev, moduleId) {
       toast('Slot ' + String(r.freed_slot).replace('-', ' – ') + ' is now free — '
         + (inForm ? 'use + Add Module below to schedule the next module into it.'
                   : 'use Edit Batch → + Add Module to schedule the next module into it.'), 'info');
+    }
+    // That was the last module. Offer to close the batch rather than doing it — a
+    // batch left at Active with every module finished is easy to miss (AF-2026-006 sat
+    // at 42/42 for days), but closing it is still the admin's decision, not a
+    // side-effect of ticking off a module.
+    if (r.all_modules_complete && r.batch_status === 'active') {
+      if (await uiConfirm('Every module in this batch is now complete. Mark the batch itself as Completed? It stops appearing as a running batch. You can set it back to Active from Edit Batch.',
+        { title: 'All modules complete', okText: 'Mark Batch Complete' })) {
+        try {
+          const br = await api('POST', '/batches/' + batchId + '/complete');
+          toast(br.message || 'Batch marked complete', 'success');
+          const stillInForm = await nbRefreshBatchAfterModuleAction(batchId);
+          if (!stillInForm) await openBatchModalAPI(batchId);
+        } catch (e2) { toast('Error: ' + e2.message, 'error'); }
+      }
     }
     if (typeof loadBatches === 'function') loadBatches().catch(() => {});
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -16671,6 +16837,32 @@ async function setQuizResultsReleased(assessmentId, release) {
   } catch (e) { toast(e.message || 'Could not change the results setting', 'error'); }
 }
 
+// The <option> list shared by BOTH batch dropdowns on Assessments — Create/Edit and
+// Copy. Every batch the caller can see is offered, closed and not-yet-started ones
+// included.
+//
+// Assessment work outlives a batch's "active" window: a backlog is set after the
+// course ends, a missed assignment is re-issued, a quiz is re-run for students who
+// were absent, and last term's paper gets copied into this term's batch. Filtering to
+// status==='active' meant reopening the batch first — a far bigger act than setting
+// one assignment. Nothing about a batch changes by appearing in this list.
+//
+// The status is spelled out on the option and non-active batches sort to the bottom,
+// so choosing a closed batch is deliberate rather than a slip. `skipId` drops exactly
+// one batch: the copy source, which the server rejects copying onto itself, so
+// offering it could only produce an error.
+function assessmentBatchOptions(batches, skipId) {
+  const rank = b => (b.status === 'active' ? 0 : (b.status === 'completed' ? 2 : 1));
+  return (batches || [])
+    .filter(b => skipId == null || Number(b.id) !== Number(skipId))
+    .sort((a, b) => rank(a) - rank(b))
+    .map(b => {
+      const st = String(b.status || '').trim();
+      const label = (b.name || ('Batch ' + b.id)) + ((st && st !== 'active') ? ' (' + st + ')' : '');
+      return '<option value="' + b.id + '">' + esc(label) + '</option>';
+    }).join('');
+}
+
 // ── Copy an assessment into another batch ────────────────────────────────────
 let _cpSourceId = null;
 
@@ -16689,12 +16881,10 @@ async function openCopyAssignment(id) {
   openModal('modal-copy-assignment');
   try {
     const batches = await api('GET', '/batches');
-    // Active batches only, matching the create form — copying into a finished batch
-    // sets work nobody will do. The source batch is left out because the server
-    // rejects copying onto itself, so offering it would only produce an error.
-    sel.innerHTML = '<option value="">-- Select Batch --</option>' + (batches || [])
-      .filter(b => b.status === 'active' && (!a || Number(b.id) !== Number(a.batch_id)))
-      .map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+    // Every batch, matching the create form — reusing an old paper in a finished
+    // batch is a real thing trainers do. Only the source batch is held back.
+    sel.innerHTML = '<option value="">-- Select Batch --</option>'
+      + assessmentBatchOptions(batches, a ? a.batch_id : null);
   } catch (e) {
     sel.innerHTML = '<option value="">Could not load batches</option>';
     toast(e.message || 'Could not load batches', 'error');
@@ -16767,12 +16957,10 @@ async function caLoadBatches(includeId) {
   if (!bSel) return;
   try {
     const batches = await api('GET', '/batches');
-    // An assignment can outlive its batch's "active" window, so when editing, the
-    // assessment's own batch is kept in the list even if it is no longer active —
-    // otherwise the dropdown would silently show the wrong batch.
-    const usable = batches.filter(b => b.status === 'active' || Number(b.id) === Number(includeId));
-    bSel.innerHTML = '<option value="">-- Select Batch --</option>' +
-      usable.map(b => '<option value="' + b.id + '">' + esc(b.name || ('Batch ' + b.id)) + '</option>').join('');
+    // Every batch the caller can see — see assessmentBatchOptions for why closed ones
+    // belong here. `includeId` is now redundant (nothing is filtered out) but is still
+    // accepted so the edit path can keep passing the assessment's own batch.
+    bSel.innerHTML = '<option value="">-- Select Batch --</option>' + assessmentBatchOptions(batches, null);
   } catch (e) {}
 }
 
@@ -18315,6 +18503,64 @@ function identityFormatError(email, phone, opts) {
 // A failed lookup returns true. This check is a convenience that catches mistakes early;
 // the guards that cannot be clicked past are the UNIQUE index on users.email and the 409
 // on duplicate courses. A network blip must not make admissions unsaveable.
+// Warn when the ticked batches would have the student in two classes at once.
+//
+// Sitting in several batches is allowed and normal, so this asks rather than refuses:
+// a student attending part of a session, or a batch that is about to be re-dated, is
+// something the ERP still has to be able to record. Returns true to carry on saving.
+//
+// The server does the comparing (GET /students/batch-clashes) because it needs the
+// session timetable, which the form never loads. It looks only at non-completed
+// batches, only at today onward, and only at genuine overlaps — back-to-back slots
+// like 10:00-12:00 then 12:00-14:00 are how the centre already schedules and are not
+// worth a prompt.
+//
+// A failed lookup returns true, exactly as confirmIdentityClash does. Nothing here is
+// a rule the save must obey; it is a heads-up, and a network blip must not make a
+// student unsaveable.
+async function confirmBatchTimeClash(batchIds) {
+  const ids = (batchIds || []).map(Number).filter(Boolean);
+  if (ids.length < 2) return true;
+  let found;
+  try {
+    found = await api('GET', '/students/batch-clashes?batch_ids=' + ids.join(','));
+  } catch (err) {
+    return true;
+  }
+  const clashes = (found && found.clashes) || [];
+  if (!clashes.length) return true;
+  // '2026-09-11' -> '11 Sep 2026'. Matches how dates are written everywhere else in
+  // the app, and avoids the ISO form, which reads as a code rather than a date.
+  const d = s => { const t = new Date(s); return isNaN(t) ? s
+    : t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  // 90 -> '1 hour 30 minutes'. "They overlap" is not actionable on its own; how MUCH
+  // they overlap is what tells the reader whether this is a clerical slip or a real
+  // impossibility.
+  const dur = m => {
+    const h = Math.floor(m / 60), mm = m % 60;
+    const hp = h ? h + (h === 1 ? ' hour' : ' hours') : '';
+    const mp = mm ? mm + (mm === 1 ? ' minute' : ' minutes') : '';
+    return (hp && mp) ? hp + ' ' + mp : (hp || mp || 'less than a minute');
+  };
+  const block = c =>
+    c.a_name + ' runs ' + c.a_time + '\n'
+    + c.b_name + ' runs ' + c.b_time + '\n'
+    + 'Both run between ' + c.overlap_start + ' and ' + c.overlap_end
+    + ' — ' + dur(c.overlap_minutes) + ' — on '
+    + c.dates + (c.dates === 1 ? ' class day, ' : ' class days, ')
+    + (c.dates === 1 ? d(c.first_date) : d(c.first_date) + ' to ' + d(c.last_date)) + '.'
+    + (c.times_vary ? '\n(Times differ on some days; the longest overlap is shown.)' : '');
+  return await uiConfirm(
+    'This student would be in two classes at the same time.\n\n'
+    + clashes.map(block).join('\n\n')
+    + '\n\nA student can only attend one of them. They will be marked absent in the '
+    + 'other, which lowers that batch\u2019s attendance and can count against their '
+    + 'certificate.\n\n'
+    + 'Untick one of the batches to fix this, or choose Save anyway if the student is '
+    + 'only attending part of one.',
+    { title: 'Batch timings overlap', okText: 'Save anyway', danger: true });
+}
+
 async function confirmIdentityClash(email, phone, opts) {
   const o = opts || {};
   let found;
@@ -20590,6 +20836,12 @@ function updateStudentCourseLabel() {
 // also a checkbox dropdown. This set holds the currently-ticked batch ids (strings).
 let _stuSelectedBatchIds = new Set();
 
+// On EDIT, the batch that was already this record's primary (students.batch_id).
+// Saving keeps it as the primary whenever it is still ticked, so re-saving a
+// multi-batch student can't promote a different batch — a swap the backend reads
+// as a transfer and would close the old enrolment out. null on Add.
+let _stuEditPrimaryBatchId = null;
+
 // Batches belonging to ANY of the selected courses (and the centre when set),
 // rendered as a checkbox menu showing each batch's timing. `keepValue` seeds the
 // selection: a single id (edit), an array of ids, or '' to clear.
@@ -20970,6 +21222,9 @@ async function openStudentFormAPI(editId) {
   const _payRef = document.getElementById('as-pay-ref'); if(_payRef) _payRef.value = '';
   const _payAmt = document.getElementById('as-pay-amount'); if(_payAmt) _payAmt.value = '';
   const _payDate = document.getElementById('as-pay-date'); if(_payDate) _payDate.value = new Date().toISOString().slice(0,10);
+  // Cleared before either branch: the modal is reused, so a failed GET on Edit would
+  // otherwise leave the PREVIOUS student's primary batch sitting here.
+  _stuEditPrimaryBatchId = null;
   if(editId) {
     try {
       const s = await api('GET', '/students/' + editId);
@@ -20986,7 +21241,13 @@ async function openStudentFormAPI(editId) {
       // course adds it; the backend also skips anything already enrolled.
       _stuEnrolledNames = _liveCourseNames(s);
       renderStudentCourses('');
-      populateStudentBatches(s.batch_id || '');
+      // Tick every batch the student is actually enrolled in, not just the one in
+      // students.batch_id — the extras were saved but never shown, so re-opening Edit
+      // made them look lost. _stuEditPrimaryBatchId remembers which one is primary so
+      // saving can't hand that title to a different batch (see saveStudentAPI).
+      _stuEditPrimaryBatchId = Number(s.batch_id) || null;
+      const _stuBatchTicks = _stuBatchIds(s);
+      populateStudentBatches(_stuBatchTicks.length ? _stuBatchTicks : '');
       const fpSel = document.getElementById('as-fee-plan');
       if(fpSel) fpSel.value = s.fee_plan || '';
       // The modal is reused, so a schedule typed into Add Student earlier in this page
@@ -21130,9 +21391,18 @@ async function saveStudentAPI() {
   const total_fee = parseFloat(document.getElementById('as-fee')?.value||'0')||null;
   const admission_date = document.getElementById('as-admission-date')?.value||new Date().toISOString().slice(0,10);
   // A student can be enrolled in multiple batches. batch_ids is the full ticked
-  // list; batch_id keeps the first one as the primary (back-compat).
+  // list; batch_id keeps ONE of them as the primary (back-compat).
+  //
+  // Which one matters. The backend treats a changed primary as a transfer and closes
+  // the previous enrolment out as 'transferred'. Now that Edit pre-ticks every batch,
+  // falling back to batch_ids[0] would make that decision on checkbox order — so
+  // simply re-saving a two-batch student could demote the real primary and mark it
+  // transferred. Keep the existing primary whenever it is still ticked; first-ticked
+  // remains the rule on Add and whenever the primary has genuinely been unticked.
   const batch_ids = getSelectedStudentBatchIds();
-  const batch_id = batch_ids.length ? batch_ids[0] : null;
+  const batch_id = batch_ids.length
+    ? (batch_ids.indexOf(Number(_stuEditPrimaryBatchId)) >= 0 ? Number(_stuEditPrimaryBatchId) : batch_ids[0])
+    : null;
   const center_id = parseInt(document.getElementById('as-center')?.value||'0')||null;
   const fee_plan = document.getElementById('as-fee-plan')?.value||'';
   // Multiple courses can be selected. Build an itemised list for the invoice and a
@@ -21156,6 +21426,10 @@ async function saveStudentAPI() {
   const stuFmtErr = identityFormatError(email, phone, { emailRequired: !editId });
   if (stuFmtErr) { toast(stuFmtErr, 'error'); return; }
   if (!await confirmIdentityClash(email, phone, { excludeStudentId: editId || null })) return;
+  // Asked after identity, before anything is written. Sitting in two batches at the same
+  // hour is allowed but usually a mistake, so it is worth one question — and worth
+  // asking while the form is still open and the ticks are still easy to change.
+  if (!await confirmBatchTimeClash(batch_ids)) return;
   // Guardian name + email are mandatory when creating a new student. Credentials
   // are emailed to the guardian, so a valid guardian email is required.
   if(!editId) {
@@ -21832,9 +22106,32 @@ function _wireSendRow(studentId, s) {
   wireDoc('rcpt', function(v) { return { installment_id: Number(v) }; }, 'Receipt');
 }
 
+// Every batch this record is CURRENTLY enrolled in, primary first. GET /students/:id
+// returns enrolled_batches (primary + active enrolments); the students LIST endpoint
+// still carries only batch_name, so fall back to it and the display is byte-for-byte
+// what it was before. Never returns a batch the old single-batch line didn't show.
+function _stuBatchNames(s) {
+  const list = (s && Array.isArray(s.enrolled_batches)) ? s.enrolled_batches : [];
+  const names = list.map(e => e && e.batch_name).filter(Boolean);
+  if (!names.length && s && s.batch_name) names.push(s.batch_name);
+  return names;
+}
+
+// The batch ids behind the same list — what the Edit form ticks.
+function _stuBatchIds(s) {
+  const list = (s && Array.isArray(s.enrolled_batches)) ? s.enrolled_batches : [];
+  const ids = list.map(e => Number(e && e.batch_id) || 0).filter(Boolean);
+  if (!ids.length && s && s.batch_id) ids.push(Number(s.batch_id));
+  return ids;
+}
+
 function _renderStudentCourseSection(s, opts) {
   opts = opts || {};
   const pct = s.attendance_pct || 0;
+  // A student can hold more than one batch (one per course they took on). Both the
+  // header chip and the Batch line below list all of them instead of just the one
+  // that happens to sit in students.batch_id.
+  const _bNames = _stuBatchNames(s);
   const attClick = "openAttendanceBreakdown(" + s.id + "," + (s.batch_id||0) + ",'" + (s.name||'').replace(/'/g,"\\'") + "','" + (s.batch_name||'').replace(/'/g,"\\'") + "');return false";
   // Collapse each cancel-and-reissue CHAIN to a single logical installment for this
   // summary view. A correction creates a new row linked to the one it replaces via
@@ -22150,7 +22447,9 @@ function _renderStudentCourseSection(s, opts) {
           // from a skip-invoice admission — name them rather than saying "Course".
           +(s.enrolled_course||s.course_name||_pendList.map(p=>esc(p.name)).join(' + ')||'Course')+'</div>'
         +'<div style="display:flex;align-items:center;gap:8px;flex-shrink:0">'
-        +'<span class="badge badge-blue" style="font-size:11px">'+(s.batch_name||'No batch')+'</span>'
+        +(_bNames.length
+            ? _bNames.map(n=>'<span class="badge badge-blue" style="font-size:11px">'+esc(n)+'</span>').join(' ')
+            : '<span class="badge badge-blue" style="font-size:11px">No batch</span>')
         +addInvBtn
         +'</div>'
       +'</div>'
@@ -22168,7 +22467,8 @@ function _renderStudentCourseSection(s, opts) {
       +(opts.courseLabel||s.enrolled_course||s.course_name
         ||( _pendList.length ? _pendList.map(p=>esc(p.name)).join(', ')+' <span style="color:#b45309;font-size:11px">(not yet invoiced)</span>' : '')
         ||'--')+'</p>'
-    +'<p style="margin:4px 0"><strong>Batch:</strong> '+(s.batch_name||'<em>Not assigned</em>')+'</p>'
+    +'<p style="margin:4px 0"><strong>Batch'+(_bNames.length>1?'es':'')+':</strong> '
+      +(_bNames.length ? _bNames.map(esc).join(', ') : '<em>Not assigned</em>')+'</p>'
     +'<p style="margin:4px 0"><strong>Centre:</strong> '+(s.center_name||'--')+'</p>'
     +'<p style="margin:4px 0"><strong>Admitted:</strong> '+(s.admission_date||'--')+'</p>'
     +'</div>'
@@ -25068,6 +25368,741 @@ async function massConvert(){
     clearLeadSelection();
     loadLeads();
   } catch(e){ toast('Convert failed: '+e.message,'error'); }
+}
+
+// ===================================================
+// LEAD REPORT BUILDER
+// Reached from the Reports button on Leads & Enquiries. Four steps, mirroring
+// the flow Khadar asked for:
+//   1. Create New Report modal  — pick owner(s), then the primary module
+//   2. Select Related Modules   — the parent/child canvas
+//   3. Builder                  — Columns / Grouping / Filters + live preview
+//   4. Run or save              — results, then Clone / Export / Share / Delete
+// The spec (owners, module, columns, grouping, filters, date range) is the only
+// thing that travels; the server re-validates every key it receives.
+// ===================================================
+var _lrpMeta    = null;   // GET /lead-reports/meta, fetched once per session
+var _lrwOwners  = [];     // step-1 owner selection (ids, or 'unassigned')
+var _lrwModule  = null;   // step-1 primary module key
+var _lrpSpec    = null;   // the working report spec
+var _lrpReport  = null;   // the saved row, when viewing or editing one
+var _lrpResult  = null;   // last Run result
+var _lrpPreviewData = null;
+var _lrpPreviewTimer = null;
+
+function _lrpFieldByKey(key) {
+  if (!_lrpMeta) return null;
+  for (var i = 0; i < _lrpMeta.fields.length; i++) if (_lrpMeta.fields[i].key === key) return _lrpMeta.fields[i];
+  return null;
+}
+function _lrpModuleLabel(key) {
+  if (!_lrpMeta) return key;
+  for (var i = 0; i < _lrpMeta.modules.length; i++) if (_lrpMeta.modules[i].key === key) return _lrpMeta.modules[i].label;
+  return key;
+}
+async function _lrpEnsureMeta() {
+  if (!_lrpMeta) _lrpMeta = await api('GET', '/lead-reports/meta');
+  return _lrpMeta;
+}
+
+// ---- Step 1: Create New Report ----------------------------------------------
+async function openLeadReportWizard() {
+  _lrwOwners = [];
+  _lrwModule = null;
+  document.getElementById('lrw-user-search').value = '';
+  document.getElementById('lrw-module-search').value = '';
+  document.getElementById('lrw-user-list').innerHTML = '<div class="lrp-empty">Loading&#8230;</div>';
+  document.getElementById('lrw-module-list').innerHTML = '';
+  openModal('modal-lead-report-new');
+  try {
+    await _lrpEnsureMeta();
+    lrwRenderUsers();
+    lrwRenderModules();
+    lrwSync();
+  } catch (e) {
+    document.getElementById('lrw-user-list').innerHTML = '<div class="lrp-empty">Could not load: ' + esc(e.message) + '</div>';
+    toast('Reports: ' + e.message, 'error');
+  }
+}
+
+function lrwTogglePicker(which) {
+  var menu = document.getElementById('lrw-' + which + '-menu');
+  if (!menu) return;
+  menu.classList.toggle('open');
+  if (menu.classList.contains('open')) {
+    var s = document.getElementById('lrw-' + which + '-search');
+    if (s) s.focus();
+  }
+}
+
+function lrwRenderUsers() {
+  var q = (document.getElementById('lrw-user-search').value || '').toLowerCase();
+  var list = (_lrpMeta.owners || []).filter(function (u) { return !q || String(u.name || '').toLowerCase().indexOf(q) >= 0; });
+  var html = list.map(function (u) {
+    var on = _lrwOwners.indexOf(u.id) >= 0;
+    return '<label class="lrp-check"><input type="checkbox" ' + (on ? 'checked ' : '')
+      + 'onchange="lrwToggleOwner(' + u.id + ')"><span>' + esc(u.name)
+      + (u.role ? ' <span class="lrp-sub">(' + esc(String(u.role).replace(/_/g, ' ')) + ')</span>' : '')
+      + '</span></label>';
+  }).join('');
+  // Leads with no owner are invisible to any owner filter unless they can be
+  // asked for explicitly — they are the ones most likely to need chasing.
+  if (!q || 'unassigned'.indexOf(q) >= 0) {
+    var onU = _lrwOwners.indexOf('unassigned') >= 0;
+    html += '<label class="lrp-check"><input type="checkbox" ' + (onU ? 'checked ' : '')
+      + 'onchange="lrwToggleOwner(\'unassigned\')"><span>Unassigned <span class="lrp-sub">(no lead owner)</span></span></label>';
+  }
+  document.getElementById('lrw-user-list').innerHTML = html || '<div class="lrp-empty">No users match.</div>';
+}
+
+function lrwToggleOwner(id) {
+  var i = _lrwOwners.indexOf(id);
+  if (i >= 0) _lrwOwners.splice(i, 1); else _lrwOwners.push(id);
+  lrwSync();
+}
+
+function lrwRenderModules() {
+  var q = (document.getElementById('lrw-module-search').value || '').toLowerCase();
+  var list = (_lrpMeta.modules || []).filter(function (m) { return !q || m.label.toLowerCase().indexOf(q) >= 0; });
+  // One primary module only, so these behave as a radio group even though the
+  // reference CRM draws them as checkboxes.
+  document.getElementById('lrw-module-list').innerHTML = list.map(function (m) {
+    return '<label class="lrp-check"><input type="checkbox" ' + (_lrwModule === m.key ? 'checked ' : '')
+      + 'onchange="lrwPickModule(\'' + m.key + '\')"><span>' + esc(m.label) + '</span></label>';
+  }).join('') || '<div class="lrp-empty">No modules match.</div>';
+}
+
+function lrwPickModule(key) {
+  _lrwModule = (_lrwModule === key) ? null : key;
+  lrwRenderModules();
+  lrwSync();
+}
+
+// Keeps the gate honest: no user chosen means the module list stays inert and
+// the reason stays on screen; Continue needs both.
+function lrwSync() {
+  var names = _lrwOwners.map(function (o) {
+    if (o === 'unassigned') return 'Unassigned';
+    var m = (_lrpMeta.owners || []).filter(function (u) { return u.id === o; })[0];
+    return m ? m.name : ('#' + o);
+  });
+  document.getElementById('lrw-user-label').innerHTML = names.length
+    ? esc(names.length <= 2 ? names.join(', ') : names.length + ' users selected')
+    : '&mdash;Select User&mdash;';
+
+  var hasUser = _lrwOwners.length > 0;
+  document.getElementById('lrw-module-wrap').classList.toggle('lrp-disabled', !hasUser);
+  document.getElementById('lrw-module-hint').style.display = hasUser ? 'none' : '';
+  document.getElementById('lrw-continue').disabled = !(hasUser && _lrwModule);
+}
+
+function lrwContinue() {
+  if (!_lrwOwners.length || !_lrwModule) return;
+  _lrpReport = null;
+  _lrpResult = null;
+  _lrpSpec = {
+    module: _lrwModule,
+    owners: _lrwOwners.slice(),
+    columns: (_lrpMeta.default_columns || []).slice(),
+    date_field: 'created_at',
+    date_from: null,
+    date_to: null,
+    group_by: null,
+    filters: []
+  };
+  closeModal('modal-lead-report-new');
+  showPage('lead-report', document.querySelector('.nav-item[data-page="leads"]'));
+  lrpShow('step2');
+}
+
+// ---- Page shell --------------------------------------------------------------
+function lrpBackToLeads() {
+  showPage('leads', document.querySelector('.nav-item[data-page="leads"]'));
+}
+
+// The page has no loader of its own — it is always entered with a spec already
+// in hand (the wizard, or lrpOpenReport). Arriving with nothing means the user
+// hit the URL or a stale nav item, so fall back to the saved list.
+function loadLeadReportPage() {
+  if (!_lrpSpec && !_lrpReport) lrpOpenSavedList();
+}
+
+function lrpShow(section) {
+  ['saved', 'step2', 'step3', 'view'].forEach(function (s) {
+    var el = document.getElementById('lrp-' + s);
+    if (el) el.style.display = (s === section) ? '' : 'none';
+  });
+  var title = document.getElementById('lrp-title');
+  var sub = document.getElementById('lrp-subtitle');
+  if (section === 'saved') {
+    title.textContent = 'Lead Reports';
+    sub.textContent = 'Saved reports, and anything shared with the team';
+  } else {
+    title.textContent = (_lrpReport && _lrpReport.name) || 'Untitled Report';
+    var bits = [_lrpModuleLabel(_lrpSpec ? _lrpSpec.module : 'leads')];
+    if (_lrpReport && _lrpReport.description) bits.unshift(_lrpReport.description);
+    if (_lrpReport && _lrpReport.updated_at) bits.push('Updated ' + _lrpReport.updated_at);
+    sub.textContent = bits.join(' \u00b7 ');
+  }
+  lrpRenderHeaderActions(section);
+  if (section === 'step2') lrpRenderCanvas();
+  if (section === 'step3') { lrpRenderRail(); lrpQueuePreview(); }
+  if (section === 'view') lrpRenderResults();
+}
+
+// Edit + the caret menu, but only over a report that has actually been saved —
+// Clone / Share / Delete have nothing to act on before that.
+function lrpRenderHeaderActions(section) {
+  var host = document.getElementById('lrp-header-actions');
+  if (section === 'saved') {
+    host.innerHTML = '<button class="btn btn-primary btn-sm" onclick="openLeadReportWizard()">+ Create New Report</button>';
+    return;
+  }
+  var bits = ['<button class="btn btn-outline btn-sm" onclick="lrpOpenSavedList()" style="font-size:12px">All Reports</button>'];
+  // A report a colleague shared is read-only here — Clone it to get an editable copy.
+  if (section === 'view' && lrpCanEdit()) bits.push('<button class="btn btn-outline btn-sm" onclick="lrpShow(\'step3\')">Edit</button>');
+  bits.push(
+    '<div class="lrp-menu-wrap">'
+    + '<button class="btn btn-outline btn-sm" onclick="lrpToggleMenu(event)">&#9662;</button>'
+    + '<div class="lrp-menu" id="lrp-menu">' + lrpMenuHtml() + '</div></div>'
+  );
+  host.innerHTML = bits.join('');
+}
+
+// An unsaved report is yours by definition; a saved one is only yours to change
+// if the server said so on the way in.
+function lrpCanEdit() {
+  if (!_lrpReport || !_lrpReport.id) return true;
+  return _lrpReport.can_edit !== false;
+}
+
+function lrpMenuHtml() {
+  var saved = !!(_lrpReport && _lrpReport.id);
+  var mine = saved && lrpCanEdit();
+  var ran = !!(_lrpResult && _lrpResult.rows);
+  var d = function (ok) { return ok ? '' : 'disabled '; };
+  return ''
+    + '<button class="lrp-menu-item" ' + d(saved) + 'onclick="lrpClone()"'
+    + (saved ? '' : ' title="Save the report first"') + '>Clone</button>'
+    + '<div class="lrp-menu-head">Export</div>'
+    + '<button class="lrp-menu-item" ' + d(ran) + 'onclick="lrpExportCSV()"'
+    + (ran ? '' : ' title="Run the report first"') + '>CSV</button>'
+    + '<button class="lrp-menu-item" ' + d(ran) + 'onclick="lrpExportExcel()"'
+    + (ran ? '' : ' title="Run the report first"') + '>Excel (XLSX)</button>'
+    + '<button class="lrp-menu-item" ' + d(ran) + 'onclick="lrpExportPDF()"'
+    + (ran ? '' : ' title="Run the report first"') + '>PDF</button>'
+    + '<div class="lrp-menu-sep"></div>'
+    + '<button class="lrp-menu-item" ' + d(mine) + 'onclick="lrpToggleShare()"'
+    + (saved ? (mine ? '' : ' title="Only the report owner can change sharing"') : ' title="Save the report first"') + '>'
+    + ((_lrpReport && _lrpReport.shared) ? 'Stop sharing with team' : 'Share with team') + '</button>'
+    // Scheduling needs a job runner, and this app has none yet. Shown disabled
+    // with the reason rather than hidden, so it does not look like an oversight.
+    + '<button class="lrp-menu-item" disabled title="Scheduled delivery needs a job runner — not available yet">Schedule</button>'
+    + '<div class="lrp-menu-sep"></div>'
+    + '<button class="lrp-menu-item danger" ' + d(mine) + 'onclick="lrpDelete()"'
+    + (saved ? (mine ? '' : ' title="Only the report owner can delete it"') : ' title="Nothing saved to delete"') + '>Delete</button>';
+}
+
+function lrpToggleMenu(ev) {
+  if (ev) ev.stopPropagation();
+  var m = document.getElementById('lrp-menu');
+  if (!m) return;
+  m.innerHTML = lrpMenuHtml();
+  m.classList.toggle('open');
+}
+
+// One listener closes both the caret menu and the step-1 owner picker.
+document.addEventListener('click', function (e) {
+  var inside = function (sel) { return !!(e.target && e.target.closest && e.target.closest(sel)); };
+  var m = document.getElementById('lrp-menu');
+  if (m && m.classList.contains('open') && !inside('.lrp-menu-wrap')) m.classList.remove('open');
+  var p = document.getElementById('lrw-user-menu');
+  if (p && p.classList.contains('open') && !inside('.lrp-picker')) p.classList.remove('open');
+});
+
+// ---- Step 2: related modules canvas ------------------------------------------
+function lrpRenderCanvas() {
+  document.getElementById('lrp-canvas').innerHTML =
+    '<div style="text-align:center">'
+    + '<div class="lrp-node-add parent" title="No parent module — leads are the top level here">+</div>'
+    + '<div class="lrp-node-stem"></div>'
+    + '<div class="lrp-node"><div class="lrp-node-title">' + esc(_lrpModuleLabel(_lrpSpec.module)) + '</div>'
+    + '<div class="lrp-node-sub">Show all ' + esc(_lrpModuleLabel(_lrpSpec.module).toLowerCase()) + '</div></div>'
+    + '<div class="lrp-node-stem"></div>'
+    + '<div class="lrp-node-add child" title="No child module — leads have no per-lead sub-table to report on">+</div>'
+    + '</div>';
+}
+
+// ---- Step 3: the builder rail ------------------------------------------------
+function lrpRailTab(btn, name) {
+  var bar = document.querySelector('#lrp-step3 .tab-bar');
+  if (bar) {
+    var btns = bar.querySelectorAll('.tab-btn');
+    for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
+    if (btn) btn.classList.add('active');
+    else if (name === 'filters' && btns[2]) btns[2].classList.add('active');
+  }
+  ['columns', 'grouping', 'filters'].forEach(function (n) {
+    var el = document.getElementById('lrp-rail-' + n);
+    if (el) el.style.display = (n === name) ? '' : 'none';
+  });
+}
+
+function lrpRenderRail() {
+  lrpRenderColumnsPanel();
+  lrpRenderGroupingPanel();
+  lrpRenderFiltersPanel();
+}
+
+function lrpRenderColumnsPanel() {
+  var sel = _lrpSpec.columns.map(function (k, i) {
+    var f = _lrpFieldByKey(k);
+    return '<div class="lrp-selected-item"><span>' + esc(f ? f.label : k) + '</span>'
+      + '<span>'
+      + (i > 0 ? '<button onclick="lrpMoveColumn(' + i + ',-1)" title="Move up">&#9650;</button>' : '')
+      + (i < _lrpSpec.columns.length - 1 ? '<button onclick="lrpMoveColumn(' + i + ',1)" title="Move down">&#9660;</button>' : '')
+      + '<button onclick="lrpToggleColumn(\'' + k + '\')" title="Remove">&times;</button>'
+      + '</span></div>';
+  }).join('');
+
+  var q = (window._lrpFieldQ || '').toLowerCase();
+  var fields = (_lrpMeta.fields || []).filter(function (f) { return !q || f.label.toLowerCase().indexOf(q) >= 0; });
+  var checks = fields.map(function (f) {
+    var on = _lrpSpec.columns.indexOf(f.key) >= 0;
+    return '<label class="lrp-check"><input type="checkbox" ' + (on ? 'checked ' : '')
+      + 'onchange="lrpToggleColumn(\'' + f.key + '\')"><span>' + esc(f.label)
+      + (f.custom ? ' <span class="lrp-sub">(custom)</span>' : '') + '</span></label>';
+  }).join('');
+
+  document.getElementById('lrp-rail-columns').innerHTML =
+    '<input type="text" class="form-control lrp-search" placeholder="Search fields..." value="' + esc(window._lrpFieldQ || '') + '" oninput="_lrpFieldQ=this.value;lrpRenderColumnsPanel()">'
+    + '<div class="lrp-rail-label" style="margin-top:12px">Selected Columns</div>'
+    + '<div class="lrp-selected">' + (sel || '<div class="lrp-empty">No columns yet — tick a field below.</div>') + '</div>'
+    + '<div class="lrp-rail-label">' + esc(_lrpModuleLabel(_lrpSpec.module)) + ' Fields</div>'
+    + '<div class="lrp-checklist" style="max-height:340px">' + (checks || '<div class="lrp-empty">No fields match.</div>') + '</div>';
+}
+
+function lrpToggleColumn(key) {
+  var i = _lrpSpec.columns.indexOf(key);
+  if (i >= 0) _lrpSpec.columns.splice(i, 1); else _lrpSpec.columns.push(key);
+  lrpRenderColumnsPanel();
+  lrpQueuePreview();
+}
+function lrpMoveColumn(i, dir) {
+  var j = i + dir;
+  if (j < 0 || j >= _lrpSpec.columns.length) return;
+  var t = _lrpSpec.columns[i];
+  _lrpSpec.columns[i] = _lrpSpec.columns[j];
+  _lrpSpec.columns[j] = t;
+  lrpRenderColumnsPanel();
+  lrpQueuePreview();
+}
+
+function lrpRenderGroupingPanel() {
+  var opts = '<option value="">No grouping</option>' + (_lrpMeta.fields || [])
+    .filter(function (f) { return !f.custom; })
+    .map(function (f) { return '<option value="' + f.key + '"' + (_lrpSpec.group_by === f.key ? ' selected' : '') + '>' + esc(f.label) + '</option>'; })
+    .join('');
+  document.getElementById('lrp-rail-grouping').innerHTML =
+    '<div class="lrp-rail-label">Group rows by</div>'
+    + '<select class="form-control" style="font-size:13px" onchange="lrpSetGroup(this.value)">' + opts + '</select>'
+    + '<div style="font-size:12px;color:var(--gray-500);margin-top:10px;line-height:1.6">'
+    + 'Rows are sorted by this field and each value gets a heading row with its count. '
+    + 'Grouping carries through to the CSV, Excel and PDF exports.</div>';
+}
+function lrpSetGroup(v) {
+  _lrpSpec.group_by = v || null;
+  lrpQueuePreview();
+}
+
+function lrpRenderFiltersPanel() {
+  // The start/end date range. It sits in Filters because that is the only place
+  // it can live in this flow — the reference CRM never showed it either.
+  var dfOpts = (_lrpMeta.date_fields || []).map(function (d) {
+    return '<option value="' + d.key + '"' + (_lrpSpec.date_field === d.key ? ' selected' : '') + '>' + esc(d.label) + '</option>';
+  }).join('');
+
+  var rows = (_lrpSpec.filters || []).map(function (f, i) {
+    var field = _lrpFieldByKey(f.field) || { type: 'text' };
+    var ops = (_lrpMeta.ops[field.type] || _lrpMeta.ops.text);
+    var fieldOpts = (_lrpMeta.fields || []).filter(function (x) { return _lrpMeta.filterable.indexOf(x.key) >= 0; })
+      .map(function (x) { return '<option value="' + x.key + '"' + (x.key === f.field ? ' selected' : '') + '>' + esc(x.label) + '</option>'; }).join('');
+    var opOpts = ops.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === f.op ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('');
+
+    var valHtml = '';
+    if (f.op !== 'is_empty' && f.op !== 'is_not_empty') {
+      if (field.type === 'picklist' && field.options) {
+        valHtml = '<select class="form-control" onchange="lrpSetFilter(' + i + ',\'value\',this.value)">'
+          + '<option value="">— select —</option>'
+          + field.options.map(function (o) { return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(f.value) ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('')
+          + '</select>';
+      } else {
+        var t = field.type === 'date' ? 'date' : 'text';
+        valHtml = '<input type="' + t + '" class="form-control" value="' + esc(f.value == null ? '' : f.value) + '" oninput="lrpSetFilter(' + i + ',\'value\',this.value)">';
+        if (f.op === 'between') {
+          valHtml += '<input type="' + t + '" class="form-control" value="' + esc(f.value2 == null ? '' : f.value2) + '" oninput="lrpSetFilter(' + i + ',\'value2\',this.value)">';
+        }
+      }
+    }
+    return '<div class="lrp-filter-row"><div>'
+      + '<select class="form-control" onchange="lrpSetFilter(' + i + ',\'field\',this.value)">' + fieldOpts + '</select>'
+      + '<select class="form-control" onchange="lrpSetFilter(' + i + ',\'op\',this.value)">' + opOpts + '</select>'
+      + valHtml
+      + '</div><button class="lrp-filter-del" onclick="lrpRemoveFilter(' + i + ')" title="Remove">&times;</button></div>';
+  }).join('');
+
+  document.getElementById('lrp-rail-filters').innerHTML =
+    '<div class="lrp-rail-label">Date range</div>'
+    + '<select class="form-control lrp-search" onchange="lrpSetDate(\'date_field\',this.value)" style="margin-bottom:6px">' + dfOpts + '</select>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">'
+    + '<input type="date" class="form-control lrp-search" value="' + esc(_lrpSpec.date_from || '') + '" onchange="lrpSetDate(\'date_from\',this.value)" title="From">'
+    + '<input type="date" class="form-control lrp-search" value="' + esc(_lrpSpec.date_to || '') + '" onchange="lrpSetDate(\'date_to\',this.value)" title="To">'
+    + '</div>'
+    + '<div style="font-size:11px;color:var(--gray-500);margin-top:5px">Leave both blank for all time.</div>'
+    + '<div class="lrp-rail-label">Field filters</div>'
+    + (rows || '<div class="lrp-empty">No filters.</div>')
+    + '<button class="btn btn-outline btn-sm" style="margin-top:8px;font-size:12px" onclick="lrpAddFilter()">+ Add filter</button>';
+}
+
+function lrpSetDate(key, val) {
+  _lrpSpec[key] = val || null;
+  lrpQueuePreview();
+}
+function lrpAddFilter() {
+  _lrpSpec.filters.push({ field: 'stage', op: 'is', value: '', value2: '' });
+  lrpRenderFiltersPanel();
+}
+function lrpRemoveFilter(i) {
+  _lrpSpec.filters.splice(i, 1);
+  lrpRenderFiltersPanel();
+  lrpQueuePreview();
+}
+function lrpSetFilter(i, key, val) {
+  var f = _lrpSpec.filters[i];
+  if (!f) return;
+  f[key] = val;
+  // Changing the field can invalidate the operator, and changing either can
+  // invalidate the value — reset rather than send the server a nonsense pair.
+  if (key === 'field') {
+    var t = (_lrpFieldByKey(val) || { type: 'text' }).type;
+    var ops = _lrpMeta.ops[t] || _lrpMeta.ops.text;
+    if (!ops.some(function (o) { return o[0] === f.op; })) f.op = ops[0][0];
+    f.value = ''; f.value2 = '';
+  }
+  if (key === 'op') { if (val === 'is_empty' || val === 'is_not_empty') { f.value = ''; f.value2 = ''; } }
+  lrpRenderFiltersPanel();
+  lrpQueuePreview();
+}
+
+// ---- Live preview ------------------------------------------------------------
+// Debounced so typing in a filter value does not fire a query per keystroke.
+function lrpQueuePreview() {
+  if (_lrpPreviewTimer) clearTimeout(_lrpPreviewTimer);
+  _lrpPreviewTimer = setTimeout(lrpFetchPreview, 350);
+}
+async function lrpFetchPreview() {
+  var note = document.getElementById('lrp-preview-note');
+  if (note) note.textContent = 'Loading preview\u2026';
+  try {
+    _lrpPreviewData = await api('POST', '/lead-reports/run', { spec: _lrpSpec, preview: true });
+    lrpRenderPreview();
+  } catch (e) {
+    if (note) note.textContent = 'Preview failed: ' + e.message;
+  }
+}
+function lrpRenderPreview() {
+  var d = _lrpPreviewData;
+  if (!d) return;
+  var details = document.getElementById('lrp-show-details').checked;
+  document.getElementById('lrp-preview-note').textContent =
+    'Preview — up to ' + (_lrpMeta.preview_limit || 10) + ' matching records, ' + (d.owner_label || '').toLowerCase()
+    + '. Run report to see all data.';
+  lrpPaintTable('lrp-preview-table', d, details);
+}
+
+// ---- Run, results, save ------------------------------------------------------
+async function lrpRun() {
+  try {
+    toast('Running report\u2026', 'success');
+    _lrpResult = await api('POST', '/lead-reports/run', { spec: _lrpSpec, preview: false });
+    lrpShow('view');
+  } catch (e) { toast('Run failed: ' + e.message, 'error'); }
+}
+
+function lrpRenderResults() {
+  var d = _lrpResult;
+  if (!d) { lrpShow('step3'); return; }
+  document.getElementById('lrp-total').textContent = 'Total Records : ' + (d.total == null ? d.returned : d.total);
+  document.getElementById('lrp-ownedby').textContent = d.owner_label ? ('Owned by ' + d.owner_label) : '';
+  var tr = document.getElementById('lrp-truncated');
+  if (d.truncated) {
+    tr.style.display = '';
+    tr.textContent = 'Showing the first ' + d.returned + ' of ' + d.total + ' records. Narrow the date range or add a filter to see the rest.';
+  } else tr.style.display = 'none';
+  lrpPaintTable('lrp-result-table', d, document.getElementById('lrp-view-details').checked);
+}
+
+// Shared renderer for the preview and the results, including group headings.
+function lrpPaintTable(tableId, d, details) {
+  var table = document.getElementById(tableId);
+  if (!table) return;
+  var cols = d.columns || [];
+  table.querySelector('thead').innerHTML =
+    '<tr>' + cols.map(function (c) { return '<th style="white-space:nowrap">' + esc(String(c.label).toUpperCase()) + '</th>'; }).join('') + '</tr>';
+
+  var rows = d.rows || [];
+  if (!rows.length) {
+    table.querySelector('tbody').innerHTML =
+      '<tr><td colspan="' + Math.max(1, cols.length) + '" style="text-align:center;color:var(--gray-400);padding:20px">No records match this report.</td></tr>';
+    return;
+  }
+  var groupKey = d.group_by || null;
+  var html = '', lastGroup = null;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (groupKey) {
+      var gv = (r[groupKey] !== undefined ? r[groupKey] : r.__group);
+      var label = lrpFormat(groupKey, gv, true) || '(blank)';
+      if (label !== lastGroup) {
+        // Count the run of rows sharing this value so the heading carries a count.
+        var n = 0;
+        for (var j = i; j < rows.length; j++) {
+          var v2 = (rows[j][groupKey] !== undefined ? rows[j][groupKey] : rows[j].__group);
+          if ((lrpFormat(groupKey, v2, true) || '(blank)') !== label) break;
+          n++;
+        }
+        html += '<tr class="lrp-group-row"><td colspan="' + Math.max(1, cols.length) + '">'
+          + esc(label) + ' \u00b7 ' + n + '</td></tr>';
+        lastGroup = label;
+      }
+    }
+    html += '<tr>' + cols.map(function (c) {
+      var txt = lrpFormat(c.key, r[c.key], details);
+      return '<td' + (details ? ' style="white-space:normal"' : ' style="white-space:nowrap"') + '>' + esc(txt) + '</td>';
+    }).join('') + '</tr>';
+  }
+  table.querySelector('tbody').innerHTML = html;
+}
+
+// Cell formatting. Dates lose their time part, stages get their proper label,
+// and long free text is clipped unless Show Details is on.
+function lrpFormat(key, val, details) {
+  if (val == null || val === '') return '';
+  var f = _lrpFieldByKey(key);
+  var s = String(val);
+  if (f && f.type === 'date') return s.slice(0, 10);
+  if (f && f.type === 'picklist' && f.options) {
+    for (var i = 0; i < f.options.length; i++) if (String(f.options[i].value) === s) return f.options[i].label;
+  }
+  if (!details && s.length > 60) return s.slice(0, 57) + '\u2026';
+  return s;
+}
+
+async function lrpSave() {
+  var suggested = (_lrpReport && _lrpReport.name) || (_lrpModuleLabel(_lrpSpec.module) + ' report');
+  var entered = await uiPrompt('Give this report a name so you can reopen it later.',
+    { title: (_lrpReport && _lrpReport.id) ? 'Rename and Save' : 'Save Report', default: suggested, okText: 'Save' });
+  if (entered === null || entered === undefined) return;
+  entered = String(entered).trim();
+  if (!entered) { toast('A report needs a name.', 'error'); return; }
+  try {
+    if (_lrpReport && _lrpReport.id) {
+      await api('PUT', '/lead-reports/' + _lrpReport.id, { name: entered, spec: _lrpSpec });
+      _lrpReport.name = entered;
+      _lrpReport.spec = _lrpSpec;
+      toast('Report updated.', 'success');
+    } else {
+      var r = await api('POST', '/lead-reports', { name: entered, spec: _lrpSpec });
+      _lrpReport = { id: r.id, name: entered, description: '', shared: false, spec: _lrpSpec };
+      toast('Report saved.', 'success');
+    }
+    if (!_lrpResult) await lrpRun(); else lrpShow('view');
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+
+// ---- Saved reports list ------------------------------------------------------
+async function lrpOpenSavedList() {
+  showPage('lead-report', document.querySelector('.nav-item[data-page="leads"]'));
+  lrpShow('saved');
+  var tb = document.getElementById('lrp-saved-tbody');
+  tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr>';
+  try {
+    await _lrpEnsureMeta();
+    var list = await api('GET', '/lead-reports');
+    if (!list.length) {
+      tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--gray-400);padding:24px">No saved reports yet. Click "Create New Report" to build one.</td></tr>';
+      return;
+    }
+    tb.innerHTML = list.map(function (r) {
+      return '<tr><td><a href="#" onclick="lrpOpenReport(' + r.id + ');return false" style="color:var(--primary);font-weight:600">' + esc(r.name) + '</a>'
+        + (r.shared ? ' <span class="lrp-sub">(shared)</span>' : '') + '</td>'
+        + '<td>' + esc(_lrpModuleLabel(r.spec && r.spec.module)) + '</td>'
+        + '<td>' + esc(r.owner_name || '') + '</td>'
+        + '<td>' + esc(String(r.updated_at || '').slice(0, 16)) + '</td>'
+        + '<td style="text-align:right"><button class="btn btn-outline btn-sm" style="font-size:12px" onclick="lrpOpenReport(' + r.id + ')">Open</button></td></tr>';
+    }).join('');
+  } catch (e) {
+    tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:20px">' + esc(e.message) + '</td></tr>';
+  }
+}
+
+async function lrpOpenReport(id) {
+  try {
+    await _lrpEnsureMeta();
+    _lrpReport = await api('GET', '/lead-reports/' + id);
+    _lrpSpec = _lrpReport.spec;
+    _lrpResult = null;
+    showPage('lead-report', document.querySelector('.nav-item[data-page="leads"]'));
+    await lrpRun();
+  } catch (e) { toast('Could not open report: ' + e.message, 'error'); }
+}
+
+// ---- Caret menu actions ------------------------------------------------------
+async function lrpClone() {
+  if (!(_lrpReport && _lrpReport.id)) return;
+  try {
+    var r = await api('POST', '/lead-reports/' + _lrpReport.id + '/clone');
+    toast('Cloned. Opening the copy.', 'success');
+    await lrpOpenReport(r.id);
+  } catch (e) { toast('Clone failed: ' + e.message, 'error'); }
+}
+async function lrpToggleShare() {
+  if (!(_lrpReport && _lrpReport.id)) return;
+  var next = !_lrpReport.shared;
+  try {
+    await api('PUT', '/lead-reports/' + _lrpReport.id, { shared: next });
+    _lrpReport.shared = next;
+    toast(next ? 'Shared with the team.' : 'No longer shared.', 'success');
+  } catch (e) { toast('Share failed: ' + e.message, 'error'); }
+}
+async function lrpDelete() {
+  if (!(_lrpReport && _lrpReport.id)) return;
+  var ok = await uiConfirm('Delete the report "' + _lrpReport.name + '"? The leads it lists are not touched.',
+    { title: 'Delete Report', okText: 'Delete', danger: true });
+  if (!ok) return;
+  try {
+    await api('DELETE', '/lead-reports/' + _lrpReport.id);
+    toast('Report deleted.', 'success');
+    _lrpReport = null; _lrpSpec = null; _lrpResult = null;
+    lrpOpenSavedList();
+  } catch (e) { toast('Delete failed: ' + e.message, 'error'); }
+}
+
+// ---- Exports -----------------------------------------------------------------
+// All three export the Run result, not the preview, so what lands in the file is
+// the whole report rather than the first ten rows.
+function lrpExportRows() {
+  var d = _lrpResult;
+  var cols = d.columns || [];
+  var out = [cols.map(function (c) { return c.label; })];
+  var groupKey = d.group_by || null;
+  var rows = d.rows || [];
+  var groupOf = function (r) {
+    var gv = (r[groupKey] !== undefined ? r[groupKey] : r.__group);
+    return lrpFormat(groupKey, gv, true) || '(blank)';
+  };
+  var last = null;
+  rows.forEach(function (r, i) {
+    if (groupKey) {
+      var label = groupOf(r);
+      if (label !== last) {
+        // Same heading text as the on-screen table, count included, so a file and
+        // the screen never disagree. One cell wide — the PDF widens it to a banner.
+        var n = 0;
+        for (var j = i; j < rows.length && groupOf(rows[j]) === label; j++) n++;
+        out.push([label + ' \u00b7 ' + n]);
+        last = label;
+      }
+    }
+    out.push(cols.map(function (c) { return lrpFormat(c.key, r[c.key], true); }));
+  });
+  return out;
+}
+function lrpExportName(ext) {
+  var base = ((_lrpReport && _lrpReport.name) || 'lead-report').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+  return base + '-' + new Date().toISOString().slice(0, 10) + '.' + ext;
+}
+function lrpExportCSV() {
+  if (!_lrpResult) { toast('Run the report first.', 'error'); return; }
+  var csv = lrpExportRows().map(function (row) {
+    return row.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
+  }).join('\r\n');
+  var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = lrpExportName('csv');
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+async function lrpExportExcel() {
+  if (!_lrpResult) { toast('Run the report first.', 'error'); return; }
+  try {
+    await frLoadSheetJs();   // SheetJS is already lazy-loaded for form responses
+    var table = lrpExportRows();
+    var ws = XLSX.utils.aoa_to_sheet(table);
+    ws['!cols'] = table[0].map(function (_, c) {
+      var widths = table.map(function (row) { return String(row[c] == null ? '' : row[c]).length; });
+      return { wch: Math.min(40, Math.max.apply(null, [10].concat(widths))) };
+    });
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Report');
+    XLSX.writeFile(wb, lrpExportName('xlsx'));
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// jsPDF + AutoTable, loaded from the CDN on first use like SheetJS above.
+var _lrpPdfLoading = null;
+function lrpLoadPdf() {
+  if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve();
+  if (!_lrpPdfLoading) {
+    _lrpPdfLoading = new Promise(function (resolve, reject) {
+      function load(src) {
+        return new Promise(function (ok, bad) {
+          var s = document.createElement('script');
+          s.src = src; s.onload = ok;
+          s.onerror = function () { bad(new Error('Could not load the PDF library — check your internet connection and try again.')); };
+          document.head.appendChild(s);
+        });
+      }
+      load('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+        .then(function () { return load('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'); })
+        .then(resolve)
+        .catch(function (e) { _lrpPdfLoading = null; reject(e); });
+    });
+  }
+  return _lrpPdfLoading;
+}
+async function lrpExportPDF() {
+  if (!_lrpResult) { toast('Run the report first.', 'error'); return; }
+  try {
+    await lrpLoadPdf();
+    var table = lrpExportRows();
+    var head = [table[0]];
+    // A grouping heading arrives as a one-cell row. Widen it across the table and
+    // shade it, otherwise the group name reads as a value in the first column.
+    var body = table.slice(1).map(function (row) {
+      if (row.length === head[0].length) return row;
+      return [{ content: row[0], colSpan: head[0].length,
+                styles: { fontStyle: 'bold', fillColor: [238, 242, 255], textColor: [55, 48, 163] } }];
+    });
+    // Landscape, and A3 once there are more than eight columns — a wide report
+    // on A4 portrait is unreadable.
+    var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: head[0].length > 8 ? 'a3' : 'a4' });
+    var title = (_lrpReport && _lrpReport.name) || 'Lead Report';
+    doc.setFontSize(13); doc.text(title, 32, 30);
+    doc.setFontSize(9);
+    doc.text(
+      _lrpModuleLabel(_lrpSpec.module)
+      + (_lrpResult.owner_label ? '  \u00b7  Owned by ' + _lrpResult.owner_label : '')
+      + '  \u00b7  Total records: ' + (_lrpResult.total == null ? _lrpResult.returned : _lrpResult.total),
+      32, 45
+    );
+    doc.autoTable({
+      head: head, body: body, startY: 56, styles: { fontSize: 7, cellPadding: 3, overflow: 'linebreak' },
+      headStyles: { fillColor: [79, 70, 229] }, margin: { left: 32, right: 32 }
+    });
+    doc.save(lrpExportName('pdf'));
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 async function loadLeads() {

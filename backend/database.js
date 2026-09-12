@@ -553,6 +553,21 @@ async function initDb() {
       created_by INTEGER REFERENCES users(id),
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     )`,
+    // Saved lead reports. `spec` is the whole report definition as JSON —
+    // primary module, owner ids, chosen columns, grouping and filters — so the
+    // report builder can round-trip a saved report back into its own UI without
+    // this table having to grow a column per builder feature.
+    `CREATE TABLE IF NOT EXISTS lead_reports (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      spec TEXT NOT NULL,
+      shared BOOLEAN DEFAULT FALSE,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS')),
+      updated_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_lead_reports_created_by ON lead_reports(created_by)",
     "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS no_of_sessions INTEGER",
     "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS hours_per_session REAL",
     "ALTER TABLE syllabus_modules ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id)",

@@ -1085,3 +1085,7 @@ router.delete('/:id', requireRole('admin'), async (req, res) => {
 });
 
 module.exports = router;
+// Shared with routes/lead-reports.js so the report builder honours exactly the
+// same lead visibility rules as the Leads list — one implementation, not two.
+module.exports.leadScopeSQL = leadScopeSQL;
+module.exports.seesAllLeads = seesAllLeads;

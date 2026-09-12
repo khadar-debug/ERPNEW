@@ -665,3 +665,96 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
    Hiding it is what made a completed module look permanently frozen. */
 .nbmc-act:disabled { opacity: .55; cursor: not-allowed; }
 .nbmc-act:disabled:hover { background: #fff; border-color: var(--gray-200); }
+
+/* ==========================================================================
+   LEAD REPORT BUILDER
+   Create Report on Leads & Enquiries: the step-1 picker, the parent/child
+   canvas, and the two-column builder (field rail + live preview).
+   ========================================================================== */
+
+/* Step 1 — a dropdown that opens a checkbox list, because a report can be run
+   for several lead owners at once, not just one. */
+.lrp-picker { position: relative; }
+.lrp-picker-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  text-align: left; cursor: pointer; background: #fff; }
+.lrp-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrp-caret { color: var(--gray-400); font-size: 11px; flex-shrink: 0; }
+.lrp-picker-menu { display: none; position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px);
+  background: #fff; border: 1px solid var(--gray-200); border-radius: 8px; padding: 8px;
+  box-shadow: 0 10px 30px rgba(17,24,39,.12); }
+.lrp-picker-menu.open { display: block; }
+.lrp-search { font-size: 13px; padding: 7px 10px; }
+
+.lrp-checklist { max-height: 230px; overflow-y: auto; margin-top: 8px; }
+.lrp-check { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 6px;
+  font-size: 13px; color: var(--gray-700); cursor: pointer; }
+.lrp-check:hover { background: var(--gray-50); }
+.lrp-check input { flex-shrink: 0; cursor: pointer; }
+.lrp-check .lrp-sub { color: var(--gray-400); font-size: 11px; }
+.lrp-empty { font-size: 12px; color: var(--gray-400); padding: 10px 8px; }
+
+/* Gated section: visible but inert until its precondition is met. Shown rather
+   than hidden so the reason underneath it makes sense. */
+.lrp-disabled { opacity: .5; pointer-events: none; }
+
+/* Step 2 — parent/child canvas */
+.lrp-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px;
+  vertical-align: middle; }
+.lrp-canvas { border: 1px dashed var(--gray-300); border-radius: 10px; background: var(--gray-50);
+  min-height: 220px; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.lrp-node { background: #fff; border: 1.5px solid var(--success); border-radius: 10px;
+  padding: 12px 20px; text-align: center; box-shadow: 0 2px 8px rgba(17,24,39,.06); }
+.lrp-node-title { font-size: 13px; font-weight: 600; color: var(--gray-800); }
+.lrp-node-sub { font-size: 11px; color: var(--gray-500); margin-top: 2px; }
+.lrp-node-add { width: 26px; height: 26px; border-radius: 50%; border: 1px dashed var(--gray-300);
+  background: #fff; color: var(--gray-400); font-size: 15px; line-height: 1; cursor: not-allowed;
+  display: flex; align-items: center; justify-content: center; margin: 0 auto; }
+.lrp-node-add.parent { border-color: #a7f3d0; color: var(--success); }
+.lrp-node-add.child { border-color: #c7d2fe; color: var(--primary); }
+.lrp-node-stem { width: 1px; height: 14px; background: var(--gray-300); margin: 0 auto; }
+
+/* Step 3 — field rail beside a live preview */
+.lrp-builder { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+.lrp-rail { padding: 14px; position: sticky; top: calc(var(--topbar-h) + 14px); }
+.lrp-preview { padding: 14px; min-width: 0; }
+@media (max-width: 900px) { .lrp-builder { grid-template-columns: 1fr; } .lrp-rail { position: static; } }
+
+.lrp-rail-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--gray-500); margin: 14px 0 6px; }
+.lrp-rail-label:first-child { margin-top: 0; }
+/* The chosen columns, in report order — this list is what the preview mirrors. */
+.lrp-selected { border: 1px solid var(--gray-200); border-radius: 8px; padding: 4px; }
+.lrp-selected-item { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12px; color: var(--gray-700); padding: 5px 8px; border-radius: 5px; }
+.lrp-selected-item:hover { background: var(--gray-50); }
+.lrp-selected-item button { border: 0; background: none; color: var(--gray-400); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 2px; }
+.lrp-selected-item button:hover { color: var(--danger); }
+
+/* Filters */
+.lrp-filter-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: start;
+  border: 1px solid var(--gray-200); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+.lrp-filter-row select, .lrp-filter-row input { font-size: 12px; padding: 6px 8px; margin-bottom: 5px; }
+.lrp-filter-row select:last-child, .lrp-filter-row input:last-child { margin-bottom: 0; }
+.lrp-filter-del { border: 0; background: none; color: var(--gray-400); cursor: pointer; font-size: 15px; }
+.lrp-filter-del:hover { color: var(--danger); }
+
+/* Results — group headers when Grouping is set */
+.lrp-group-row td { background: var(--gray-100); font-weight: 600; font-size: 12px;
+  color: var(--gray-700); }
+
+/* The caret menu on a saved report (Clone / Export / Share / Schedule / Delete) */
+.lrp-menu-wrap { position: relative; }
+.lrp-menu { display: none; position: absolute; right: 0; top: calc(100% + 4px); z-index: 40;
+  background: #fff; border: 1px solid var(--gray-200); border-radius: 8px; padding: 5px;
+  min-width: 200px; box-shadow: 0 10px 30px rgba(17,24,39,.14); }
+.lrp-menu.open { display: block; }
+.lrp-menu-head { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--gray-400); padding: 7px 10px 3px; }
+.lrp-menu-item { display: block; width: 100%; text-align: left; border: 0; background: none;
+  font-size: 13px; color: var(--gray-700); padding: 7px 10px; border-radius: 5px; cursor: pointer; }
+.lrp-menu-item:hover { background: var(--gray-50); }
+.lrp-menu-item.danger { color: var(--danger); }
+.lrp-menu-item:disabled { color: var(--gray-400); cursor: not-allowed; }
+.lrp-menu-item:disabled:hover { background: none; }
+.lrp-menu-sep { height: 1px; background: var(--gray-200); margin: 5px 0; }
