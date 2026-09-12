@@ -490,7 +490,13 @@ router.get('/', async (req, res) => {
     for (const b of rows) {
       const cur = pickCurrentModules(modsByBatch[b.id]);
       const curSlots = [...new Set(cur.modules.map(m => (m.time_slot || '').trim()).filter(Boolean))];
-      const studentCount = (await db.prepare('SELECT COUNT(*) as cnt FROM students WHERE batch_id=?').get(b.id)).cnt;
+      // A student can be enrolled in a batch as a secondary via `enrollments` even
+      // when their primary students.batch_id points elsewhere — count those too, to
+      // match the "Batches:" list shown on the student's own profile.
+      const studentCount = (await db.prepare(
+        `SELECT COUNT(*) as cnt FROM students s WHERE s.batch_id=?
+           OR EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id=s.id AND e.batch_id=? AND e.status='active')`
+      ).get(b.id, b.id)).cnt;
       const sessionsDone = (await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).cnt;
       // Suspended rows are kept as records but are not live classes — counting them
       // would inflate the batch's session count after a suspend/postpone.
@@ -518,7 +524,14 @@ router.get('/:id', async (req, res) => {
       LEFT JOIN courses c ON b.course_id=c.id LEFT JOIN trainers t ON b.trainer_id=t.id
       LEFT JOIN users u ON t.user_id=u.id LEFT JOIN centers ctr ON b.center_id=ctr.id WHERE b.id=?`).get(req.params.id);
     if (!b) return res.status(404).json({ error: 'Batch not found' });
-    const students = await db.prepare('SELECT s.*, u.name FROM students s JOIN users u ON s.user_id=u.id WHERE s.batch_id=?').all(b.id);
+    // Same reasoning as the list endpoint's studentCount above: pick up students
+    // enrolled here only as a secondary batch (via `enrollments`), not just those
+    // whose primary students.batch_id is this batch.
+    const students = await db.prepare(
+      `SELECT s.*, u.name FROM students s JOIN users u ON s.user_id=u.id
+        WHERE s.batch_id=?
+           OR EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id=s.id AND e.batch_id=? AND e.status='active')`
+    ).all(b.id, b.id);
     const sessions = await db.prepare('SELECT * FROM sessions WHERE batch_id=? ORDER BY date DESC LIMIT 10').all(b.id);
     const moduleTrainers = await db.prepare(`SELECT bmt.trainer_id, bmt.module_id, bmt.time_slot, bmt.room, bmt.mode, sm.title AS module_title, u.name AS trainer_name
       FROM batch_module_trainers bmt
