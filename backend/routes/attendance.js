@@ -99,6 +99,10 @@ router.get('/my', async (req, res) => {
     const today = todayIST();
     // A batch can run more than one session in a day (e.g. two time slots) — return all of
     // them so the student can see what's scheduled, not just whichever comes first.
+    // Every batch the student is enrolled in is covered, not only the one named by
+    // students.batch_id: that column records the first batch they ever joined, so a
+    // second batch's class was missing from their own timetable entirely and they had
+    // no way to know a session was on, let alone check in to it.
     // Deliberately excludes s.attendance_code: that code is the proof-of-presence secret the
     // trainer displays as a QR/on-screen code — the student must scan/read it, never receive
     // it in advance from their own session data (that would let anyone check in from anywhere).
@@ -106,7 +110,10 @@ router.get('/my', async (req, res) => {
         s.end_time, s.topic_covered, s.trainer_id, s.room, s.meet_link, s.recording_url, s.status,
         s.planned_topic, s.trainer_notes, s.module_id, b.name as batch_name, b.time_slot, b.room, b.mode
       FROM sessions s LEFT JOIN batches b ON s.batch_id = b.id
-      WHERE s.batch_id = ? AND s.date = ? ORDER BY s.start_time`).all(student.batch_id, today);
+      WHERE s.date = ?
+        AND (s.batch_id = ? OR EXISTS (SELECT 1 FROM enrollments e
+             WHERE e.student_id = ? AND e.batch_id = s.batch_id AND e.status = 'active'))
+      ORDER BY s.start_time`).all(today, student.batch_id, student.id);
     const records = await db.prepare(`SELECT a.*, s.date, s.session_number,
         COALESCE(s.topic_covered, s.planned_topic) as topic, b.name as batch_name
       FROM attendance a
@@ -156,7 +163,16 @@ router.post('/code-checkin', async (req, res) => {
     // a null-batch duplicate is picked and check-in wrongly fails.
     const anyStudent = await db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id);
     if (!anyStudent) return res.status(403).json({ error: 'No student record is linked to your account.' });
-    const student = await db.prepare('SELECT * FROM students WHERE user_id = ? AND batch_id = ?').get(req.user.id, session.batch_id);
+    // batch_id alone answers "is this their FIRST batch", not "are they in this batch".
+    // The column is set once at admission and never rewritten, so a student added to a
+    // second batch was refused at the door of every session in it — told the session was
+    // not theirs while sitting in the room. enrollments is checked as well, which is
+    // where a second batch is actually recorded.
+    const student = await db.prepare(
+      `SELECT * FROM students WHERE user_id = ?
+         AND (batch_id = ? OR EXISTS (SELECT 1 FROM enrollments e
+              WHERE e.student_id = students.id AND e.batch_id = ? AND e.status = 'active'))`
+    ).get(req.user.id, session.batch_id, session.batch_id);
     if (!student) return res.status(403).json({ error: 'This session does not belong to your batch.' });
     const existing = await db.prepare('SELECT id FROM attendance WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
     if (existing) return res.json({ message: 'Already marked present', already: true, session_number: session.session_number, batch: session.batch_name, date: session.date });
@@ -180,7 +196,15 @@ router.get('/stats', async (req, res) => {
       const totalSess = Number((await db.prepare('SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=?').get(b.id)).cnt);
       // Attendance % is measured against sessions actually conducted, not future ones
       const doneSess = Number((await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(b.id)).cnt);
-      const students = await db.prepare('SELECT id FROM students WHERE batch_id=?').all(b.id);
+      // Everyone enrolled here, not just those whose stored batch_id names this batch.
+      // The denominator is student_count x sessions_held, so omitting a student dropped
+      // both their absences and their share of the total and the batch percentage came
+      // out flattering — the figure looked healthy precisely because the students who
+      // could not be marked were the ones left out of the sum.
+      const students = await db.prepare(
+        `SELECT id FROM students WHERE batch_id=?
+           OR EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id=students.id
+                      AND e.batch_id=? AND e.status='active')`).all(b.id, b.id);
       let totalPresent = 0, totalPossible = 0;
       for (const s of students) {
         totalPresent += Number((await db.prepare("SELECT COUNT(*) as cnt FROM attendance WHERE student_id=? AND batch_id=? AND status='present'").get(s.id, b.id)).cnt);
@@ -195,17 +219,31 @@ router.get('/stats', async (req, res) => {
 
 router.get('/at-risk', async (req, res) => {
   try {
-    let stuQ = "SELECT s.*, u.name, b.name as batch_name FROM students s JOIN users u ON s.user_id=u.id JOIN batches b ON s.batch_id=b.id WHERE s.status='active'";
+    // One row per student PER BATCH they are in, rather than per student.
+    //
+    // Attendance is recorded against a batch, so "at risk" is only meaningful about a
+    // batch: a student can sit comfortably above the threshold in one and never have
+    // been marked at all in another. Keying this off students.batch_id judged everyone
+    // solely on the first batch they ever joined, so a second batch's absences could not
+    // raise a flag no matter how many piled up — the case the whole list exists to catch.
+    let stuQ = `SELECT s.*, u.name, b.id AS risk_batch_id, b.name as batch_name
+      FROM students s JOIN users u ON s.user_id=u.id
+      JOIN batches b ON (b.id = s.batch_id
+           OR EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id=s.id
+                      AND e.batch_id=b.id AND e.status='active'))
+      WHERE s.status='active'`;
     if (req.user.role === 'trainer') {
       const scope = await trainerScope(req.user.id);
-      stuQ += ' AND s.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
+      // Filter on the batch being judged, not the student's stored one, or a trainer
+      // would be shown a risk belonging to a batch they do not teach.
+      stuQ += ' AND b.id IN (' + inClause(scope ? scope.batchIds : []) + ')';
     }
     const students = await db.prepare(stuQ).all();
     const atRisk = [];
     for (const s of students) {
-      const total = Number((await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(s.batch_id)).cnt);
+      const total = Number((await db.prepare("SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=? AND status='completed'").get(s.risk_batch_id)).cnt);
       if (total === 0) continue;
-      const present = Number((await db.prepare("SELECT COUNT(*) as cnt FROM attendance WHERE student_id=? AND batch_id=? AND status='present'").get(s.id, s.batch_id)).cnt);
+      const present = Number((await db.prepare("SELECT COUNT(*) as cnt FROM attendance WHERE student_id=? AND batch_id=? AND status='present'").get(s.id, s.risk_batch_id)).cnt);
       const pct = Math.min(100, Math.round((present / total) * 100));
       if (pct < 75) atRisk.push({ ...s, attendance_pct: pct, risk_level: pct < 60 ? 'high' : 'medium' });
     }
