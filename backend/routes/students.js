@@ -354,11 +354,35 @@ router.get('/', async (req, res) => {
         LEFT JOIN courses c ON b.course_id=c.id LEFT JOIN centers ctr ON s.center_id=ctr.id
         WHERE 1=1`;
       const params = [];
-      if (batch_id) { q += ' AND s.batch_id=?'; params.push(batch_id); }
+      // Who is in this batch — asked by the attendance marking screen.
+      //
+      // students.batch_id holds ONE batch, the first a student was put in, and it is
+      // never rewritten when they join another. Enrolments live in the enrollments
+      // table. Filtering on the column alone therefore answered "whose FIRST batch is
+      // this" rather than "who is in this batch", and everyone added to a second batch
+      // silently vanished from the roster: batch 25 listed 4 of its 7 students, so
+      // Soni, Tharun and Gireesh could not be marked present or absent at all.
+      //
+      // Both sources are read because neither is complete on its own. The column still
+      // carries students whose enrolments predate the enrollments table, so dropping it
+      // would lose them; the table carries everyone since.
+      if (batch_id) {
+        q += ` AND (s.batch_id=? OR EXISTS (SELECT 1 FROM enrollments e_b
+                 WHERE e_b.student_id=s.id AND e_b.batch_id=? AND e_b.status='active'))`;
+        params.push(batch_id, batch_id);
+      }
       if (status)   { q += ' AND s.status=?';   params.push(status); }
       if (req.user.role === 'trainer') {
         const scope = await trainerScope(req.user.id);
-        q += ' AND s.batch_id IN (' + inClause(scope ? scope.batchIds : []) + ')';
+        const scopeIds = inClause(scope ? scope.batchIds : []);
+        // Enrolment-aware for the same reason, and it has to be or the filter above
+        // achieves nothing: a trainer asking for their own batch would still lose any
+        // student whose stored batch_id names a batch somebody else teaches. This
+        // widens nothing — it admits a student only if they are actively enrolled in a
+        // batch this trainer already teaches.
+        q += ` AND (s.batch_id IN (${scopeIds}) OR EXISTS (SELECT 1 FROM enrollments e_s
+                 WHERE e_s.student_id=s.id AND e_s.status='active'
+                   AND e_s.batch_id IN (${scopeIds})))`;
       }
       const centerIds = await centerScopeIds(req.user);
       if (centerIds) { q += ' AND s.center_id IN (' + inClause(centerIds) + ')'; }
@@ -366,7 +390,15 @@ router.get('/', async (req, res) => {
       rows = await db.prepare(q).all(...params);
     }
     const result = [];
-    for (const s of rows) result.push({ ...s, ...(await getAttPct(s.id, s.batch_id)) });
+    // Attendance is counted per batch, so a roster has to report the percentage for the
+    // batch that was asked about. Using s.batch_id would have shown a multi-batch
+    // student their FIRST batch's figure while they sat in a list for another one —
+    // two different students on the same screen silently measured against different
+    // batches. Without a batch_id the caller wants the student overall, so the stored
+    // column stays right for that case.
+    const pctBatch = req.user.role !== 'student' && req.query.batch_id
+      ? Number(req.query.batch_id) : null;
+    for (const s of rows) result.push({ ...s, ...(await getAttPct(s.id, pctBatch || s.batch_id)) });
     res.json(result);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
