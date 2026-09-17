@@ -13291,7 +13291,12 @@ async function loadAttendance() {
     }
 
     try {
-      const students = await api('GET', '/students');
+      // One row per student PER BATCH. /students returns a student once, tagged with the
+      // first batch they ever joined, so anyone in two batches was listed under the wrong
+      // one — and this table's dropdown filters on that tag, so picking their second batch
+      // hid them entirely. /attendance/by-student is keyed on actual enrolment, so each
+      // batch shows its real roster and each row's figures belong to the batch named in it.
+      const students = await api('GET', '/attendance/by-student');
       const stuTbody = document.getElementById('att-student-table');
       if(stuTbody) {
         stuTbody.innerHTML = students.map(s => {

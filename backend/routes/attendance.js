@@ -4,6 +4,10 @@ const { db } = require('../database');
 const { authenticate } = require('../middleware/auth');
 const { requirePerm } = require('../middleware/perm');
 const { trainerScope, inClause } = require('../middleware/trainer-scope');
+// The By Student table used to be fed by GET /students, which center-scopes its rows.
+// Imported so moving it onto /by-student keeps that restriction rather than quietly
+// showing centre-limited staff every centre.
+const { centerScopeIds } = require('../middleware/center-scope');
 const notify = require('../notifications');
 const { getAttendanceStats, getAttendanceBreakdown } = require('../lib/attendance-stats');
 const router = express.Router();
@@ -180,6 +184,57 @@ router.post('/code-checkin', async (req, res) => {
     await db.prepare('INSERT INTO attendance (session_id, student_id, batch_id, status, mode, marked_by) VALUES (?,?,?,?,?,?)').run(session.id, student.id, session.batch_id, 'present', 'qr', req.user.id);
     notify.notifySessionPresent({ studentName: req.user.name, studentEmail: req.user.email, batchName: session.batch_name, sessionNumber: session.session_number, date: session.date }).catch(() => {});
     res.json({ message: 'Attendance marked successfully', session_number: session.session_number, batch: session.batch_name, date: session.date });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /attendance/by-student — the "By Student" table: one row per student PER BATCH.
+//
+// The table lists a student with a batch and that batch's figures, so it has to be
+// keyed on membership, not on the student. It used to be built from GET /students,
+// one row each, labelled with students.batch_id — the first batch a student ever
+// joined. A student in two batches therefore appeared once, under the wrong batch, and
+// the batch dropdown filters on that label, so selecting PIAA-2026-008 hid them: the
+// trainer saw 4 of 7 and the three with an older primary batch were filed under it.
+//
+// The figures were wrong in the same way even when the row was visible — sessions and
+// attendance % came from the first batch while the row claimed to describe another.
+//
+// Kept separate from GET /students deliberately. That endpoint returns one row per
+// student and the Students page counts on it; emitting duplicates there to satisfy this
+// table would break every other reader.
+router.get('/by-student', async (req, res) => {
+  try {
+    let q = `SELECT s.id AS student_id, u.name, s.student_code, b.id AS batch_id,
+                    b.name AS batch_name
+               FROM students s
+               JOIN users u ON u.id = s.user_id
+               JOIN batches b ON (b.id = s.batch_id
+                    OR EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id = s.id
+                               AND e.batch_id = b.id AND e.status = 'active'))
+              WHERE s.status = 'active'`;
+    if (req.user.role === 'trainer') {
+      const scope = await trainerScope(req.user.id);
+      // Scoped on the batch the row is about, so a trainer sees a student's figures for
+      // the batches they teach and not for any other batch that student is in.
+      q += ' AND b.id IN (' + inClause(scope ? scope.batchIds : []) + ')';
+    }
+    const centerIds = await centerScopeIds(req.user);
+    if (centerIds) q += ' AND s.center_id IN (' + inClause(centerIds) + ')';
+    q += ' ORDER BY b.name, u.name';
+    const rows = await db.prepare(q).all();
+    const out = [];
+    for (const r of rows) {
+      const total = Number((await db.prepare('SELECT COUNT(*) as cnt FROM sessions WHERE batch_id=?').get(r.batch_id)).cnt);
+      const st = await getAttendanceStats(r.student_id, r.batch_id);
+      out.push({
+        student_id: r.student_id, name: r.name, student_code: r.student_code,
+        batch_id: r.batch_id, batch_name: r.batch_name,
+        sessions_total: total, sessions_done: st.sessions_occurred,
+        sessions_present: st.sessions_present, sessions_absent: st.sessions_absent,
+        attendance_pct: st.present_pct,
+      });
+    }
+    res.json(out);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
