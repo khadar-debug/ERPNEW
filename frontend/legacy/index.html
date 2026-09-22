@@ -29,7 +29,10 @@
       <input type="email" id="login-email" placeholder="you@rooman.com" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'">
     </div>
     <div style="margin-bottom:24px">
-      <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Password</label>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px">
+        <label style="font-size:13px;font-weight:600;color:#334155">Password</label>
+        <a href="#" onclick="showForgotCard();return false" style="font-size:12.5px;font-weight:600;color:#5b3df5;text-decoration:none">Forgot password?</a>
+      </div>
       <div style="position:relative">
         <input type="password" id="login-password" placeholder="Your password" style="width:100%;padding:12px 46px 12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'" onkeydown="if(event.key==='Enter')doLogin()">
         <button type="button" id="login-password-toggle" onclick="toggleLoginPassword()" aria-label="Show password" title="Show password" style="position:absolute;top:50%;right:10px;transform:translateY(-50%);background:none;border:none;cursor:pointer;padding:6px;color:#64748b;display:flex;align-items:center;line-height:0">
@@ -65,6 +68,49 @@
     <div style="text-align:center;margin-top:14px">
       <a href="#" onclick="cancelForcedPwdChange();return false" style="font-size:12px;color:#6b7280">Sign out</a>
     </div>
+  </div>
+
+  <!-- Step 1 of forgot-password: ask where to send the link. Styled as a peer of
+       #login-card (not #pwd-change-card, which predates the login redesign). -->
+  <div id="forgot-card" style="display:none;background:#fff;width:100%;max-width:420px;border:1px solid #e6e8f0;border-radius:22px;padding:40px 36px;box-shadow:0 18px 50px rgba(30,27,75,.12)">
+    <div style="text-align:center;margin-bottom:24px">
+      <img src="/logo.png" alt="Rooman" style="height:38px;width:auto;margin:0 auto 16px;display:block">
+      <div style="font-family:'Instrument Serif',Georgia,serif;font-size:34px;line-height:1.1;letter-spacing:-.01em;color:#0f172a">Forgot password?</div>
+      <div style="font-size:14px;color:#64748b;margin-top:8px;line-height:1.5">Enter your email and we'll send you a link to set a new one.</div>
+    </div>
+    <div id="forgot-error" style="display:none;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:11px 14px;border-radius:10px;font-size:13px;margin-bottom:16px;text-align:center"></div>
+    <div id="forgot-sent" style="display:none;background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;padding:12px 14px;border-radius:10px;font-size:13px;margin-bottom:16px;text-align:center;line-height:1.5"></div>
+    <div id="forgot-form">
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Email Address</label>
+        <input type="email" id="forgot-email" placeholder="you@rooman.com" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'" onkeydown="if(event.key==='Enter')submitForgotPassword()">
+      </div>
+      <button id="forgot-btn" onclick="submitForgotPassword()" style="width:100%;padding:14px;background:linear-gradient(90deg,#2563eb,#9333ea);color:#fff;border:none;border-radius:999px;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;transition:opacity .15s,transform .15s;box-shadow:0 10px 24px rgba(91,61,245,.28)" onmouseover="this.style.opacity='.92';this.style.transform='translateY(-1px)'" onmouseout="this.style.opacity='1';this.style.transform='none'">Send Reset Link</button>
+    </div>
+    <div style="text-align:center;margin-top:22px;font-size:13.5px;color:#64748b">← <a href="#" onclick="showLoginCard();return false" style="color:#5b3df5;font-weight:600;text-decoration:none">Back to sign in</a></div>
+  </div>
+
+  <!-- Step 2: shown when the page is opened with ?reset_token=… from the email. -->
+  <div id="reset-card" style="display:none;background:#fff;width:100%;max-width:420px;border:1px solid #e6e8f0;border-radius:22px;padding:40px 36px;box-shadow:0 18px 50px rgba(30,27,75,.12)">
+    <div style="text-align:center;margin-bottom:24px">
+      <img src="/logo.png" alt="Rooman" style="height:38px;width:auto;margin:0 auto 16px;display:block">
+      <div style="font-family:'Instrument Serif',Georgia,serif;font-size:34px;line-height:1.1;letter-spacing:-.01em;color:#0f172a">Set a new password</div>
+      <div id="reset-for" style="font-size:14px;color:#64748b;margin-top:8px"></div>
+    </div>
+    <div id="reset-error" style="display:none;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:11px 14px;border-radius:10px;font-size:13px;margin-bottom:16px;text-align:center"></div>
+    <div id="reset-done" style="display:none;background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;padding:12px 14px;border-radius:10px;font-size:13px;margin-bottom:16px;text-align:center;line-height:1.5"></div>
+    <div id="reset-form">
+      <div style="margin-bottom:16px">
+        <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">New Password</label>
+        <input type="password" id="reset-new" placeholder="Min 8 chars, letters &amp; numbers" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'">
+      </div>
+      <div style="margin-bottom:20px">
+        <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Confirm New Password</label>
+        <input type="password" id="reset-confirm" placeholder="Re-enter new password" style="width:100%;padding:12px 14px;border:1px solid #e6e8f0;border-radius:12px;font-size:15px;color:#0f172a;outline:none;font-family:inherit;transition:border-color .15s,box-shadow .15s" onfocus="this.style.borderColor='#5b3df5';this.style.boxShadow='0 0 0 3px rgba(91,61,245,.15)'" onblur="this.style.borderColor='#e6e8f0';this.style.boxShadow='none'" onkeydown="if(event.key==='Enter')submitPasswordReset()">
+      </div>
+      <button id="reset-btn" onclick="submitPasswordReset()" style="width:100%;padding:14px;background:linear-gradient(90deg,#2563eb,#9333ea);color:#fff;border:none;border-radius:999px;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;transition:opacity .15s,transform .15s;box-shadow:0 10px 24px rgba(91,61,245,.28)" onmouseover="this.style.opacity='.92';this.style.transform='translateY(-1px)'" onmouseout="this.style.opacity='1';this.style.transform='none'">Update Password</button>
+    </div>
+    <div style="text-align:center;margin-top:22px;font-size:13.5px;color:#64748b">← <a href="#" onclick="showLoginCard();return false" style="color:#5b3df5;font-weight:600;text-decoration:none">Back to sign in</a></div>
   </div>
 </div>
 
@@ -3487,6 +3533,29 @@
       </div>
     </div>
     <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modal-attendance-breakdown')">Close</button></div>
+  </div>
+</div>
+
+<!-- Every session of ONE course/batch, opened from the "View All Sessions" button on
+     each course card in the student profile. Distinct from the Attendance Breakdown
+     above: that one is the detail behind the present% figure and stops at today, this
+     one is the full schedule including sessions still to come. -->
+<div class="modal-overlay" id="modal-course-sessions">
+  <div class="modal-box" style="max-width:920px">
+    <div class="modal-header">
+      <h3 id="cs-title">Course Sessions</h3>
+      <button class="modal-close" onclick="closeModal('modal-course-sessions')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="cs-summary" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Module</th><th>Topic</th><th>Trainer</th><th>Attendance</th></tr></thead>
+          <tbody id="cs-tbody"><tr><td colspan="7" style="text-align:center;color:var(--gray-400)">Loading&hellip;</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modal-course-sessions')">Close</button></div>
   </div>
 </div>
 
@@ -7141,6 +7210,161 @@ async function submitForcedPwdChange() {
   }
 }
 
+// ---- Forgot password (self-service reset by emailed link) -------------------
+// Three cards share #login-screen: #login-card, #forgot-card (ask for the email)
+// and #reset-card (choose the new password, reached from the emailed link).
+// Backed by /api/auth/forgot-password and /api/auth/reset-password.
+
+// Reads ?reset_token=… — the query the emailed link carries. Returns '' when
+// absent, so it doubles as "did the user arrive from a reset email?".
+function resetTokenFromUrl() {
+  try {
+    const t = new URLSearchParams(window.location.search).get('reset_token') || '';
+    return /^[a-f0-9]{64}$/i.test(t) ? t : '';
+  } catch (e) { return ''; }
+}
+
+// Only one of the three cards is ever visible.
+function showAuthCard(which) {
+  ['login-card', 'forgot-card', 'reset-card', 'pwd-change-card'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = (id === which) ? 'block' : 'none';
+  });
+  const ls = document.getElementById('login-screen');
+  if (ls) { ls.style.display = 'flex'; ls.style.opacity = '1'; }
+}
+
+function showLoginCard() {
+  showAuthCard('login-card');
+  // Leaving the reset flow should also drop the token out of the address bar,
+  // so a refresh (or a shared URL) doesn't drag the user back into it.
+  if (resetTokenFromUrl() && window.history && window.history.replaceState) {
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+  const el = document.getElementById('login-email');
+  if (el) el.focus();
+}
+
+function showForgotCard() {
+  showAuthCard('forgot-card');
+  document.getElementById('forgot-error').style.display = 'none';
+  document.getElementById('forgot-sent').style.display = 'none';
+  document.getElementById('forgot-form').style.display = 'block';
+  // Carry over whatever they already typed on the login card — they almost
+  // always typed their email before discovering they'd forgotten the password.
+  const typed = (document.getElementById('login-email') || {}).value || '';
+  const el = document.getElementById('forgot-email');
+  el.value = typed.trim();
+  el.focus();
+}
+
+async function submitForgotPassword() {
+  const email = document.getElementById('forgot-email').value.trim().toLowerCase();
+  const errEl = document.getElementById('forgot-error');
+  const okEl = document.getElementById('forgot-sent');
+  const btn = document.getElementById('forgot-btn');
+  errEl.style.display = 'none';
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    errEl.textContent = 'Please enter a valid email address';
+    errEl.style.display = 'block';
+    return;
+  }
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const data = await res.json().catch(function() { return {}; });
+    if (!res.ok) throw new Error(data.error || 'Could not send the reset link');
+    // The server answers identically for a registered and an unregistered
+    // address (it will not confirm who has an account), so the UI must not
+    // promise that an email is definitely on its way either. The follow-up line
+    // exists because the conditional sentence alone was being read as "accepted"
+    // — it says plainly that silence means the address is not registered, which
+    // still gives away nothing to someone probing for valid accounts.
+    okEl.innerHTML = (data.message || 'If an account exists for this email, a reset link has been sent to it.')
+      + '<br><span style="color:#166534;font-size:12px">The link expires in 30 minutes.</span>'
+      + '<br><span style="color:#166534;font-size:12px;opacity:.85">Nothing will arrive if that address is not registered — in that case contact your coordinator.</span>';
+    okEl.style.display = 'block';
+    document.getElementById('forgot-form').style.display = 'none';
+  } catch (e) {
+    errEl.textContent = e.message || 'Could not send the reset link. Please try again.';
+    errEl.style.display = 'block';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send Reset Link';
+  }
+}
+
+// Opened from the emailed link. Checks the token before showing the form, so a
+// stale link says so immediately instead of after the password is typed twice.
+async function showResetCard() {
+  showAuthCard('reset-card');
+  const errEl = document.getElementById('reset-error');
+  const formEl = document.getElementById('reset-form');
+  const forEl = document.getElementById('reset-for');
+  document.getElementById('reset-done').style.display = 'none';
+  errEl.style.display = 'none';
+  formEl.style.display = 'none';
+  forEl.textContent = 'Checking your link…';
+  try {
+    const res = await fetch('/api/auth/reset-password/' + encodeURIComponent(resetTokenFromUrl()));
+    const data = await res.json().catch(function() { return {}; });
+    if (!res.ok) throw new Error(data.error || 'This reset link is invalid or has expired.');
+    forEl.textContent = 'for ' + (data.email || 'your account');
+    formEl.style.display = 'block';
+    document.getElementById('reset-new').value = '';
+    document.getElementById('reset-confirm').value = '';
+    document.getElementById('reset-new').focus();
+  } catch (e) {
+    forEl.textContent = '';
+    errEl.textContent = e.message || 'This reset link is invalid or has expired.';
+    errEl.style.display = 'block';
+  }
+}
+
+async function submitPasswordReset() {
+  const nw = document.getElementById('reset-new').value;
+  const cf = document.getElementById('reset-confirm').value;
+  const errEl = document.getElementById('reset-error');
+  const okEl = document.getElementById('reset-done');
+  const btn = document.getElementById('reset-btn');
+  const fail = function(msg) { errEl.textContent = msg; errEl.style.display = 'block'; };
+  errEl.style.display = 'none';
+  // Mirrors the server's rules (routes/auth.js passwordComplaint) so the common
+  // mistakes are caught without a round trip. The server still enforces them.
+  if (nw.length < 8) return fail('New password must be at least 8 characters');
+  if (!/[a-zA-Z]/.test(nw) || !/[0-9]/.test(nw)) return fail('New password must contain at least one letter and one number');
+  if (nw !== cf) return fail('New password and confirmation do not match');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: resetTokenFromUrl(), new_password: nw })
+    });
+    const data = await res.json().catch(function() { return {}; });
+    if (!res.ok) throw new Error(data.error || 'Could not reset your password');
+    document.getElementById('reset-form').style.display = 'none';
+    okEl.textContent = data.message || 'Password updated. You can sign in with your new password.';
+    okEl.style.display = 'block';
+    // Any session already open in this browser belongs to the old password.
+    try {
+      localStorage.removeItem('erp_token');
+      localStorage.removeItem('erp_role');
+      localStorage.removeItem('erp_name');
+      localStorage.removeItem('erp_user');
+    } catch (e) {}
+    token = null;
+    setTimeout(showLoginCard, 2200);
+  } catch (e) {
+    fail(e.message || 'Could not reset your password. Please request a new link.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Update Password';
+  }
+}
+
 // Tracks whether we've loaded the initial landing page's data for this login, so
 // the post-refresh repaint in applyRoleAccessAPI() doesn't reload it.
 let _landedInitialPage = false;
@@ -7827,6 +8051,10 @@ let currentUser = JSON.parse(localStorage.getItem('erp_user') || 'null');
 
 // Auto-restore session if token exists in localStorage
 (function restoreSession() {
+  // Arriving from a password-reset email beats any saved session: someone who
+  // can't remember their password may still have a stale token in this browser,
+  // and dropping them straight into the app would swallow the link they clicked.
+  if (resetTokenFromUrl()) { showResetCard(); return; }
   const savedRole = localStorage.getItem('erp_role');
   const savedName = localStorage.getItem('erp_name');
   if (token && savedRole) {
@@ -11829,24 +12057,32 @@ async function persistBatchFromForm() {
   // overlap (10:00-12:00 and 11:00-13:00) can neither run together nor queue
   // cleanly, so those are still rejected. Mirrors the backend check.
   const groupSize = schedule_mode === 'parallel' ? batchParallelGroupSize() : null;
-  if (schedule_mode === 'parallel' && moduleAssignments.length > 1) {
+  // Only modules still being taught hold a slot. A completed one has handed its slot
+  // back — usually to the very module replacing it — so counting it blocked the
+  // replacement: AF-2026-007 refused Capstone at 14:30-16:30 because a *finished*
+  // Phase 1 still "held" 14:00-16:00. The add-a-module action has excluded completed
+  // modules for a while; this form never did. Mirrors the backend check.
+  // _nbModuleProgress is empty in create mode, so nothing is filtered there.
+  const _mtDone = mid => (_nbModuleProgress[Number(mid)] || {}).module_status === 'completed';
+  const liveAssignments = moduleAssignments.filter(a => (a.module_ids || []).some(id => !_mtDone(id)));
+  if (schedule_mode === 'parallel' && liveAssignments.length > 1) {
     const overlap = (a, b) => { const [s1,e1] = a.split('-'), [s2,e2] = b.split('-'); return !(e1 <= s2 || e2 <= s1); };
-    for (const a of moduleAssignments) {
+    for (const a of liveAssignments) {
       if (!a.time_slot) { toast('In parallel mode every trainer needs their own daily time slot', 'error'); return null; }
       const [s, e] = a.time_slot.split('-');
       if (!s || !e || e <= s) { toast('Each trainer\'s slot must end after it starts', 'error'); return null; }
     }
-    for (let i = 0; i < moduleAssignments.length; i++) {
-      for (let j = i + 1; j < moduleAssignments.length; j++) {
-        const a = moduleAssignments[i].time_slot, b = moduleAssignments[j].time_slot;
+    for (let i = 0; i < liveAssignments.length; i++) {
+      for (let j = i + 1; j < liveAssignments.length; j++) {
+        const a = liveAssignments[i].time_slot, b = liveAssignments[j].time_slot;
         if (a !== b && overlap(a, b)) {
           toast('Trainer slots ' + a + ' and ' + b + ' partly overlap — give them the same slot to run one after the other, or slots that do not clash to run side by side', 'error');
           return null;
         }
       }
     }
-    const distinctSlots = new Set(moduleAssignments.map(a => a.time_slot)).size;
-    const needed = Math.min(groupSize, moduleAssignments.length);
+    const distinctSlots = new Set(liveAssignments.map(a => a.time_slot)).size;
+    const needed = Math.min(groupSize, liveAssignments.length);
     if (distinctSlots < needed) {
       toast('This batch runs ' + groupSize + ' modules at a time but the trainers share only ' + distinctSlots + ' distinct time slot' + (distinctSlots !== 1 ? 's' : '') + ' — give ' + needed + ' of them different slots, or lower "Modules at a time"', 'error');
       return null;
@@ -17850,6 +18086,87 @@ async function openAttendanceBreakdown(studentId, batchId, studentName, batchNam
   }
 }
 
+// Every session of ONE course/batch — opened by "View All Sessions" on a course card
+// in the student profile. Unlike openAttendanceBreakdown() above this shows the whole
+// schedule, upcoming sessions included, and distinguishes a session nobody marked from
+// a real absence. Those two must stay apart: a blank register is an admin gap, and
+// printing it as "Absent" makes the student look responsible for it.
+async function openCourseSessions(studentId, batchId, courseName, batchName) {
+  const titleBits = [courseName, batchName].filter(Boolean).join(' \u00B7 ');
+  document.getElementById('cs-title').textContent = 'Sessions' + (titleBits ? ' \u2014 ' + titleBits : '');
+  const tbody = document.getElementById('cs-tbody');
+  const sumEl = document.getElementById('cs-summary');
+  sumEl.innerHTML = '';
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400)">Loading\u2026</td></tr>';
+  openModal('modal-course-sessions');
+  try {
+    const data = await api('GET', '/students/' + studentId + '/sessions?batch_id=' + batchId);
+    const sess = data.sessions || [];
+    const sm = data.summary || {};
+    const chip = (label, n, colour) => !n ? '' :
+      '<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:12px;'
+      + 'background:' + colour.bg + ';color:' + colour.fg + ';font-weight:600">' + label
+      + '<b style="font-weight:700">' + n + '</b></span>';
+    sumEl.innerHTML =
+        chip('Total', sm.total || 0,   { bg: 'var(--gray-100)', fg: 'var(--gray-700)' })
+      + chip('Present', sm.present || 0, { bg: '#dcfce7', fg: '#166534' })
+      + chip('Absent', sm.absent || 0,   { bg: '#fee2e2', fg: '#991b1b' })
+      + chip('On leave', sm.leave || 0,  { bg: '#ede9fe', fg: '#5b21b6' })
+      + chip('Not marked', sm.unmarked || 0, { bg: '#fef3c7', fg: '#92400e' })
+      + chip('Upcoming', sm.upcoming || 0,   { bg: '#e0e7ff', fg: '#3730a3' });
+    if (!sess.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--gray-400);padding:16px">No sessions have been scheduled for this batch yet</td></tr>';
+      return;
+    }
+    const statusCell = (st) => {
+      if (st === 'present')  return '<span class="badge badge-green">Present</span>';
+      if (st === 'absent')   return '<span class="badge badge-red">Absent</span>';
+      if (st === 'leave')    return '<span class="badge badge-purple">On leave</span>';
+      if (st === 'upcoming') return '<span class="badge badge-blue">Upcoming</span>';
+      // Kept apart from Absent on purpose: the register was never filled in for this
+      // session, which says nothing about whether the student turned up.
+      if (st === 'unmarked') return '<span class="badge badge-yellow">Not marked</span>';
+      return '<span class="badge badge-yellow">' + esc(st || '\u2014') + '</span>';
+    };
+    // `topic` is COALESCE(topic_covered, planned_topic), and on a syllabus-driven batch
+    // that field holds the trainer's full write-up for every topic in the session, joined
+    // with " | " — several hundred words. Printed raw it made each row ~180px tall and the
+    // 87-row table unreadable. Each segment is "Title — description", so keep the titles
+    // and hang the full text off the title attribute rather than dropping it.
+    const topicCell = (raw) => {
+      const full = String(raw || '').trim();
+      if (!full) return '<td>\u2014</td>';
+      const heads = full.split('|').map(part => {
+        const seg = part.trim();
+        const dash = seg.indexOf('\u2014');
+        const head = dash > 0 ? seg.slice(0, dash).trim() : seg;
+        return head.length > 70 ? head.slice(0, 70).trim() + '\u2026' : head;
+      }).filter(Boolean);
+      const short = heads.join(' \u00B7 ') || full.slice(0, 70);
+      return '<td title="' + esc(full) + '" style="min-width:220px">' + esc(short) + '</td>';
+    };
+    tbody.innerHTML = sess.map(r => {
+      const time = (r.start_time || '') + (r.end_time ? ' \u2013 ' + r.end_time : '');
+      // A suspended or cancelled session still belongs in the list — leaving it out
+      // would silently renumber the course — but it must not read as a normal class.
+      const susp = (r.session_status === 'suspended' || r.session_status === 'cancelled')
+        ? ' <span class="badge badge-red" style="font-size:9px">' + esc(r.session_status) + '</span>' : '';
+      return '<tr>'
+        + '<td>#' + (r.session_number != null ? r.session_number : '\u2014') + '</td>'
+        + '<td style="white-space:nowrap">' + esc(r.date || '\u2014') + susp + '</td>'
+        + '<td style="white-space:nowrap">' + esc(time || '\u2014') + '</td>'
+        + '<td>' + esc(r.module_title || '\u2014') + '</td>'
+        + topicCell(r.topic)
+        + '<td style="white-space:nowrap">' + esc(r.trainer_name || '\u2014') + '</td>'
+        + '<td style="white-space:nowrap">' + statusCell(r.attendance_status) + '</td>'
+        + '</tr>';
+    }).join('');
+  } catch (e) {
+    sumEl.innerHTML = '';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:16px">Error: ' + esc(e.message) + '</td></tr>';
+  }
+}
+
 // ===================================================
 // CERTIFICATES
 // ===================================================
@@ -22248,15 +22565,59 @@ function _renderStudentCourseSection(s, opts) {
           + meta + ' &nbsp;<span class="badge '+stCls+'" style="font-size:10px">'+stTxt+'</span>'
           + '<span style="float:right;margin-left:8px">'+viewBtn+'</span>'
           + '<span style="float:right;color:var(--gray-400);font-size:11px;padding:4px 6px 0 0">'+g.rows.length+' installment'+(g.rows.length===1?'':'s')+'</span>'
+          // Floats are out of flow, so without this the <summary> is only as tall as
+          // its text line and the count + View Invoice button hang out through the
+          // bottom border of the group. Clearing them makes the summary contain them.
+          + '<span style="display:block;clear:both;font-size:0;line-height:0"></span>'
           + '</summary><div style="padding:0 10px 10px">'+body+'</div></details>';
       }).join('');
       instBlock = '<div style="margin-bottom:16px"><div style="font-weight:600;font-size:13px;margin-bottom:6px">Fee Installments</div>'+parts+'</div>';
     }
   }
-  const attRows = (s.recent_attendance||[]).slice(0,5).map(a =>
-    '<tr><td>'+(a.date||'—')+'</td><td>'+(a.topic_covered||'—')+'</td>'
-    +'<td><span class="badge '+(a.status==='present'?'badge-green':'badge-red')+'">'+a.status+'</span></td></tr>'
-  ).join('');
+  // ── Sessions: one button per course, opening THAT course's sessions ──────────
+  //
+  // This replaced a "Recent Attendance" table that listed s.recent_attendance — a
+  // student-wide feed (GET /students/:id builds it with WHERE student_id = ? and no
+  // batch filter, LIMIT 10). It showed the same ten rows no matter how many courses
+  // the person held, so rows were filed under courses they had nothing to do with.
+  // Each button asks the server for ONE batch; see GET /students/:id/sessions.
+  //
+  // Driven by _stuBatchIds/enrolled_batches, NOT students.batch_id. That column holds
+  // only the primary batch, so on a three-course record (student 14 sits in AF-2026-006,
+  // PICS-2026-001 and PICS-2026-007) it would render a single button and quietly drop
+  // the other two courses — the exact failure this feature exists to remove.
+  const _csBatches = (Array.isArray(s.enrolled_batches) && s.enrolled_batches.length)
+    ? s.enrolled_batches
+    : (Number(s.batch_id) ? [{ batch_id: Number(s.batch_id), batch_name: s.batch_name, course_name: s.course_name }] : []);
+  const _csArg = v => JSON.stringify(String(v == null ? '' : v)).replace(/"/g, '&quot;');
+  // The card header already states "Course: X" a few lines above, so spelling the course
+  // out on every button just made two very wide buttons that differed only in their last
+  // word. Name the course on the button ONLY when this card's batches span more than one
+  // of them — the case where the batch code alone would hide which course it belongs to.
+  const _csManyCourses = new Set(_csBatches.map(b => String(b.course_name || ''))).size > 1;
+  const sessionsBlock = _csBatches.length
+    ? '<div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Sessions</div>'
+      + '<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">'
+      + _csBatches.map(b => {
+          const bid = Number(b.batch_id) || 0;
+          if (!bid) return '';
+          const course = b.course_name || '';
+          // Whatever tells these buttons apart goes in the muted tail: the batch code
+          // always, the course as well when the card mixes courses. Several of these sit
+          // one under the other, so "View Sessions" on its own would be three identical
+          // buttons and no way to tell which one you are about to open.
+          const tail = [ _csManyCourses ? course : '', b.batch_name || '' ].filter(Boolean).join(' \u00B7 ');
+          return '<button class="btn btn-outline btn-sm" style="text-align:left"'
+            + ' title="Every session in ' + esc(b.batch_name || 'this batch') + (course ? ' (' + esc(course) + ')' : '') + '"'
+            + ' onclick="openCourseSessions(' + s.id + ',' + bid + ',' + _csArg(course) + ',' + _csArg(b.batch_name) + ')">'
+            + 'View Sessions' + (tail ? ' <span style="opacity:.6;font-weight:400">\u00B7 ' + esc(tail) + '</span>' : '')
+            + '</button>';
+        }).join('')
+      + '</div>'
+      + '<div style="font-size:11.5px;color:var(--gray-500);margin-top:6px">Every scheduled session, with what this student did in each.</div>'
+      + '</div>'
+    : '<div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Sessions</div>'
+      + '<div style="font-size:12px;color:var(--gray-400)">This record has no batch, so it has no sessions.</div></div>';
   // Audit trail: cancelled invoices and voided receipts for THIS record.
   //
   // WHY THIS BLOCK IS OPEN BY DEFAULT AND LABELLED PER DOCUMENT TYPE
@@ -22489,7 +22850,7 @@ function _renderStudentCourseSection(s, opts) {
     +instBlock
     +revisionBlock
     +cancelledBlock
-    +(attRows ? '<div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Recent Attendance</div><table style="width:100%;font-size:12px"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Topic</th><th style="text-align:left">Status</th></tr></thead><tbody>'+attRows+'</tbody></table></div>' : '')
+    +sessionsBlock
     +'</div>';
 }
 
