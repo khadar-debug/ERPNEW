@@ -66,6 +66,30 @@ const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 500 });
 app.use('/api/', limiter);
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: { error: 'Too many login attempts' } });
 app.use('/api/auth/login', authLimiter);
+// Password reset is unauthenticated, so it is throttled per IP. Two separate
+// buckets, because the two halves have very different honest traffic:
+//
+//   forgot-password sends real email, so it is the tighter of the two. The
+//   important defence is not here though — it is the per-ACCOUNT cap in
+//   routes/auth.js, since ten IPs targeting one address would sail past any
+//   per-IP number.
+//
+//   reset-password is only reached by someone already holding a 32-byte token,
+//   which is not guessable, so the limit exists for abuse-of-service rather than
+//   brute force. It has to absorb the GET validate on every open of the link
+//   plus a few rejected passwords, and a whole centre shares one public IP —
+//   a low number here locks out colleagues of whoever is resetting.
+const skipInTests = () => process.env.NODE_ENV === 'test';
+const forgotLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 15, skip: skipInTests,
+  message: { error: 'Too many password reset requests. Please try again later.' },
+});
+const resetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 40, skip: skipInTests,
+  message: { error: 'Too many password reset attempts. Please try again later.' },
+});
+app.use('/api/auth/forgot-password', forgotLimiter);
+app.use('/api/auth/reset-password', resetLimiter);
 
 async function syncEnvToSettings() {
   try {

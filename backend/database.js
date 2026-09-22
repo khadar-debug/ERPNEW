@@ -271,6 +271,27 @@ async function initDb() {
       state TEXT,
       created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
     );
+    -- "Forgot password" tickets. One row per emailed reset link.
+    --
+    -- token_hash, never the token: the emailed value is a 32-byte random string
+    -- that exists only in that one email. We store its SHA-256 so a leaked
+    -- database dump cannot be replayed into account takeovers — the same reason
+    -- passwords are bcrypted rather than kept.
+    --
+    -- Rows are consumed (used_at set), not deleted, so an admin investigating
+    -- "who reset this account" has a trail. requested_ip is recorded for the
+    -- same reason. See routes/auth.js POST /forgot-password.
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      token_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      requested_ip TEXT,
+      created_at TEXT DEFAULT (to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_pwreset_token ON password_resets(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_pwreset_user ON password_resets(user_id);
   `);
 
   // Seed Karnataka 2026 holidays if table is empty

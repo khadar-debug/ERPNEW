@@ -613,18 +613,126 @@ router.get('/:id', async (req, res) => {
     // the old single-batch display showed, so nothing can disappear from a profile.
     // Only 'active' enrolments join it — a 'transferred' row is a past batch, and
     // showing it would read as a current one.
+    //
+    // course_name is carried alongside each batch (added for the per-course "View
+    // Sessions" buttons): a profile can hold three batches and the batch CODE alone
+    // — PICS-2026-007 — does not tell the reader which course it is. It is an extra
+    // field on each element; existing readers of batch_id/batch_name are untouched.
     const activeEnr = await db.prepare(
-      `SELECT e.batch_id, b.name AS batch_name, e.status
-         FROM enrollments e LEFT JOIN batches b ON b.id = e.batch_id
+      `SELECT e.batch_id, b.name AS batch_name, c.name AS course_name, e.status
+         FROM enrollments e
+         LEFT JOIN batches b ON b.id = e.batch_id
+         LEFT JOIN courses c ON c.id = b.course_id
         WHERE e.student_id = ? AND e.status = 'active'
         ORDER BY e.id`).all(s.id);
     const enrolled_batches = [];
-    if (s.batch_id) enrolled_batches.push({ batch_id: s.batch_id, batch_name: s.batch_name, status: 'active', primary: true });
+    if (s.batch_id) enrolled_batches.push({ batch_id: s.batch_id, batch_name: s.batch_name, course_name: s.course_name, status: 'active', primary: true });
     for (const e of activeEnr) {
       if (Number(e.batch_id) === Number(s.batch_id)) continue;
-      enrolled_batches.push({ batch_id: e.batch_id, batch_name: e.batch_name, status: e.status, primary: false });
+      enrolled_batches.push({ batch_id: e.batch_id, batch_name: e.batch_name, course_name: e.course_name, status: e.status, primary: false });
     }
     res.json({ ...s, ...(await getAttPct(s.id, s.batch_id)), installments, invoices, recent_attendance: attendance, enrolled_course, enrolled_batches });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /students/:id/sessions?batch_id=N — every session of ONE batch, tagged with
+// what this student did in it. Backs the "View All Sessions" button on each course
+// card in the student profile.
+//
+// WHY THIS EXISTS RATHER THAN REUSING /attendance/breakdown
+// That endpoint answers a different question: it feeds the present%/absent% figures,
+// so it stops at today and calls any session without a 'present' row an absence. Both
+// are right for a percentage and wrong for a session list — a class scheduled for next
+// week is not an absence, and neither is one the trainer never marked. Widening it
+// would change the percentages shown everywhere else, so this is kept separate.
+//
+// WHY batch_id IS REQUIRED
+// The profile shows one card per course, and a student can hold several at once. The
+// old "Recent Attendance" table was read with WHERE student_id = ? alone, so every card
+// showed the same student-wide rows regardless of which course it described. Scoping on
+// the batch is the whole point of this route; without it the list means nothing.
+router.get('/:id/sessions', async (req, res) => {
+  try {
+    const studentId = Number(req.params.id);
+    const batchId = Number(req.query.batch_id);
+    if (!studentId || !batchId) return res.status(400).json({ error: 'student_id and batch_id are required' });
+
+    // A student may only read their own record. Staff roles are already filtered by
+    // the batch they ask for, and this route exposes nothing a profile does not.
+    if (req.user.role === 'student') {
+      const own = await db.prepare('SELECT id FROM students WHERE user_id = ?').all(req.user.id);
+      if (!own.some(r => Number(r.id) === studentId)) {
+        return res.status(403).json({ error: 'You can only view your own sessions.' });
+      }
+    }
+
+    const batch = await db.prepare(
+      `SELECT b.id, b.name, c.name AS course_name
+         FROM batches b LEFT JOIN courses c ON c.id = b.course_id
+        WHERE b.id = ?`).get(batchId);
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+
+    // The student must actually belong to this batch. Without this, any valid
+    // student/batch pairing returns the whole schedule with every row falling through
+    // to 'unmarked' — a list of 41 classes the student was never in, reading exactly
+    // like 41 they failed to attend. Refusing is the only honest answer.
+    //
+    // ANY enrollment row counts, not just status='active': a transferred student really
+    // did sit in that batch, and their record of it should not vanish when they move.
+    // students.batch_id is checked too because legacy records carry it without an
+    // `enrollments` row (same reason GET /students/:id treats it as the primary).
+    const link = await db.prepare(
+      `SELECT 1 AS ok FROM enrollments WHERE student_id = ? AND batch_id = ?
+        UNION ALL
+       SELECT 1 FROM students WHERE id = ? AND batch_id = ?
+        LIMIT 1`).get(studentId, batchId, studentId, batchId);
+    if (!link) return res.status(404).json({ error: 'This student is not enrolled in that batch.' });
+
+    const sessions = await db.prepare(
+      `SELECT s.id, s.session_number, s.date, s.start_time, s.end_time, s.status AS session_status,
+              COALESCE(s.topic_covered, s.planned_topic) AS topic,
+              sm.title AS module_title,
+              COALESCE(u.name, ub.name) AS trainer_name
+         FROM sessions s
+         LEFT JOIN syllabus_modules sm ON sm.id = s.module_id
+         LEFT JOIN trainers t  ON t.id  = s.trainer_id
+         LEFT JOIN users    u  ON u.id  = t.user_id
+         LEFT JOIN batches  b  ON b.id  = s.batch_id
+         LEFT JOIN trainers tb ON tb.id = b.trainer_id
+         LEFT JOIN users    ub ON ub.id = tb.user_id
+        WHERE s.batch_id = ?
+        ORDER BY s.date, s.start_time, s.session_number`).all(batchId);
+
+    // One lookup rather than a correlated subquery per session: a batch can run to
+    // ~90 sessions and this is rendered inside a modal the user is waiting on.
+    const attRows = await db.prepare(
+      'SELECT session_id, status FROM attendance WHERE student_id = ? AND batch_id = ?'
+    ).all(studentId, batchId);
+    const marked = new Map(attRows.map(r => [Number(r.session_id), String(r.status || '')]));
+
+    const today = todayIST();
+    const rows = sessions.map(s => {
+      const own = marked.get(Number(s.id));
+      // Four distinct outcomes, deliberately NOT collapsed into present/absent:
+      //   upcoming   — hasn't happened yet, nobody could have attended
+      //   present/absent — a trainer actually recorded this student
+      //   unmarked   — the session has passed and nobody recorded anything. This is a
+      //                 gap in the register, not a judgement about the student, and
+      //                 showing it as "Absent" has historically read as one.
+      let attendance_status;
+      if (own) attendance_status = own;
+      else if (String(s.date) > today) attendance_status = 'upcoming';
+      else attendance_status = 'unmarked';
+      return { ...s, attendance_status };
+    });
+
+    const summary = rows.reduce((acc, r) => {
+      acc.total++;
+      acc[r.attendance_status] = (acc[r.attendance_status] || 0) + 1;
+      return acc;
+    }, { total: 0 });
+
+    res.json({ batch: { id: batch.id, name: batch.name, course_name: batch.course_name }, summary, sessions: rows });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
