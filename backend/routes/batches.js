@@ -1390,6 +1390,12 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
     const courseModules = await db.prepare('SELECT id, master_module_id, title FROM syllabus_modules WHERE course_id=?').all(batch.course_id);
     const courseModuleById = {};
     for (const m of courseModules) courseModuleById[m.id] = m;
+    // Only modules still being taught hold a slot — see the same rule on the
+    // add-a-module route. A completed module has handed its slot back, so it must not
+    // block the module taking over from it (AF-2026-007: Capstone at 14:30-16:30
+    // refused because a finished Phase 1 still "held" 14:00-16:00).
+    const doneRows = await db.prepare("SELECT module_id FROM batch_modules WHERE batch_id=? AND status='completed'").all(req.params.id);
+    const completedModuleIds = new Set(doneRows.map(r => Number(r.module_id)));
     const seenModuleIds = new Set();
     const flatRows = [];
     const slotRows = []; // one per assignment row, for overlap checks
@@ -1406,7 +1412,10 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       }
       const room = (typeof a.room === 'string' && a.room.trim()) ? a.room.trim() : null;
       const rowMode = ['offline', 'online', 'hybrid'].includes(a.mode) ? a.mode : null;
-      if (moduleIds.length) slotRows.push({ trainer_id: a.trainer_id, time_slot: timeSlot });
+      // A row counts as finished only when every module on it is completed; one module
+      // still running keeps the row — and its slot — live.
+      if (moduleIds.length) slotRows.push({ trainer_id: a.trainer_id, time_slot: timeSlot,
+        completed: moduleIds.every(id => completedModuleIds.has(Number(id))) });
       for (const moduleId of moduleIds) {
         if (!courseModuleById[moduleId]) {
           return res.status(400).json({ error: `Module ${moduleId} does not belong to this batch's course` });
@@ -1419,10 +1428,13 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       }
     }
 
-    if (scheduleMode === 'parallel' && slotRows.length > 1) {
+    // Completed rows are dropped from the slot rules only — they stay in slotRows for
+    // the cross-batch trainer availability check below, which is a different question.
+    const liveSlotRows = slotRows.filter(r => !r.completed);
+    if (scheduleMode === 'parallel' && liveSlotRows.length > 1) {
       // In parallel mode every trainer teaches in their own daily slot, so each row
       // needs one.
-      for (const r of slotRows) {
+      for (const r of liveSlotRows) {
         if (!r.time_slot) return res.status(400).json({ error: 'In parallel mode every trainer needs their own time slot.' });
       }
       // Only a limited number of modules run at once now, and the rest queue behind
@@ -1430,9 +1442,9 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       // the identical slot simply never run on the same day. What is still impossible is
       // slots that *partly* overlap (10:00-12:00 and 11:00-13:00): they can neither run
       // together nor be cleanly queued, so keep rejecting those.
-      for (let i = 0; i < slotRows.length; i++) {
-        for (let j = i + 1; j < slotRows.length; j++) {
-          const a = slotRows[i].time_slot, b = slotRows[j].time_slot;
+      for (let i = 0; i < liveSlotRows.length; i++) {
+        for (let j = i + 1; j < liveSlotRows.length; j++) {
+          const a = liveSlotRows[i].time_slot, b = liveSlotRows[j].time_slot;
           if (a !== b && slotsOverlap(a, b)) {
             return res.status(400).json({ error: `Time slots ${a} and ${b} partly overlap — give them the same slot to run one after the other, or slots that do not clash to run them side by side.` });
           }
@@ -1440,8 +1452,8 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       }
       // Concurrency can never exceed the number of genuinely distinct slots. Say so
       // rather than silently scheduling fewer modules a day than the coordinator asked.
-      const distinctSlots = new Set(slotRows.map(r => r.time_slot)).size;
-      if (groupSize && distinctSlots < Math.min(groupSize, slotRows.length)) {
+      const distinctSlots = new Set(liveSlotRows.map(r => r.time_slot)).size;
+      if (groupSize && distinctSlots < Math.min(groupSize, liveSlotRows.length)) {
         return res.status(400).json({ error: `This batch is set to run ${groupSize} modules at a time, but the trainers share only ${distinctSlots} distinct time slot${distinctSlots !== 1 ? 's' : ''}. Give ${groupSize} of them different slots, or lower "Modules at a time".` });
       }
     }

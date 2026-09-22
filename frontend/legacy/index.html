@@ -12057,24 +12057,32 @@ async function persistBatchFromForm() {
   // overlap (10:00-12:00 and 11:00-13:00) can neither run together nor queue
   // cleanly, so those are still rejected. Mirrors the backend check.
   const groupSize = schedule_mode === 'parallel' ? batchParallelGroupSize() : null;
-  if (schedule_mode === 'parallel' && moduleAssignments.length > 1) {
+  // Only modules still being taught hold a slot. A completed one has handed its slot
+  // back — usually to the very module replacing it — so counting it blocked the
+  // replacement: AF-2026-007 refused Capstone at 14:30-16:30 because a *finished*
+  // Phase 1 still "held" 14:00-16:00. The add-a-module action has excluded completed
+  // modules for a while; this form never did. Mirrors the backend check.
+  // _nbModuleProgress is empty in create mode, so nothing is filtered there.
+  const _mtDone = mid => (_nbModuleProgress[Number(mid)] || {}).module_status === 'completed';
+  const liveAssignments = moduleAssignments.filter(a => (a.module_ids || []).some(id => !_mtDone(id)));
+  if (schedule_mode === 'parallel' && liveAssignments.length > 1) {
     const overlap = (a, b) => { const [s1,e1] = a.split('-'), [s2,e2] = b.split('-'); return !(e1 <= s2 || e2 <= s1); };
-    for (const a of moduleAssignments) {
+    for (const a of liveAssignments) {
       if (!a.time_slot) { toast('In parallel mode every trainer needs their own daily time slot', 'error'); return null; }
       const [s, e] = a.time_slot.split('-');
       if (!s || !e || e <= s) { toast('Each trainer\'s slot must end after it starts', 'error'); return null; }
     }
-    for (let i = 0; i < moduleAssignments.length; i++) {
-      for (let j = i + 1; j < moduleAssignments.length; j++) {
-        const a = moduleAssignments[i].time_slot, b = moduleAssignments[j].time_slot;
+    for (let i = 0; i < liveAssignments.length; i++) {
+      for (let j = i + 1; j < liveAssignments.length; j++) {
+        const a = liveAssignments[i].time_slot, b = liveAssignments[j].time_slot;
         if (a !== b && overlap(a, b)) {
           toast('Trainer slots ' + a + ' and ' + b + ' partly overlap — give them the same slot to run one after the other, or slots that do not clash to run side by side', 'error');
           return null;
         }
       }
     }
-    const distinctSlots = new Set(moduleAssignments.map(a => a.time_slot)).size;
-    const needed = Math.min(groupSize, moduleAssignments.length);
+    const distinctSlots = new Set(liveAssignments.map(a => a.time_slot)).size;
+    const needed = Math.min(groupSize, liveAssignments.length);
     if (distinctSlots < needed) {
       toast('This batch runs ' + groupSize + ' modules at a time but the trainers share only ' + distinctSlots + ' distinct time slot' + (distinctSlots !== 1 ? 's' : '') + ' — give ' + needed + ' of them different slots, or lower "Modules at a time"', 'error');
       return null;
