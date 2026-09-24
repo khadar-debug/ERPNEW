@@ -23,6 +23,43 @@ function slotsOverlap(slot1, slot2) {
   return !(e1 <= s2 || e2 <= s1);
 }
 
+// ── Trainer shift ────────────────────────────────────────────────────────────
+// trainers.shift is the trainer's daily working window, stored 'HH:MM-HH:MM'
+// (the Trainers form fixes the end at start + 9h). Until now nothing in this file
+// read it: a batch could be saved at 08:00-10:00 against a 09:00-18:00 shift and
+// no check objected, because the four existing gates gate on slot *format*,
+// slot overlap within the batch, cross-batch trainer conflicts and module
+// qualification — none of which know what hours the trainer actually works.
+//
+// Returns the trainer's shift when `slot` falls outside it, otherwise null. It
+// deliberately says nothing (null) when either side is missing or unparseable:
+// a trainer with no shift set keeps the old, unrestricted behaviour, so turning
+// this on cannot invalidate data that predates it.
+function shiftBreach(slot, shift) {
+  const win = s => {
+    const p = String(s || '').trim().split('-');
+    if (p.length !== 2) return null;
+    const m = t => { const x = /^(\d{1,2}):(\d{2})$/.exec(t.trim()); return x ? (+x[1]) * 60 + (+x[2]) : null; };
+    const a = m(p[0]), b = m(p[1]);
+    return (a === null || b === null || b <= a) ? null : { a, b };
+  };
+  const s = win(shift), x = win(slot);
+  if (!s || !x) return null;
+  return (x.a < s.a || x.b > s.b) ? shift : null;
+}
+
+const fmtShift = s => String(s || '').replace('-', '–');
+
+// One trainer, one slot. Returns an error string ready to send, or null.
+async function checkTrainerShift(db, trainerId, slot, label) {
+  if (!trainerId || !slot) return null;
+  const t = await db.prepare('SELECT t.shift, u.name FROM trainers t JOIN users u ON u.id=t.user_id WHERE t.id=?').get(trainerId);
+  if (!t || !t.shift) return null;
+  if (!shiftBreach(slot, t.shift)) return null;
+  return `${t.name || 'Trainer #' + trainerId} works ${fmtShift(t.shift)}, so ${slot}${label ? ' for "' + label + '"' : ''} falls outside their shift. `
+       + `Pick a slot inside their shift, or change the shift under Settings → Trainers.`;
+}
+
 // Public holidays (all years) for a centre's state, used to skip non-working
 // days when scheduling. Returns an array of 'YYYY-MM-DD' strings.
 async function loadHolidaysForCenter(centerId) {
@@ -762,6 +799,10 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
         const ok = await db.prepare('SELECT 1 AS ok FROM trainer_modules WHERE trainer_id=? AND module_id=?').get(trainerId, mod.master_module_id);
         if (!ok) return res.status(400).json({ error: `${trainerName} is not qualified for "${mod.title}". Add it to their modules under Trainers first.` });
       }
+      // ...and the same shift rule. This module is being added now, so there is no
+      // history to preserve — the slot has to be inside the trainer's hours.
+      const shiftMsg = await checkTrainerShift(db, trainerId, timeSlot, mod.title);
+      if (shiftMsg) return res.status(400).json({ error: shiftMsg });
     }
 
     // ── Where the new module's classes go ────────────────────────────────────────
@@ -1266,6 +1307,12 @@ router.put('/:id/modules/:moduleId/hours', requirePerm('manage_batches'), async 
       }
       const eh = Math.floor(endMins / 60), em = endMins % 60;
       newTimeSlot = `${slotStart}-${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+      // The end time is derived here, never typed, so raising hours/day is a way to
+      // push a trainer past their shift end without ever naming a slot. Check the
+      // computed window, otherwise this dialog quietly bypasses the rule the batch
+      // form enforces.
+      const shiftMsg = await checkTrainerShift(db, assignment && assignment.trainer_id, newTimeSlot, mod.title);
+      if (shiftMsg) return res.status(400).json({ error: shiftMsg });
     }
     const [newSt, newEt] = newTimeSlot ? newTimeSlot.split('-') : [null, null];
 
@@ -1473,6 +1520,16 @@ router.post('/:id/module-trainers', requirePerm('manage_batches'), async (req, r
       }
     }
 
+    // Shift check: the slot must sit inside the trainer's working hours. Runs on
+    // `liveSlotRows`, so a completed module keeps whatever slot it was actually
+    // taught in — this route deletes and re-inserts every row on each save, and
+    // validating history would make an untouched batch impossible to re-save
+    // (AF-2026-011 holds a finished 08:00-10:00 against a 09:00-18:00 shift).
+    for (const r of liveSlotRows) {
+      const msg = await checkTrainerShift(db, r.trainer_id, r.time_slot, null);
+      if (msg) return res.status(400).json({ error: msg });
+    }
+
     // Strict qualification check: a trainer may only be assigned modules they are
     // qualified for (Settings → Trainers → Modules, matched via the master modules list).
     for (const row of flatRows) {
@@ -1642,6 +1699,8 @@ router.post('/',
         const si = conflict.time_slot ? ' (' + conflict.time_slot + ')' : '';
         return res.status(409).json({ error: 'Trainer already assigned to "' + conflict.name + '" during this period' + si });
       }
+      const shiftMsg = await checkTrainerShift(db, trainer_id, time_slot || null, null);
+      if (shiftMsg) return res.status(400).json({ error: shiftMsg });
     }
     const finalCode = await resolveCode({ table: 'batches', prefix: name, provided: req.body.batch_code || req.body.code, fromName: true });
 
@@ -1706,6 +1765,13 @@ router.put('/:id', async (req, res) => {
         const si = conflict.time_slot ? ' (' + conflict.time_slot + ')' : '';
         return res.status(409).json({ error: 'Trainer already assigned to "' + conflict.name + '" during this period' + si });
       }
+      // Same effective slot the conflict check just used, so the two agree on what
+      // is being saved. Inert unless the batch carries its own trainer_id: today no
+      // batch does (trainers are assigned per module), so this guards the
+      // batch-level trainer path rather than changing any live edit.
+      const effSlot = time_slot !== undefined ? (time_slot || null) : current.time_slot;
+      const shiftMsg = await checkTrainerShift(db, trainer_id || current.trainer_id, effSlot, null);
+      if (shiftMsg) return res.status(400).json({ error: shiftMsg });
     }
 
     // Recompute the end date so it always reflects the start date, session count,
