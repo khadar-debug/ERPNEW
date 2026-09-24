@@ -11,8 +11,8 @@
 |---|---|
 | Host | EC2 `sahana-erp` — `i-0fd5c7f32fc4bf271`, `ap-south-1` |
 | URL | https://hub.rooman.com (nginx → `localhost:3000`) |
-| Process manager | pm2, app name `rooman-erp` |
-| Entry point | **`server.js` at the root of `/home/ubuntu/rooman-erp`** |
+| Process manager | **Docker**, container `rooman-erp`, image `ghcr.io/rooman-itsd/rooman-erp:<git-sha>` |
+| Entry point | the image's own copy of `backend/server.js` — built from this repo |
 | Database | AWS RDS **PostgreSQL** (not SQLite) |
 | File storage | AWS S3, plus local `uploads/` |
 | Node | 24 (see [.nvmrc](.nvmrc)) |
@@ -44,20 +44,40 @@ in git. Consequences:
 
 ## Deploying
 
+**The pipeline is the only way to ship.** Merge to `main`, and the workflow
+builds an image from that commit and replaces the container. There is no manual
+step, and nothing you do on the instance by hand survives the next deploy.
+
+### `deploy-changes.sh` no longer reaches production
+
+It still runs, still reports success, and still copies files into
+`/home/ubuntu/rooman-erp` — but the container does not read from that directory.
+The only bind mount is `uploads/`. Everything else is baked into the image at
+build time, so the flat copy the script maintains is now inert.
+
 ```bash
-DRY=1 ./deploy-changes.sh     # show what differs, change nothing
-./deploy-changes.sh           # deploy
-CHECK=1 ./deploy-changes.sh   # validate locally, no network (this is what CI runs)
+CHECK=1 ./deploy-changes.sh   # still useful — validates the MAP locally, no network
+DRY=1 ./deploy-changes.sh     # show what differs on the box, change nothing
 ```
 
-The script is content-based, not patch-based: it builds the desired content for
-every mapped file, compares md5s, and uploads only what differs — so it is safe
-to re-run. It backs up to `backups/deploy-<timestamp>/`, runs `node --check` on
-every changed `.js`, restarts pm2, health-checks, and **rolls back automatically**
-if the app fails to come up.
+`CHECK=1` is what CI runs as one of the four gates, so the script and its `MAP`
+table still have to stay correct even though they no longer deliver anything.
+This caught someone out on 2026-08-11: the script ran cleanly, the site kept
+serving the previous image, and the changes appeared to have vanished.
 
-After deploying `index.html`, hard-refresh the browser (`Ctrl+Shift+R`) — it is
-cached client-side.
+After a deploy that touched `frontend/legacy/index.html`, hard-refresh the
+browser (`Ctrl+Shift+R`) — it is cached client-side.
+
+### Verify what is actually live
+
+"Merged" and "deployed" are different claims, and only one of them is visible
+from the repo. Check the running site for a string from the change itself:
+
+```bash
+curl -s https://hub.rooman.com/dashboard | grep -c 'someMarkerFromYourDiff'
+```
+
+A `0` means the container is still serving an older image, whatever `main` says.
 
 ### Access
 
@@ -161,3 +181,30 @@ whatever was serving before: the previous container image, or pm2.
 `concurrency` cancels superseded runs on every branch **except** `main`, where a
 run may be mid-deploy — pm2 stopped, container not yet up — and cancelling would
 abandon the box in that half-state.
+
+### When Actions will not start at all
+
+Since 2026-09-23 no workflow has executed. Runs are still created, but they die
+immediately with **Startup failure**, zero duration, no jobs, and the name
+`(Unnamed workflow)` — GitHub never gets far enough to parse `ci.yml`, which is
+why the run has no name. The annotation on any of them says:
+
+> The job was not started because recent account payments have failed or your
+> spending limit needs to be increased. Please check the 'Billing & plans'
+> section in your settings.
+
+Nothing is wrong with the code; all four gates pass locally. The last run that
+actually executed is **CI and Deploy #98** (`5b31946`).
+
+Two things follow, and the second is the one that bites:
+
+- There is no **Re-run** button on a startup failure. GitHub only offers one for
+  runs that started, so a blocked run cannot simply be retried later.
+- **A merge to `main` therefore ships nothing.** PRs #45 and #46 are merged —
+  `main` is at `57ab2a2` — while the container still serves the image built from
+  `5b31946`. Use the `curl` check above rather than trusting the branch.
+
+Once billing is cleared, the way back is a manual run rather than an empty
+commit: **Actions → CI and Deploy → Run workflow**, branch `main`, tick
+**deploy**. That is what the `workflow_dispatch` input exists for. It builds the
+current tip of `main` and deploys it, bringing production up to date in one run.
