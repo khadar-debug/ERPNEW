@@ -381,7 +381,7 @@ function renderInvoiceHtml(inv) {
         <div style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Terms &amp; Conditions</div>
         <div style="font-size:11px;color:#4b5563;line-height:1.6">
           • Installments must be paid on or before their due dates.<br>
-          • Fees are non-refundable after the course commences.<br>
+          • Fees are non-refundable once payment is received.<br>
           • Please share the payment reference with accounts@rooman.net.
         </div>
       </div>
