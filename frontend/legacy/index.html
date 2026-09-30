@@ -1096,13 +1096,14 @@
   <div class="tab-bar">
     <button class="tab-btn active" onclick="switchTab(this,'leads-tabs','leads-all')">All Leads</button>
     <button class="tab-btn" onclick="switchTab(this,'leads-tabs','leads-pipeline')">Pipeline</button>
-    <button class="tab-btn" onclick="switchTab(this,'leads-tabs','leads-followup')">Follow-up Due</button>
+    <button class="tab-btn" onclick="switchTab(this,'leads-tabs','leads-followup')">Follow-up Due <span class="fu-tab-badge" id="leads-followup-badge" style="display:none" title="Overdue + due today"></span></button>
     <button class="tab-btn" onclick="switchTab(this,'leads-tabs','leads-converted')">Converted</button>
   </div>
   <div id="leads-tabs">
     <div id="leads-all" class="tab-panel active">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap">
         <button class="btn btn-outline btn-sm" onclick="toggleLeadFilterPanel()">&#9776; Filter By Fields</button>
+        <button class="btn btn-outline btn-sm" id="lead-unscheduled-btn" onclick="toggleLeadUnscheduled()" title="Open leads with no next follow-up date">Unscheduled</button>
         <span id="lead-filter-count" style="font-size:13px;color:var(--gray-500)"></span>
       </div>
       <div id="lead-bulk-toolbar" style="display:none;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;background:var(--gray-50);border:1px solid var(--gray-200);border-radius:10px;padding:10px 14px">
@@ -1140,11 +1141,15 @@
     </div>
     <div id="leads-followup" class="tab-panel">
       <div class="card">
-        <div style="margin-bottom:12px;font-size:13px;color:var(--gray-500)">Leads with no contact in 3+ days:</div>
+        <div style="margin-bottom:12px;font-size:13px;color:var(--gray-500)">Open leads with a next follow-up date, most overdue first. Leads with no date are <strong>Unscheduled</strong> and stay on All Leads until one is set; Converted and Not Interested leads never appear here.</div>
+        <div class="fu-toolbar">
+          <div class="fu-chips" id="leads-fu-chips"></div>
+          <select class="form-control" id="leads-fu-owner" onchange="setLeadFuOwner(this.value)" style="display:none;width:auto;min-width:180px;font-size:13px"></select>
+        </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Course</th><th>Last Contact</th><th>Days Elapsed</th><th>Stage</th><th>Action</th></tr></thead>
-            <tbody id="leads-followup-tbody"><tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr></tbody>
+            <thead><tr><th>Name</th><th>Course</th><th>Stage</th><th>Last Contact</th><th>Next Follow-up</th><th>Status</th><th>Assigned To</th><th>Action</th></tr></thead>
+            <tbody id="leads-followup-tbody"><tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">Loading&#8230;</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -4046,8 +4051,8 @@
         <div style="margin-top:12px">
           <div style="font-size:12px;font-weight:700;color:var(--gray-500);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Update Stage</div>
           <select class="form-control" id="ld-stage-select" onchange="updateLeadStageInline()" style="font-size:13px">
-            <option value="lead">Lead</option><option value="hot-lead">Hot Lead</option>
-            <option value="converted">Converted</option><option value="enquiry">Not Interested</option>
+            <option value="enquiry">Enquiry</option><option value="lead">Lead</option><option value="hot-lead">Hot Lead</option>
+            <option value="converted">Converted</option><option value="not-interested">Not Interested</option>
           </select>
         </div>
       </div>
@@ -4117,13 +4122,13 @@
           </select>
         </div>
         <div class="form-group"><label class="form-label">Stage</label>
-          <select class="form-control" id="nl-stage">
-            <option value="lead">Lead</option><option value="hot-lead">Hot Lead</option><option value="enquiry">Not Interested</option>
+          <select class="form-control" id="nl-stage" onchange="syncLeadNextDate('nl')">
+            <option value="enquiry">Enquiry</option><option value="lead">Lead</option><option value="hot-lead">Hot Lead</option><option value="not-interested">Not Interested</option>
           </select>
         </div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Next Follow-up</label><input type="date" class="form-control" id="nl-next-contact"></div>
+        <div class="form-group"><label class="form-label">Next Follow-up</label><input type="date" class="form-control" id="nl-next-contact"><div class="fu-hint" id="nl-next-hint"></div></div>
         <div class="form-group"></div>
       </div>
       <div class="form-row">
@@ -4177,13 +4182,13 @@
           </select>
         </div>
         <div class="form-group"><label class="form-label">Stage</label>
-          <select class="form-control" id="el-stage">
-            <option value="lead">Lead</option><option value="hot-lead">Hot Lead</option><option value="converted">Converted</option><option value="enquiry">Not Interested</option>
+          <select class="form-control" id="el-stage" onchange="syncLeadNextDate('el')">
+            <option value="enquiry">Enquiry</option><option value="lead">Lead</option><option value="hot-lead">Hot Lead</option><option value="converted">Converted</option><option value="not-interested">Not Interested</option>
           </select>
         </div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Next Follow-up</label><input type="date" class="form-control" id="el-next-contact"></div>
+        <div class="form-group"><label class="form-label">Next Follow-up</label><input type="date" class="form-control" id="el-next-contact"><div class="fu-hint" id="el-next-hint"></div></div>
         <div class="form-group"></div>
       </div>
       <div class="form-row">
@@ -4318,13 +4323,20 @@
       <div class="form-group"><label class="form-label">Notes *</label><textarea class="form-control" id="lf-notes" rows="3" placeholder="What was discussed?"></textarea></div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">Update Stage</label>
-          <select class="form-control" id="lf-stage">
+          <select class="form-control" id="lf-stage" onchange="syncLeadFollowUpDate()">
             <option value="">&#8212; No change &#8212;</option>
             <option value="lead">Lead</option><option value="hot-lead">Hot Lead</option>
-            <option value="converted">Converted</option><option value="enquiry">Not Interested</option>
+            <option value="converted">Converted</option><option value="not-interested">Not Interested</option>
           </select>
         </div>
-        <div class="form-group"><label class="form-label">Next Follow-up</label><input type="date" class="form-control" id="lf-next-contact"></div>
+        <div class="form-group" id="lf-next-group"><label class="form-label">Next Follow-up *</label><input type="date" class="form-control" id="lf-next-contact">
+          <div class="fu-quick">
+            <button type="button" class="btn btn-outline btn-sm" onclick="setLeadFollowUpIn(1)">Tomorrow</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="setLeadFollowUpIn(3)">+3 days</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="setLeadFollowUpIn(7)">+1 week</button>
+          </div>
+        </div>
+        <div class="form-group" id="lf-closed-note" style="display:none"><label class="form-label">Next Follow-up</label><div class="fu-hint">Not needed — this lead will be closed and leave Follow-up Due.</div></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -5069,25 +5081,6 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-fee-remind')">Close</button>
-    </div>
-  </div>
-</div>
-
-<!-- Follow Up Modal -->
-<div class="modal-overlay" id="modal-followup">
-  <div class="modal-box">
-    <div class="modal-header"><h3>Log Follow-Up</h3><button class="modal-close" onclick="closeModal('modal-followup')">×</button></div>
-    <div class="modal-body">
-      <div class="form-group"><label class="form-label">Contact</label><input type="text" class="form-control" id="fu-name" readonly></div>
-      <div class="form-group"><label class="form-label">Notes</label><textarea class="form-control" rows="3" placeholder="What was discussed..." id="fu-notes"></textarea></div>
-      <div class="form-row">
-        <div class="form-group"><label class="form-label">Next Follow-up Date</label><input type="date" class="form-control" id="fu-date" value="2026-06-29"></div>
-        <div class="form-group"><label class="form-label">Update Stage</label><select class="form-control" id="fu-stage"><option value="lead">Lead</option><option value="hot-lead">Hot Lead</option><option value="converted">Converted</option><option value="enquiry">Not Interested</option></select></div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeModal('modal-followup')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveFollowUp()">Save Follow-Up</button>
     </div>
   </div>
 </div>
@@ -6298,18 +6291,6 @@ function confirmPayment() {
   toast('Payment of ' + amount + ' recorded for ' + student, 'success');
 }
 
-// ===== FOLLOW UP MODAL =====
-function openFollowUpModal(name, date) {
-  document.getElementById('fu-name').value = name;
-  openModal('modal-followup');
-}
-function saveFollowUp() {
-  const name = document.getElementById('fu-name').value;
-  const date = document.getElementById('fu-date').value;
-  closeModal('modal-followup');
-  const fmtDate = new Date(date).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
-  toast(`Follow-up logged for ${name}. Next follow-up: ${fmtDate}`, 'success');
-}
 
 // ===== ADMISSIONS MULTI-STEP =====
 let admCurrentStep = 1;
@@ -10509,8 +10490,10 @@ async function loadDashboard() {
     try {
       const pipeline = await api('GET', '/leads/pipeline');
       const num = v => Number(v) || 0;
-      const totalEnq = num(pipeline.enquiry) + num(pipeline.lead) + num(pipeline['hot-lead']) + num(pipeline.converted);
-      const activeL = num(pipeline.lead) + num(pipeline['hot-lead']);
+      // Same rule as the Leads page: every lead in total, open leads (Enquiry, Lead,
+      // Hot Lead) as active. Both computed server-side in GET /leads/pipeline.
+      const totalEnq = num(pipeline.total);
+      const activeL = num(pipeline.active);
       setText('dash-funnel-enquiry', totalEnq);
       setText('dash-funnel-leads', activeL);
       setText('dash-funnel-converted', pipeline.converted||0);
@@ -25328,10 +25311,62 @@ async function loadRevenue() {
 let _currentLeadId = null;
 let _currentLeadData = null;
 
+// Stages, as backend/lib/lead-stages.js defines them. 'enquiry' is a NEW, untriaged lead —
+// until migration 0010 this screen labelled it "Not Interested", which hid the difference
+// between a lead nobody had called and one somebody had ruled out. Not Interested is now
+// its own stage. Closed stages never appear in Follow-up Due and never count as active.
+const LEAD_STAGE_LABELS = { 'enquiry':'Enquiry', 'lead':'Lead', 'hot-lead':'Hot Lead', 'converted':'Converted', 'not-interested':'Not Interested' };
+const LEAD_CLOSED_STAGES = ['converted', 'not-interested'];
+function isLeadClosed(stage) { return LEAD_CLOSED_STAGES.indexOf(stage) !== -1; }
+function leadStageLabel(stage) { return LEAD_STAGE_LABELS[stage] || stage; }
+
 function leadStageBadge(stage) {
-  const map = { 'enquiry':'badge-gray', 'lead':'badge-yellow', 'hot-lead':'badge-red', 'converted':'badge-green' };
-  const labels = { 'enquiry':'Not Interested', 'lead':'Lead', 'hot-lead':'Hot Lead', 'converted':'Converted' };
-  return '<span class="badge '+(map[stage]||'badge-gray')+'">'+(labels[stage]||stage)+'</span>';
+  const map = { 'enquiry':'badge-blue', 'lead':'badge-yellow', 'hot-lead':'badge-red', 'converted':'badge-green', 'not-interested':'badge-gray' };
+  return '<span class="badge '+(map[stage]||'badge-gray')+'">'+leadStageLabel(stage)+'</span>';
+}
+
+// ── Follow-up dates ──────────────────────────────────────────────────────────
+// next_contact / last_contact are 'YYYY-MM-DD' business dates, compared as Indian calendar
+// days exactly as GET /leads/overdue-followup does, so badges here agree with that list.
+function leadTodayIST() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Kolkata' }).format(new Date());
+}
+function leadAddDays(ymd, n) {
+  const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function leadDaysBetween(from, to) {
+  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+}
+function leadValidDay(v) {
+  const s = leadDayStr(v);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+function leadFmtDay(ymd, withYear) {
+  const opts = { day:'numeric', month:'short', timeZone:'UTC' };
+  if (withYear) opts.year = 'numeric';
+  return new Date(ymd + 'T00:00:00Z').toLocaleDateString('en-IN', opts);
+}
+function leadPlural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+// Where a lead stands on follow-up: closed (no follow-up at all), unscheduled (open, no
+// date — it stays on All Leads), or overdue / today / upcoming (it is on Follow-up Due).
+function leadFollowupState(l) {
+  if (isLeadClosed(l.stage)) return { status:'closed' };
+  const due = leadValidDay(l.next_contact);
+  if (!due) return { status:'unscheduled' };
+  const diff = leadDaysBetween(due, leadTodayIST());
+  if (diff > 0) return { status:'overdue', due:due, days:diff };
+  if (diff === 0) return { status:'today', due:due, days:0 };
+  return { status:'upcoming', due:due, days:-diff };
+}
+// Overdue colours: more than a week late is the severe shade.
+function leadFollowupPill(st) {
+  if (st.status === 'overdue') return '<span class="badge '+(st.days > 7 ? 'fu-severe' : 'badge-red')+'">Overdue '+leadPlural(st.days, 'day')+'</span>';
+  if (st.status === 'today') return '<span class="badge badge-yellow">Due today</span>';
+  if (st.status === 'upcoming') return '<span class="badge badge-blue">In '+leadPlural(st.days, 'day')+'</span>';
+  if (st.status === 'unscheduled') return '<span class="badge badge-gray fu-unscheduled">Unscheduled</span>';
+  return '';
 }
 
 // Real colored SVG icons for lead activity types (brand-accurate WhatsApp logo etc.)
@@ -25373,6 +25408,7 @@ document.addEventListener('DOMContentLoaded', function() {
 // ===== Leads: "Filter By Fields" (client-side over the cached lead list) =====
 var _allLeadsData = [];        // every lead fetched from the server
 var _leadFilterConds = {};     // field key -> { op, value, value2 }
+var _leadUnscheduledOnly = false; // "Unscheduled" quick filter (see toggleLeadUnscheduled)
 
 // All filterable lead fields. Picklists with fixed options list them here;
 // picklists whose options come from the data (course, owner) resolve at render time.
@@ -25386,7 +25422,7 @@ var LEAD_FILTER_FIELDS = [
       {value:'walk-in',label:'Walk-in'},{value:'google',label:'Google'},{value:'instagram',label:'Instagram'},
       {value:'facebook',label:'Facebook'},{value:'reference',label:'Reference'},{value:'website',label:'Website'},{value:'other',label:'Other'} ] },
   { key:'stage',           label:'Lead Stage',       type:'picklist', options:[
-      {value:'lead',label:'Lead'},{value:'hot-lead',label:'Hot Lead'},{value:'converted',label:'Converted'},{value:'enquiry',label:'Not Interested'} ] },
+      {value:'enquiry',label:'Enquiry'},{value:'lead',label:'Lead'},{value:'hot-lead',label:'Hot Lead'},{value:'converted',label:'Converted'},{value:'not-interested',label:'Not Interested'} ] },
   { key:'assigned_name',   label:'Lead Owner',       type:'picklist' },
   { key:'notes',           label:'Notes',            type:'text' },
   { key:'created_at',      label:'Created Date',     type:'date' },
@@ -25509,16 +25545,21 @@ function leadMatchesConds(l){
 }
 
 function applyLeadFilter(){
-  var list=_allLeadsData.filter(leadMatchesConds);
+  var list=_allLeadsData.filter(function(l){
+    return leadMatchesConds(l) && (!_leadUnscheduledOnly || leadFollowupState(l).status==='unscheduled');
+  });
   _leadPage=1;
   renderLeadsAllTable(list);
+  refreshLeadUnscheduledBtn();
   var cnt=document.getElementById('lead-filter-count');
-  var active=Object.keys(_leadFilterConds).length;
+  var active=Object.keys(_leadFilterConds).length + (_leadUnscheduledOnly?1:0);
   if(cnt) cnt.textContent = list.length+' record'+(list.length===1?'':'s')+' found'+(active?' \u00b7 '+active+' filter'+(active===1?'':'s')+' applied':'');
 }
 
 function clearLeadFilter(){
   _leadFilterConds={};
+  _leadUnscheduledOnly=false;
+  refreshLeadUnscheduledBtn();
   _leadPage=1;
   renderLeadFilterFields();
   renderLeadsAllTable(_allLeadsData);
@@ -25543,7 +25584,11 @@ function renderLeadsAllTable(list){
   _leadTableList = _leadFullList.slice(start, start + _leadPageSize);
   tbody.innerHTML = _leadTableList.map(function(l){
     var d = l.created_at ? new Date(l.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short'}) : '\u2014';
-    var nxt = l.next_contact || '\u2014';
+    // Open lead with no date = Unscheduled (the pill); closed leads have no follow-up.
+    var fst = leadFollowupState(l);
+    var nxt = fst.status==='closed' ? '\u2014'
+      : fst.status==='unscheduled' ? leadFollowupPill(fst)
+      : '<span class="fu-date-'+fst.status+'">'+leadFmtDay(fst.due, true)+'</span>';
     var checked = _leadSelected[l.id] ? ' checked' : '';
     var safeLeadName = String(l.name||'').replace(/'/g,"\\'");
     return '<tr>'
@@ -25654,7 +25699,7 @@ var LEAD_SOURCE_OPTS = [
   {value:'facebook',label:'Facebook'},{value:'reference',label:'Reference'},{value:'website',label:'Website'},{value:'other',label:'Other'}
 ];
 var LEAD_STAGE_OPTS = [
-  {value:'lead',label:'Lead'},{value:'hot-lead',label:'Hot Lead'},{value:'converted',label:'Converted'},{value:'enquiry',label:'Not Interested'}
+  {value:'enquiry',label:'Enquiry'},{value:'lead',label:'Lead'},{value:'hot-lead',label:'Hot Lead'},{value:'converted',label:'Converted'},{value:'not-interested',label:'Not Interested'}
 ];
 
 // Returns the selected lead objects (from the currently loaded data).
@@ -26567,6 +26612,108 @@ async function lrpExportPDF() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
+// ── Follow-up Due tab ────────────────────────────────────────────────────────
+// Rows come from GET /leads/overdue-followup already filtered (open leads WITH a next
+// follow-up date) and sorted (most overdue → due today → soonest upcoming). The chips and
+// the owner filter only narrow that list client-side.
+var _leadFollowups = [];
+var _leadFuFilter = 'all';   // 'all' | 'overdue' | 'today' | 'upcoming'
+var _leadFuOwner = '';       // assigned_to as a string, 'none' = unassigned, '' = everyone
+
+function setLeadFuFilter(f) { _leadFuFilter = f; renderLeadFollowups(); }
+function setLeadFuOwner(v) { _leadFuOwner = v; renderLeadFollowups(); }
+function leadOwnerKey(l) { return l.assigned_to == null ? 'none' : String(l.assigned_to); }
+
+function renderLeadFollowups() {
+  const rows = _leadFollowups;
+
+  // Tab badge: what needs a call today — overdue plus due today.
+  const urgent = rows.filter(l => l.followup_status === 'overdue' || l.followup_status === 'today').length;
+  const badge = document.getElementById('leads-followup-badge');
+  if (badge) { badge.textContent = urgent; badge.style.display = urgent ? '' : 'none'; }
+
+  // Owner filter — only worth showing when the list holds more than one person's leads
+  // (admins, coordinators, managers); a counsellor's list is only ever their own.
+  const owners = {};
+  rows.forEach(l => { owners[leadOwnerKey(l)] = l.assigned_name || 'Unassigned'; });
+  const ownerKeys = Object.keys(owners).sort((a, b) => owners[a].localeCompare(owners[b]));
+  if (_leadFuOwner && !owners[_leadFuOwner]) _leadFuOwner = '';
+  const ownerSel = document.getElementById('leads-fu-owner');
+  if (ownerSel) {
+    ownerSel.style.display = ownerKeys.length > 1 ? '' : 'none';
+    ownerSel.innerHTML = '<option value="">All owners</option>' + ownerKeys.map(k =>
+      '<option value="'+esc(k)+'"'+(k === _leadFuOwner ? ' selected' : '')+'>'+esc(owners[k])+'</option>').join('');
+  }
+  const mine = _leadFuOwner ? rows.filter(l => leadOwnerKey(l) === _leadFuOwner) : rows;
+
+  const counts = { all: mine.length, overdue: 0, today: 0, upcoming: 0 };
+  mine.forEach(l => { counts[l.followup_status]++; });
+  const chips = document.getElementById('leads-fu-chips');
+  if (chips) chips.innerHTML = [['all','All'],['overdue','Overdue'],['today','Due today'],['upcoming','Upcoming']].map(c =>
+    '<button type="button" class="fu-chip fu-chip-'+c[0]+(c[0] === _leadFuFilter ? ' active' : '')+'" onclick="setLeadFuFilter(\''+c[0]+'\')">'
+    +c[1]+' <span>'+counts[c[0]]+'</span></button>').join('');
+
+  const tbody = document.getElementById('leads-followup-tbody');
+  if (!tbody) return;
+  const list = _leadFuFilter === 'all' ? mine : mine.filter(l => l.followup_status === _leadFuFilter);
+  const empty = rows.length ? 'No follow-ups match this filter.'
+    : 'No follow-ups scheduled. Set a Next Follow-up date on a lead and it will appear here.';
+  tbody.innerHTML = list.map(l => {
+    const st = { status: l.followup_status, days: l.followup_status === 'overdue' ? l.days_overdue : l.days_until };
+    const last = leadValidDay(l.last_contact);
+    const lastCell = l.days_since_contact == null ? '<span class="fu-sub">Never</span>'
+      : (last ? leadFmtDay(last, true) : esc(l.last_contact))
+        + '<div class="fu-sub">'+(l.days_since_contact === 0 ? 'Today' : leadPlural(l.days_since_contact, 'day')+' ago')+'</div>';
+    return '<tr'+(st.status === 'overdue' && st.days > 7 ? ' class="fu-row-severe"' : '')+'>'
+      +'<td><strong style="cursor:pointer;color:var(--primary)" onclick="openLeadDetail('+l.id+')">'+esc(l.name||'—')+'</strong></td>'
+      +'<td>'+esc(l.course_interest||'—')+'</td>'
+      +'<td>'+leadStageBadge(l.stage)+'</td>'
+      +'<td>'+lastCell+'</td>'
+      +'<td>'+leadFmtDay(l.followup_date, true)+'</td>'
+      +'<td>'+leadFollowupPill(st)+'</td>'
+      +'<td>'+(l.assigned_name ? esc(l.assigned_name) : '<span style="color:var(--gray-400)">Unassigned</span>')+'</td>'
+      +'<td><button class="btn btn-primary btn-sm" onclick="openLeadFollowUp('+l.id+')">Follow Up Now</button></td>'
+      +'</tr>';
+  }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--gray-400);padding:20px">'+empty+'</td></tr>';
+}
+
+// All Leads quick filter: open leads with no next follow-up date. They are deliberately
+// NOT on Follow-up Due — this is where a counsellor finds them to give them a date.
+function toggleLeadUnscheduled() {
+  _leadUnscheduledOnly = !_leadUnscheduledOnly;
+  applyLeadFilter();
+}
+function refreshLeadUnscheduledBtn() {
+  const btn = document.getElementById('lead-unscheduled-btn');
+  if (!btn) return;
+  const n = _allLeadsData.filter(l => leadFollowupState(l).status === 'unscheduled').length;
+  btn.textContent = 'Unscheduled (' + n + ')';
+  btn.classList.toggle('btn-primary', _leadUnscheduledOnly);
+  btn.classList.toggle('btn-outline', !_leadUnscheduledOnly);
+}
+
+// New / Edit Lead: a closed stage has no follow-up, so its date is cleared and locked.
+// Switching back to an open stage restores what the Edit form loaded.
+function syncLeadNextDate(prefix) {
+  const closed = isLeadClosed(document.getElementById(prefix+'-stage').value);
+  const d = document.getElementById(prefix+'-next-contact');
+  const hint = document.getElementById(prefix+'-next-hint');
+  if (closed) d.value = '';
+  else if (!d.value && d.dataset.orig) d.value = d.dataset.orig;
+  d.disabled = closed;
+  if (hint) hint.textContent = closed ? 'Not needed for a closed lead.' : '';
+}
+
+// The lead page's "Next Follow-up": the date and where it stands, or Unscheduled.
+function renderLeadDetailFollowup(l) {
+  const el = document.getElementById('ld-next-contact');
+  if (!el) return;
+  const st = leadFollowupState(l);
+  el.innerHTML = st.status === 'closed' ? '—'
+    : st.status === 'unscheduled' ? leadFollowupPill(st)
+    : leadFmtDay(st.due, true) + ' ' + leadFollowupPill(st);
+}
+
 async function loadLeads() {
   try {
     const _etBtn = document.getElementById('btn-email-templates');
@@ -26584,8 +26731,8 @@ async function loadLeads() {
       api('GET','/leads/pipeline').catch(()=>({})),
       api('GET','/leads/overdue-followup').catch(()=>[])
     ]);
-    // KPIs
-    const active = (leads||[]).filter(l => l.stage !== 'converted').length;
+    // KPIs — "Active" is open leads only: Converted and Not Interested are finished.
+    const active = (leads||[]).filter(l => !isLeadClosed(l.stage)).length;
     const converted = (leads||[]).filter(l => l.stage === 'converted').length;
     const total = (leads||[]).length;
     setText('leads-kpi-total', total);
@@ -26594,17 +26741,19 @@ async function loadLeads() {
     setText('leads-kpi-rate', total > 0 ? Math.round((converted/total)*100)+'%' : '0%');
     // All Leads tab — cache for the client-side "Filter By Fields" panel
     _allLeadsData = leads || [];
+    refreshLeadUnscheduledBtn();
     renderLeadFilterFields();
-    if (Object.keys(_leadFilterConds).length) applyLeadFilter();
+    if (Object.keys(_leadFilterConds).length || _leadUnscheduledOnly) applyLeadFilter();
     else { _leadPage=1; renderLeadsAllTable(_allLeadsData); }
     // Pipeline kanban
     const kanban = document.getElementById('leads-kanban');
     if(kanban) {
       const cols = [
+        { stage:'enquiry', label:'Enquiry', cls:'badge-blue' },
         { stage:'lead', label:'Lead', cls:'badge-yellow' },
         { stage:'hot-lead', label:'Hot Lead', cls:'badge-red' },
         { stage:'converted', label:'Converted', cls:'badge-green' },
-        { stage:'enquiry', label:'Not Interested', cls:'badge-gray' }
+        { stage:'not-interested', label:'Not Interested', cls:'badge-gray' }
       ];
       kanban.innerHTML = cols.map(col => {
         const items = (leads||[]).filter(l => l.stage === col.stage);
@@ -26619,21 +26768,9 @@ async function loadLeads() {
           +cards+'</div>';
       }).join('');
     }
-    // Follow-up due tab
-    const ftbody = document.getElementById('leads-followup-tbody');
-    if(ftbody) ftbody.innerHTML = (overdue||[]).map(l => {
-      const lastD = l.last_contact ? new Date(l.last_contact) : null;
-      const days = lastD ? Math.floor((Date.now()-lastD.getTime())/(86400000)) : '?';
-      const lastFmt = lastD ? lastD.toLocaleDateString('en-IN',{day:'numeric',month:'short'}) : 'Never';
-      return '<tr>'
-        +'<td><strong style="cursor:pointer;color:var(--primary)" onclick="openLeadDetail('+l.id+')">'+(l.name||'—')+'</strong></td>'
-        +'<td>'+(l.course_interest||'—')+'</td>'
-        +'<td>'+lastFmt+'</td>'
-        +'<td>'+days+' days</td>'
-        +'<td>'+leadStageBadge(l.stage)+'</td>'
-        +'<td><button class="btn btn-primary btn-sm" onclick="openLeadDetail('+l.id+')">Follow Up Now</button></td>'
-        +'</tr>';
-    }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--gray-400);padding:20px">All leads are up to date</td></tr>';
+    // Follow-up Due tab
+    _leadFollowups = Array.isArray(overdue) ? overdue : [];
+    renderLeadFollowups();
     // Converted tab
     const ctbody = document.getElementById('leads-converted-tbody');
     if(ctbody) ctbody.innerHTML = (leads||[]).filter(l => l.stage === 'converted').map(l => {
@@ -26697,8 +26834,9 @@ async function openLeadDetail(id) {
     };
     document.getElementById('ld-created').textContent = _fmtDT(l.created_at);
     document.getElementById('ld-updated').textContent = _fmtDT(l.updated_at || l.created_at);
-    document.getElementById('ld-last-contact').textContent = l.last_contact || '—';
-    document.getElementById('ld-next-contact').textContent = l.next_contact || '—';
+    const _lastDay = leadValidDay(l.last_contact);
+    document.getElementById('ld-last-contact').textContent = _lastDay ? leadFmtDay(_lastDay, true) : (l.last_contact || '—');
+    renderLeadDetailFollowup(l);
     document.getElementById('ld-notes').textContent = l.notes || '';
     renderLeadCustomFieldsDetail('ld-custom-fields', parseLeadCustomData(l));
     const sel = document.getElementById('ld-stage-select');
@@ -27162,8 +27300,12 @@ async function updateLeadStageInline() {
     document.getElementById('ld-stage-badge').innerHTML = leadStageBadge(stage);
     const convertBtn = document.getElementById('ld-convert-btn');
     if(convertBtn) convertBtn.style.display = (stage==='hot-lead'||stage==='converted') ? '' : 'none';
-    if(_currentLeadData) _currentLeadData.stage = stage;
-    toast('Stage updated to '+stage,'success');
+    if(_currentLeadData) {
+      _currentLeadData.stage = stage;
+      if(isLeadClosed(stage)) _currentLeadData.next_contact = null;  // the server cleared it too
+      renderLeadDetailFollowup(_currentLeadData);
+    }
+    toast('Stage updated to '+leadStageLabel(stage),'success');
     loadLeads();
   } catch(e) { toast(e.message,'error'); }
 }
@@ -27484,6 +27626,9 @@ function openNewLeadModal() {
   const sal = document.getElementById('nl-salutation'); if(sal) sal.value='';
   const s = document.getElementById('nl-source'); if(s) s.value='walk-in';
   const st = document.getElementById('nl-stage'); if(st) st.value='enquiry';
+  const nd = document.getElementById('nl-next-contact');
+  if(nd) { nd.min = leadTodayIST(); nd.dataset.orig = ''; }
+  syncLeadNextDate('nl');
   populateCourseSelect('nl-course', '');
   populateLeadCentreSelect('nl-training-centre', '');
   renderLeadCustomFieldInputs('nl-custom-fields', 'nl', {});
@@ -27556,6 +27701,8 @@ function openEditLead() {
   document.getElementById('el-next-contact').value = l.next_contact || '';
   document.getElementById('el-notes').value = l.notes || '';
   document.getElementById('el-stage').value = l.stage || 'enquiry';
+  document.getElementById('el-next-contact').dataset.orig = l.next_contact || '';
+  syncLeadNextDate('el');
   // Source: match an existing option case-insensitively; if the stored source
   // isn't in the preset list, inject it so we never silently overwrite it.
   const srcSel = document.getElementById('el-source');
@@ -27692,29 +27839,53 @@ async function importLeadsFile() {
   }
 }
 
-function openLeadFollowUp() {
-  const id = document.getElementById('ld-id').value;
+// Log Follow-up, opened from the lead page (no argument: the lead on screen) or straight
+// from a Follow-up Due row. While the lead stays open the next date is required — that is
+// what keeps it on Follow-up Due; choosing Converted / Not Interested hides the date and
+// closes the lead. POST /leads/:id/followup enforces the same rules.
+var _lfLeadStage = null;   // the lead's stage before this follow-up
+function openLeadFollowUp(leadId) {
+  const id = leadId || document.getElementById('ld-id').value;
   if(!id) return;
+  const known = (_currentLeadData && String(_currentLeadData.id) === String(id)) ? _currentLeadData
+    : (_leadFollowups.find(l => String(l.id) === String(id)) || _allLeadsData.find(l => String(l.id) === String(id)));
+  _lfLeadStage = known ? known.stage : null;
   document.getElementById('lf-lead-id').value = id;
   document.getElementById('lf-notes').value = '';
   document.getElementById('lf-stage').value = '';
-  document.getElementById('lf-next-contact').value = '';
+  const d = document.getElementById('lf-next-contact');
+  d.value = '';
+  d.min = leadTodayIST();
+  syncLeadFollowUpDate();
   openModal('modal-lead-followup');
+}
+function syncLeadFollowUpDate() {
+  const closing = isLeadClosed(document.getElementById('lf-stage').value || _lfLeadStage);
+  document.getElementById('lf-next-group').style.display = closing ? 'none' : '';
+  document.getElementById('lf-closed-note').style.display = closing ? '' : 'none';
+  if(closing) document.getElementById('lf-next-contact').value = '';
+}
+function setLeadFollowUpIn(days) {
+  document.getElementById('lf-next-contact').value = leadAddDays(leadTodayIST(), days);
 }
 
 async function saveLeadFollowUp() {
   const id = document.getElementById('lf-lead-id').value;
   const notes = (document.getElementById('lf-notes').value||'').trim();
+  const stage = document.getElementById('lf-stage').value || null;
+  const next = document.getElementById('lf-next-contact').value || null;
+  const closing = isLeadClosed(stage || _lfLeadStage);
   if(!notes) { toast('Notes are required','error'); return; }
+  if(!closing && !next) { toast('Please choose the next follow-up date','error'); return; }
+  if(!closing && next < leadTodayIST()) { toast('Next follow-up date cannot be in the past','error'); return; }
   try {
-    await api('POST','/leads/'+id+'/followup',{
-      notes,
-      stage: document.getElementById('lf-stage').value||null,
-      next_contact: document.getElementById('lf-next-contact').value||null
-    });
+    await api('POST','/leads/'+id+'/followup',{ notes, stage, next_contact: closing ? null : next });
     closeModal('modal-lead-followup');
-    toast('Follow-up logged','success');
-    openLeadDetail(id);
+    toast(closing ? 'Follow-up logged \u2014 lead closed' : 'Follow-up logged \u00b7 next on '+leadFmtDay(next, true),'success');
+    // Refresh the lead page only when it is the lead on screen; from a Follow-up Due row
+    // the list refresh is all that is needed.
+    const detail = document.getElementById('modal-lead-detail');
+    if(detail && detail.classList.contains('open') && String(document.getElementById('ld-id').value) === String(id)) openLeadDetail(id);
     loadLeads();
   } catch(e) { toast(e.message,'error'); }
 }

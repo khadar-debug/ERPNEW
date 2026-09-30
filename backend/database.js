@@ -208,7 +208,7 @@ async function initDb() {
       email TEXT,
       course_interest TEXT,
       source TEXT,
-      stage TEXT DEFAULT 'enquiry' CHECK(stage IN ('enquiry','lead','hot-lead','converted')),
+      stage TEXT DEFAULT 'enquiry' CHECK(stage IN ('enquiry','lead','hot-lead','converted','not-interested')),
       assigned_to INTEGER REFERENCES users(id),
       last_contact TEXT,
       notes TEXT,
@@ -1265,6 +1265,28 @@ async function initDb() {
     // were already there — so conflating the two would make the history read as if
     // the schedule had grown.
     "ALTER TABLE batch_module_history ADD COLUMN IF NOT EXISTS sessions_restored INTEGER DEFAULT 0",
+    // 'not-interested' is a lead stage of its own (migrations/0010). Widening the stage
+    // CHECK is additive, so — like 0009's table — it also runs here: code that offers the
+    // stage must never meet a database that rejects it. It only REPLACES an existing
+    // stage check that lacks the value; it never adds one where none exists, and every row
+    // that passed the old four-value check passes the new one. Moving existing leads into
+    // the new stage is a data decision and stays in 0010, applied by hand.
+    `DO $$
+    DECLARE c record;
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = 'leads'::regclass AND contype = 'c'
+                    AND pg_get_constraintdef(oid) ILIKE '%stage%'
+                    AND pg_get_constraintdef(oid) NOT LIKE '%not-interested%') THEN
+        FOR c IN SELECT conname FROM pg_constraint
+                  WHERE conrelid = 'leads'::regclass AND contype = 'c'
+                    AND pg_get_constraintdef(oid) ILIKE '%stage%' LOOP
+          EXECUTE format('ALTER TABLE leads DROP CONSTRAINT %I', c.conname);
+        END LOOP;
+        ALTER TABLE leads ADD CONSTRAINT leads_stage_check
+          CHECK (stage IN ('enquiry','lead','hot-lead','converted','not-interested'));
+      END IF;
+    END $$`,
   ];
   for (const sql of migrations) {
     try { await db.exec(sql); } catch(e) { /* column already exists — ignore */ }

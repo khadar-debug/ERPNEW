@@ -275,7 +275,9 @@ async function runAll() {
       r = await req('PUT', `/leads/${leadId}`, { stage: 'hot-lead', notes: 'UAT: very interested', name: 'UAT Lead One', phone: '9700000001' });
       r.status === 200 ? pass('TC-LD04', 'Update lead stage → hot-lead') : fail('TC-LD04', `Got ${r.status}: ${JSON.stringify(r.data)}`);
 
-      r = await req('POST', `/leads/${leadId}/followup`, { notes: 'UAT follow-up done', next_followup_date: '2026-07-10' });
+      // next_contact is required while the lead stays open, and may not be in the past.
+      const nextContact = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      r = await req('POST', `/leads/${leadId}/followup`, { notes: 'UAT follow-up done', next_contact: nextContact });
       r.status === 200 ? pass('TC-LD05', 'Add follow-up → 200') : fail('TC-LD05', `Got ${r.status}: ${JSON.stringify(r.data)}`);
     }
 

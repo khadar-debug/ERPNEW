@@ -64,6 +64,7 @@ the file exists so the history is not lost; nobody needs to run it again.
 | `0007_track_document_sends.sql` | Records when an invoice or receipt actually reached the customer — nothing is emailed automatically, so "sent" needed its own timestamp | Record |
 | `0008_receipt_in_place_revisions.sql` | Lets a receipt be corrected in place, keeping its number, retaining the superseded values instead of voiding and reissuing | Record |
 | `0009_create_password_resets.sql` | `password_resets` (SHA-256 token hashes, single-use, expiring) behind the "Forgot password?" link and the two `/api/auth` endpoints that serve it | **Also in `database.js`** — see below |
+| `0010_split_not_interested_lead_stage.sql` | Makes "Not Interested" its own lead stage (`not-interested`) — it was stored as `enquiry`, the same value every new enquiry gets — moves leads with stage-change evidence into it, and clears follow-up dates on closed leads. Preview first with `tools/preview_0010_lead_stages.sql` | **Pending** — apply by hand before deploying; the constraint half is also in `database.js` |
 
 ## 0009 is the first one that applies itself
 
