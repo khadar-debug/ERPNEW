@@ -15,6 +15,7 @@ const { db } = require('../database');
 const { authenticate } = require('../middleware/auth');
 const { centerScopeIds } = require('../middleware/center-scope');
 const { leadScopeSQL, seesAllLeads } = require('./leads');
+const { CLOSED_STAGES_SQL } = require('../lib/lead-stages');
 const router = express.Router();
 router.use(authenticate);
 
@@ -28,6 +29,7 @@ const STAGES = [
   { value: 'lead',      label: 'Lead' },
   { value: 'hot-lead',  label: 'Hot Lead' },
   { value: 'converted', label: 'Converted' },
+  { value: 'not-interested', label: 'Not Interested' },
 ];
 const SOURCES = ['walk-in', 'google', 'instagram', 'facebook', 'reference', 'website', 'other'];
 
@@ -66,7 +68,9 @@ const MODULES = [
   { key: 'enquiries', label: 'Enquiries',     where: "l.stage='enquiry'" },
   { key: 'hot',       label: 'Hot Leads',     where: "l.stage='hot-lead'" },
   { key: 'converted', label: 'Converted',     where: "l.stage='converted'" },
-  { key: 'followup',  label: 'Follow-up Due', where: "l.next_contact IS NOT NULL AND l.next_contact <> '' AND LEFT(l.next_contact,10) <= to_char(now(),'YYYY-MM-DD')" },
+  // Same rule as the Leads screen's Follow-up Due tab, limited to due or overdue: an open
+  // lead whose next follow-up date has arrived. Closed leads are finished, never "due".
+  { key: 'followup',  label: 'Follow-up Due', where: `l.stage NOT IN (${CLOSED_STAGES_SQL}) AND l.next_contact IS NOT NULL AND l.next_contact <> '' AND LEFT(l.next_contact,10) <= to_char(now(),'YYYY-MM-DD')` },
 ];
 const MODULE_BY_KEY = MODULES.reduce((m, x) => (m[x.key] = x, m), {});
 

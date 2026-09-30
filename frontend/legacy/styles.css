@@ -290,7 +290,8 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
 .stat-item { display: flex; align-items: center; gap: 4px; }
 
 /* KANBAN */
-.kanban-board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+/* Five lead stages: Enquiry, Lead, Hot Lead, Converted, Not Interested. */
+.kanban-board { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
 .kanban-col { background: var(--gray-100); border-radius: 10px; padding: 12px; }
 .kanban-col-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--gray-500); margin-bottom: 10px; display: flex; justify-content: space-between; }
 .kanban-card {
@@ -758,3 +759,22 @@ tbody td { padding: 10px 12px; color: var(--gray-700); vertical-align: middle; }
 .lrp-menu-item:disabled { color: var(--gray-400); cursor: not-allowed; }
 .lrp-menu-item:disabled:hover { background: none; }
 .lrp-menu-sep { height: 1px; background: var(--gray-200); margin: 5px 0; }
+
+/* ── Leads: follow-up dates (Follow-up Due tab, All Leads, lead page, Log Follow-up) ── */
+.fu-severe { background: #fde2e1; color: #991b1b; border: 1px solid #f5b5b1; font-weight: 700; }
+.fu-unscheduled { font-style: italic; }
+.fu-row-severe td { background: #fff7f7; }
+.fu-sub { font-size: 11px; color: var(--gray-400); margin-top: 2px; }
+.fu-date-overdue { color: #b91c1c; font-weight: 600; }
+.fu-date-today { color: #b45309; font-weight: 600; }
+.fu-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.fu-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.fu-chip { border: 1px solid var(--gray-200); background: #fff; color: var(--gray-600); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.fu-chip span { font-weight: 700; margin-left: 4px; }
+.fu-chip-overdue span { color: #b91c1c; }
+.fu-chip-today span { color: #b45309; }
+.fu-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.fu-chip.active span { color: #fff; }
+.fu-tab-badge { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.fu-quick { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.fu-hint { font-size: 12px; color: var(--gray-500); margin-top: 4px; }

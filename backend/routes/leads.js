@@ -74,7 +74,26 @@ const upload = multer ? multer({ storage: multer.memoryStorage(), limits: { file
 // ── Custom fields (admin-defined extra fields on leads) ───────────────────────
 const path = require('path');
 const fs = require('fs');
-const { todayIST, addDaysIST } = require('../lib/ist');
+const { todayIST, daysBetweenIST } = require('../lib/ist');
+const { LEAD_STAGES, OPEN_STAGES, CLOSED_STAGES_SQL, isClosedStage, normalizeStage } = require('../lib/lead-stages');
+
+// next_contact / last_contact are business dates stored as TEXT, normally 'YYYY-MM-DD'
+// straight from an <input type="date">. Older rows may carry a time or another format,
+// so read defensively; null means "no usable date".
+function leadDay(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (!s) return null;
+  const d = new Date(s);
+  return isNaN(d) ? null : todayIST(d);
+}
+
+// Validates a next follow-up date coming from a form. Returns an error message or null.
+function nextContactError(v, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return 'Next follow-up must be a date (YYYY-MM-DD).';
+  if (v < today) return 'Next follow-up date cannot be in the past.';
+  return null;
+}
 const CF_DIR = path.join(__dirname, '..', 'uploads', 'public', 'lead-fields');
 try { fs.mkdirSync(CF_DIR, { recursive: true }); } catch(e) {}
 const cfUpload = multer ? multer({
@@ -187,15 +206,16 @@ router.get('/', async (req, res) => {
 // ── GET /leads/pipeline ───────────────────────────────────────────────────────
 router.get('/pipeline', async (req, res) => {
   try {
-    const stages = ['enquiry','lead','hot-lead','converted'];
     const result = {};
     // Same visibility as the list, so the KPI counts match what the user sees.
     const scope = await leadScopeSQL(req, 'leads');
-    for (const s of stages) {
+    for (const s of LEAD_STAGES) {
       const p = scope ? [s, ...scope.params] : [s];
       result[s] = Number((await db.prepare('SELECT COUNT(*) as c FROM leads WHERE stage=?' + (scope ? ' AND ' + scope.sql : '')).get(...p)).c) || 0;
     }
-    result.total = stages.reduce((a, s) => a + (result[s] || 0), 0);
+    result.total = LEAD_STAGES.reduce((a, s) => a + (result[s] || 0), 0);
+    // Open leads only — Converted and Not Interested are finished, not "in pipeline".
+    result.active = OPEN_STAGES.reduce((a, s) => a + (result[s] || 0), 0);
     result.conversion_rate = result.total > 0 ? Math.round((result['converted']/result.total)*100) : 0;
     res.json(result);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -265,9 +285,16 @@ router.post('/bulk-update', async (req, res) => {
       : [];
     const prevStage = {}; for (const r of prevRows) prevStage[r.id] = r.stage;
 
-    const val = String(value);
+    let val = String(value);
+    if (def.col === 'stage') {
+      val = normalizeStage(value);
+      if (!val) return res.status(400).json({ error: 'Unknown lead stage "' + value + '".' });
+    }
+    // Closing a lead ends its follow-up schedule. last_contact is NOT touched: editing a
+    // record is not contacting the person, and Follow-up Due reads it as exactly that.
+    const clearNext = def.col === 'stage' && isClosedStage(val) ? ', next_contact=NULL' : '';
     // def.col is from the whitelist and scoped ids are validated integers → safe to inline.
-    await db.prepare('UPDATE leads SET "' + def.col + '"=?, last_contact=to_char(CURRENT_DATE,\'YYYY-MM-DD\') WHERE id IN (' + scoped.join(',') + ')').run(val);
+    await db.prepare('UPDATE leads SET "' + def.col + '"=?' + clearNext + ' WHERE id IN (' + scoped.join(',') + ')').run(val);
 
     for (const id of scoped) {
       if (def.col === 'stage') {
@@ -330,19 +357,52 @@ router.post('/bulk-email', async (req, res) => {
 });
 
 // ── GET /leads/overdue-followup  (MUST be before /:id) ───────────────────────
+// The Follow-up Due list: every OPEN lead that has a next follow-up date. A lead with no
+// date is "Unscheduled" and stays on the All Leads tab; entering a date is what moves it
+// here. Closed stages (Converted, Not Interested) never appear, whatever their dates say.
+//
+// Each row gains, all in Indian calendar days:
+//   followup_date       next_contact as 'YYYY-MM-DD'
+//   followup_status     'overdue' | 'today' | 'upcoming'
+//   days_overdue        days past the follow-up date (0 unless overdue)
+//   days_until          days until the follow-up date (0 unless upcoming)
+//   days_since_contact  days since last_contact, or null if never recorded
+// Sorted most overdue first, then due today, then soonest upcoming; ties go to the
+// hotter stage. Still a plain array, so older callers keep working.
 router.get('/overdue-followup', async (req, res) => {
   try {
-    // "Not contacted for 3 days" counted in Indian calendar days — last_contact is a
-    // plain 'YYYY-MM-DD' business date, so both sides of the comparison must be too.
-    const cutoff = addDaysIST(todayIST(), -3);
-    const params = [cutoff];
+    const params = [];
     let q = `SELECT l.*, u.name as assigned_name FROM leads l LEFT JOIN users u ON l.assigned_to=u.id
-      WHERE l.stage NOT IN ('converted') AND (l.last_contact IS NULL OR l.last_contact < ?)`;
+      WHERE l.stage NOT IN (${CLOSED_STAGES_SQL}) AND l.next_contact IS NOT NULL AND TRIM(l.next_contact) <> ''`;
     const scope = await leadScopeSQL(req, 'l');
     if (scope) { q += ' AND ' + scope.sql; params.push(...scope.params); }
-    q += ' ORDER BY l.last_contact';
     const rows = await db.prepare(q).all(...params);
-    res.json(rows);
+
+    const today = todayIST();
+    const STAGE_RANK = { 'hot-lead': 0, 'lead': 1, 'enquiry': 2 };
+    const STATUS_RANK = { overdue: 0, today: 1, upcoming: 2 };
+    const out = [];
+    for (const l of rows) {
+      const due = leadDay(l.next_contact);
+      if (!due) continue; // unreadable date: nothing to schedule against
+      const diff = daysBetweenIST(due, today); // > 0 overdue, 0 today, < 0 upcoming
+      const last = leadDay(l.last_contact);
+      out.push({
+        ...l,
+        followup_date: due,
+        followup_status: diff > 0 ? 'overdue' : diff === 0 ? 'today' : 'upcoming',
+        days_overdue: Math.max(diff, 0),
+        days_until: Math.max(-diff, 0),
+        days_since_contact: last ? Math.max(daysBetweenIST(last, today), 0) : null,
+      });
+    }
+    out.sort((a, b) =>
+      (STATUS_RANK[a.followup_status] - STATUS_RANK[b.followup_status])
+      || (b.days_overdue - a.days_overdue)
+      || (a.days_until - b.days_until)
+      || ((STAGE_RANK[a.stage] ?? 9) - (STAGE_RANK[b.stage] ?? 9))
+      || String(a.name || '').localeCompare(String(b.name || '')));
+    res.json(out);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -383,6 +443,15 @@ router.post('/', async (req, res) => {
       salutation, first_name, last_name, highest_qualification, city_district, referred_by, training_centre, custom_data } = req.body;
     if (!name) return res.status(400).json({ error: 'Name is required' });
     const customJson = (custom_data && typeof custom_data === 'object') ? JSON.stringify(custom_data) : (typeof custom_data === 'string' ? custom_data : null);
+    const today = todayIST();
+    const newStage = stage ? normalizeStage(stage) : 'enquiry';
+    if (!newStage) return res.status(400).json({ error: 'Unknown lead stage "' + stage + '".' });
+    // A lead created already closed has nothing to follow up.
+    const newNext = isClosedStage(newStage) ? null : (next_contact || null);
+    if (newNext) {
+      const err = nextContactError(newNext, today);
+      if (err) return res.status(400).json({ error: err });
+    }
 
     // Enforce Mobile + Email uniqueness (same normalisation as import/PUT).
     const normEmail = (v) => String(v == null ? '' : v).trim().toLowerCase();
@@ -399,9 +468,8 @@ router.post('/', async (req, res) => {
       }
     }
 
-    const today = todayIST();
     const r = await db.prepare("INSERT INTO leads (name,phone,email,whatsapp,course_interest,source,stage,assigned_to,notes,last_contact,next_contact,salutation,first_name,last_name,highest_qualification,city_district,referred_by,training_centre,custom_data,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS'))")
-      .run(name, phone||null, email||null, whatsapp||null, course_interest||null, source||'walk-in', stage||'enquiry', assigned_to||req.user.id, notes||null, today, next_contact||null,
+      .run(name, phone||null, email||null, whatsapp||null, course_interest||null, source||'walk-in', newStage, assigned_to||req.user.id, notes||null, today, newNext,
         salutation||null, first_name||null, last_name||null, highest_qualification||null, city_district||null, referred_by||null, training_centre||null, customJson);
     res.status(201).json({ id: r.lastInsertRowid, message: 'Lead created' });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -441,7 +509,12 @@ router.post('/import',
         const phoneRaw = String(row['Phone']||row['phone']||row['Mobile']||row['mobile']||'').trim();
         const emailRaw = String(row['Email']||row['email']||'').trim();
         if (!name) errors.push('Row '+rowNo+': Name is required');
-        parsed.push({ rowNo, name, phoneRaw, emailRaw, email: normEmail(emailRaw), phone: normPhone(phoneRaw), row });
+        // Sheets say "Not Interested" / "Hot Lead"; the column used to be lowercased and
+        // stored verbatim, which is not a stage. A blank cell is a new enquiry.
+        const stageRaw = String(row['Stage']||row['stage']||'').trim();
+        const stage = stageRaw ? normalizeStage(stageRaw) : 'enquiry';
+        if (!stage) errors.push('Row '+rowNo+': unknown Stage "'+stageRaw+'" (use Enquiry, Lead, Hot Lead, Converted or Not Interested)');
+        parsed.push({ rowNo, name, phoneRaw, emailRaw, email: normEmail(emailRaw), phone: normPhone(phoneRaw), stage, row });
       }
 
       // Pass 2 — duplicate detection.
@@ -497,7 +570,7 @@ router.post('/import',
         await insert.run(p.name, p.phoneRaw||null, p.emailRaw||null, row['WhatsApp']||row['whatsapp']||null,
           row['Course']||row['course_interest']||row['Course Interest']||null,
           row['Source']||row['source']||'import',
-          (row['Stage']||row['stage']||'enquiry').toString().toLowerCase(),
+          p.stage,
           req.user.id, row['Notes']||row['notes']||null, today);
         created++;
       }
@@ -513,6 +586,17 @@ router.put('/:id', async (req, res) => {
       salutation, first_name, last_name, highest_qualification, city_district, referred_by, training_centre, custom_data } = req.body;
     const prev = await db.prepare('SELECT * FROM leads WHERE id=?').get(req.params.id);
     if (!prev) return res.status(404).json({ error: 'Lead not found' });
+    const newStage = stage ? normalizeStage(stage) : null;
+    if (stage && !newStage) return res.status(400).json({ error: 'Unknown lead stage "' + stage + '".' });
+    // Blank keeps the existing date (as for every field here — see checkFieldEdits); only
+    // closing a lead removes it. A date is checked only when it actually changes, so
+    // re-saving the form on an already-overdue lead is not refused.
+    let newNext = next_contact || prev.next_contact || null;
+    if (isClosedStage(newStage || prev.stage)) newNext = null;
+    else if (next_contact && next_contact !== prev.next_contact) {
+      const err = nextContactError(next_contact, todayIST());
+      if (err) return res.status(400).json({ error: err });
+    }
     // Field-level Edit vs Update: filling a blank field needs Update Enquiry,
     // changing a field that already has a value needs Edit Enquiry (admins pass).
     const _leadChanges = { name, phone, email, whatsapp, course_interest, source, stage, notes,
@@ -543,28 +627,48 @@ router.put('/:id', async (req, res) => {
       name=COALESCE(?,name), phone=COALESCE(?,phone), email=COALESCE(?,email),
       whatsapp=COALESCE(?,whatsapp), course_interest=COALESCE(?,course_interest),
       source=COALESCE(?,source), stage=COALESCE(?,stage), notes=COALESCE(?,notes),
-      assigned_to=COALESCE(?,assigned_to), next_contact=COALESCE(?,next_contact),
+      assigned_to=COALESCE(?,assigned_to), next_contact=?,
       salutation=COALESCE(?,salutation), first_name=COALESCE(?,first_name), last_name=COALESCE(?,last_name),
       highest_qualification=COALESCE(?,highest_qualification), city_district=COALESCE(?,city_district),
       referred_by=COALESCE(?,referred_by), training_centre=COALESCE(?,training_centre),
       custom_data=COALESCE(?,custom_data),
-      last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD'),
       updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?`
     ).run(name||null,phone||null,email||null,whatsapp||null,course_interest||null,
-          source||null,stage||null,notes||null,assigned_to||null,next_contact||null,
+          source||null,newStage,notes||null,assigned_to||null,newNext,
           salutation||null,first_name||null,last_name||null,highest_qualification||null,
           city_district||null,referred_by||null,training_centre||null,customJson,req.params.id);
-    if (stage && prev && prev.stage !== stage) await logActivity(req.params.id,'stage_change','Stage changed: '+prev.stage+' → '+stage, req.user.id);
+    // last_contact is deliberately not stamped here any more: fixing a phone number or
+    // changing the owner is not contacting the lead. Real contact (follow-up, call notes,
+    // SMS, WhatsApp, email, payment link) still sets it in its own route.
+    if (newStage && prev.stage !== newStage) await logActivity(req.params.id,'stage_change','Stage changed: '+prev.stage+' → '+newStage, req.user.id);
     res.json({ message: 'Lead updated' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ── POST /leads/:id/followup ──────────────────────────────────────────────────
+// A follow-up is a real contact, so it stamps last_contact. While the lead stays open the
+// next follow-up date is required — that is what keeps it on the Follow-up Due list
+// instead of dropping back to Unscheduled. Closing the lead (Converted / Not Interested)
+// clears the date and takes it off the list.
 router.post('/:id/followup', async (req, res) => {
   try {
     const { notes, next_contact, stage } = req.body;
-    await db.prepare("UPDATE leads SET notes=COALESCE(?,notes), last_contact=to_char(CURRENT_DATE,'YYYY-MM-DD'), stage=COALESCE(?,stage), next_contact=COALESCE(?,next_contact) WHERE id=?").run(notes||null,stage||null,next_contact||null,req.params.id);
-    if (notes) await logActivity(req.params.id,'followup',notes,req.user.id);
+    const lead = await db.prepare('SELECT id, stage, assigned_to FROM leads WHERE id=?').get(req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!ownsLead(req, lead) && !(await canSeeLead(req, lead.id))) return res.status(403).json({ error: 'This lead is outside your scope' });
+    const newStage = stage ? normalizeStage(stage) : null;
+    if (stage && !newStage) return res.status(400).json({ error: 'Unknown lead stage "' + stage + '".' });
+    const closing = isClosedStage(newStage || lead.stage);
+    const today = todayIST();
+    if (!closing) {
+      if (!next_contact) return res.status(400).json({ error: 'Please choose the next follow-up date.' });
+      const err = nextContactError(next_contact, today);
+      if (err) return res.status(400).json({ error: err });
+    }
+    await db.prepare("UPDATE leads SET notes=COALESCE(?,notes), last_contact=?, stage=COALESCE(?,stage), next_contact=?, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS') WHERE id=?")
+      .run(notes||null, today, newStage, closing ? null : next_contact, lead.id);
+    if (notes) await logActivity(lead.id,'followup',notes,req.user.id);
+    if (newStage && newStage !== lead.stage) await logActivity(lead.id,'stage_change','Stage changed: '+lead.stage+' → '+newStage,req.user.id);
     res.json({ message: 'Follow-up logged' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

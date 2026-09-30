@@ -60,4 +60,9 @@ function addDaysIST(dateStr, days) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { IST, todayIST, monthIST, nowIST, addDaysIST };
+/** Whole calendar days from 'YYYY-MM-DD' `from` to `to` (to − from); negative if `to` is earlier. */
+function daysBetweenIST(from, to) {
+  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+}
+
+module.exports = { IST, todayIST, monthIST, nowIST, addDaysIST, daysBetweenIST };

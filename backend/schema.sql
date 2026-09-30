@@ -252,7 +252,7 @@ CREATE TABLE IF NOT EXISTS leads (
   email TEXT,
   course_interest TEXT,
   source TEXT,
-  stage TEXT DEFAULT 'enquiry' CHECK(stage IN ('enquiry','lead','hot-lead','converted')),
+  stage TEXT DEFAULT 'enquiry' CHECK(stage IN ('enquiry','lead','hot-lead','converted','not-interested')),
   assigned_to INTEGER REFERENCES users(id),
   last_contact TEXT,
   notes TEXT,
