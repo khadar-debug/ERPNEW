@@ -6,8 +6,11 @@ node_modules
 # Build output is produced by the Dockerfile's web stage, never copied from the
 # host — otherwise a stale local dist could silently ship instead of a fresh one.
 **/dist
-.env
-.env.example
+# Same trap as node_modules: a bare `.env` only matches the root, so backend/.env (the
+# production DB password, SMTP and API credentials on a developer machine) was copied
+# into any image built from a working copy. CI builds from git, where it is untracked.
+**/.env
+**/.env.*
 .git
 .claude
 backups
