@@ -3,6 +3,7 @@ const router = express.Router();
 const { db } = require('../database');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { resolveCode } = require('../codegen');
+const { emailConfig, verifyEmail } = require('../notifications');
 // GET routes for centers and courses are public (lookup data only)
 // Write routes below use requireRole which includes authenticate
 
@@ -215,21 +216,39 @@ const INTEGRATION_GROUPS = {
   exotel:    ['EXOTEL_SID','EXOTEL_API_KEY','EXOTEL_API_TOKEN','EXOTEL_CALLER_ID','EXOTEL_SUBDOMAIN']
 };
 
+// Email settings live ONLY in the server .env (see the note in notifications.js). They
+// are shown here read-only, never stored, and any EMAIL_* rows still in app_settings from
+// before are ignored: a copy in the database is what let this page and the real sender
+// disagree about which account was in use.
+const EMAIL_KEYS = INTEGRATION_GROUPS.email;
+const isEmailKey = k => EMAIL_KEYS.includes(k);
+const EMAIL_ENV_ONLY = 'Email settings are not saved from this page. They come from the server .env file '
+  + '(' + EMAIL_KEYS.join(', ') + '); change them there and recreate the container.';
+
 router.get('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
   try {
     const rows = await db.prepare('SELECT key, value FROM app_settings').all();
     const settings = {};
-    rows.forEach(r => { settings[r.key] = r.value; });
+    rows.forEach(r => { if (!isEmailKey(r.key)) settings[r.key] = r.value; });
 
     // Mask secrets in response
     const masked = { ...settings };
-    ['EMAIL_PASS','WATI_API_TOKEN','SMS_API_KEY','GOOGLE_CALENDAR_CLIENT_SECRET','GOOGLE_CALENDAR_REFRESH_TOKEN','RAZORPAY_KEY_SECRET','DIGILOCKER_CLIENT_SECRET','MOODLE_TOKEN','EXOTEL_API_TOKEN'].forEach(k => {
+    ['WATI_API_TOKEN','SMS_API_KEY','GOOGLE_CALENDAR_CLIENT_SECRET','GOOGLE_CALENDAR_REFRESH_TOKEN','RAZORPAY_KEY_SECRET','DIGILOCKER_CLIENT_SECRET','MOODLE_TOKEN','EXOTEL_API_TOKEN'].forEach(k => {
       if (masked[k]) masked[k] = masked[k].slice(0,4) + '•'.repeat(Math.max(0, masked[k].length - 4));
     });
 
+    // The values the ERP is actually sending with. No characters of the password are
+    // revealed, not even the first few that the other secrets above show.
+    const email = emailConfig();
+    masked.EMAIL_HOST = email.EMAIL_HOST;
+    masked.EMAIL_PORT = email.EMAIL_PORT;
+    masked.EMAIL_USER = email.EMAIL_USER;
+    masked.EMAIL_FROM_NAME = email.EMAIL_FROM_NAME;
+    masked.EMAIL_PASS = email.passSet ? '••••••••' : '';
+
     // Build connection status per group
     const status = {};
-    status.email      = !!(settings.EMAIL_HOST && settings.EMAIL_USER && settings.EMAIL_PASS);
+    status.email      = email.configured;
     status.whatsapp   = !!(settings.WATI_API_URL && settings.WATI_API_TOKEN);
     status.sms        = !!(settings.SMS_PROVIDER && settings.SMS_API_KEY);
     status.google_meet = !!(settings.GOOGLE_CALENDAR_CLIENT_ID && settings.GOOGLE_CALENDAR_CLIENT_SECRET && settings.GOOGLE_CALENDAR_REFRESH_TOKEN);
@@ -238,15 +257,19 @@ router.get('/integrations', [authenticate, requireRole('admin')], async (req, re
     status.moodle     = !!(settings.MOODLE_URL && settings.MOODLE_TOKEN);
     status.exotel     = !!(settings.EXOTEL_SID && settings.EXOTEL_API_KEY && settings.EXOTEL_API_TOKEN);
 
-    res.json({ settings: masked, status });
+    res.json({ settings: masked, status, env_managed: EMAIL_KEYS });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 router.put('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
   try {
-    const allowed = Object.values(INTEGRATION_GROUPS).flat();
+    const allowed = Object.values(INTEGRATION_GROUPS).flat().filter(k => !isEmailKey(k));
     const updates = Object.entries(req.body).filter(([k]) => allowed.includes(k));
-    if (updates.length === 0) return res.status(400).json({ error: 'No valid keys provided' });
+    if (updates.length === 0) {
+      // Say why, rather than "No valid keys", to anyone still posting the old email form.
+      if (Object.keys(req.body).some(isEmailKey)) return res.status(400).json({ error: EMAIL_ENV_ONLY });
+      return res.status(400).json({ error: 'No valid keys provided' });
+    }
 
     const stmt = db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at");
     for (const [k, v] of updates) {
@@ -255,10 +278,11 @@ router.put('/integrations', [authenticate, requireRole('admin')], async (req, re
       await stmt.run(k, v || '');
     }
 
-    // Reload env vars for live effect
+    // Reload env vars for live effect. Never the EMAIL_* keys: a stale database row must
+    // not overwrite the environment that is the email settings' only source.
     const rows = await db.prepare('SELECT key,value FROM app_settings').all();
     rows.forEach(r => {
-      if (r.value) process.env[r.key] = r.value;
+      if (r.value && !isEmailKey(r.key)) process.env[r.key] = r.value;
     });
 
     res.json({ message: 'Integration settings saved' });
@@ -364,19 +388,12 @@ router.delete('/virtual-numbers/:id', [authenticate, requireRole('admin')], asyn
 });
 
 // Test connection endpoints
+// Email: verifies the very transporter real sends use. This used to build its own from the
+// app_settings copy, so it could pass while every actual send failed on a dead password.
 router.post('/integrations/test/email', [authenticate, requireRole('admin')], async (req, res) => {
   try {
-    const rows = await db.prepare("SELECT key,value FROM app_settings WHERE key LIKE 'EMAIL_%'").all();
-    const cfg = {}; rows.forEach(r => { cfg[r.key] = r.value; });
-    const nodemailer = require('nodemailer');
-    const transporter = nodemailer.createTransport({
-      host: cfg.EMAIL_HOST || process.env.EMAIL_HOST,
-      port: parseInt(cfg.EMAIL_PORT || process.env.EMAIL_PORT || 587),
-      secure: false, requireTLS: true,
-      auth: { user: cfg.EMAIL_USER || process.env.EMAIL_USER, pass: cfg.EMAIL_PASS || process.env.EMAIL_PASS }
-    });
-    await transporter.verify();
-    res.json({ success: true, message: 'Email connection successful' });
+    const r = await verifyEmail();
+    res.json({ success: true, message: `Email connection successful: signed in as ${r.user} on ${r.host}:${r.port}` });
   } catch (e) { res.status(400).json({ success: false, error: e.message }); }
 });
 
@@ -394,8 +411,18 @@ router.post('/integrations/test/whatsapp', [authenticate, requireRole('admin')],
 });
 
 // ── GENERIC APP_SETTINGS ──────────────────────────────────────────
-router.get('/key/:key', async (req, res) => {
+// app_settings holds integration credentials (Razorpay, WATI, Exotel, Google, ticket API
+// key) in plain text. This read was public and returned any key verbatim, so every one of
+// those was readable without logging in. Nothing in the app calls it; it is now admin-only
+// and will not return a secret at all, because the integrations endpoint masks them and
+// this must not be a way round that.
+const SECRET_KEY = /(PASS|SECRET|TOKEN|API_KEY)/i;
+
+router.get('/key/:key', [authenticate, requireRole('admin')], async (req, res) => {
   try {
+    if (SECRET_KEY.test(req.params.key) || isEmailKey(req.params.key)) {
+      return res.status(403).json({ error: 'This setting cannot be read through this endpoint' });
+    }
     const row = await db.prepare('SELECT value FROM app_settings WHERE key=?').get(req.params.key);
     res.json({ key: req.params.key, value: row ? row.value : null });
   } catch(e) { res.status(500).json({ error: e.message }); }
@@ -403,6 +430,7 @@ router.get('/key/:key', async (req, res) => {
 
 router.post('/key/:key', [authenticate, requireRole('admin')], async (req, res) => {
   try {
+    if (isEmailKey(req.params.key)) return res.status(400).json({ error: EMAIL_ENV_ONLY });
     const { value } = req.body;
     await db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS')").run(req.params.key, value);
     res.json({ message: 'Saved' });
@@ -421,7 +449,8 @@ router.get('/integrations', [authenticate, requireRole('admin')], async (req, re
 router.post('/integrations', [authenticate, requireRole('admin')], async (req, res) => {
   try {
     const stmt = db.prepare("INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,to_char(now(),'YYYY-MM-DD HH24:MI:SS')) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=to_char(now(),'YYYY-MM-DD HH24:MI:SS')");
-    for (const [k, v] of Object.entries(req.body)) await stmt.run(k, v||'');
+    // Email keys are env-only (see EMAIL_KEYS); writing them here would recreate the copy.
+    for (const [k, v] of Object.entries(req.body)) { if (!isEmailKey(k)) await stmt.run(k, v||''); }
     res.json({ message: 'Integration settings saved' });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });

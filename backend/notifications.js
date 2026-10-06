@@ -17,11 +17,18 @@ const { pool } = require('./db-adapter');
 const WATI_API_URL   = process.env.WATI_API_URL   || '';  // e.g. https://live-mt-server.wati.io/12345
 const WATI_API_TOKEN = process.env.WATI_API_TOKEN  || '';  // Bearer token from WATI dashboard
 
-const EMAIL_HOST     = process.env.EMAIL_HOST     || 'smtp.office365.com';
-const EMAIL_PORT     = parseInt(process.env.EMAIL_PORT || '587');
-const EMAIL_USER     = process.env.EMAIL_USER     || '';   // e.g. erp@rooman.net
-const EMAIL_PASS     = process.env.EMAIL_PASS     || '';   // Outlook password or app password
-const EMAIL_FROM     = process.env.EMAIL_FROM     || `"Rooman ERP" <${process.env.EMAIL_USER}>`;
+// The server environment (.env, handed to the container by compose) is the ONLY source
+// of the email settings. They are read once, here, at startup. app_settings used to hold
+// a second copy that the Settings page showed, edited and tested, while every real send
+// used these values; the two drifted apart and the page reported a working connection for
+// an account the ERP was not using. Changing any of these needs the container recreated
+// (`docker compose up -d --force-recreate`), because a plain restart keeps the old env.
+const EMAIL_HOST      = process.env.EMAIL_HOST      || 'smtp.office365.com';
+const EMAIL_PORT      = parseInt(process.env.EMAIL_PORT || '587');
+const EMAIL_USER      = process.env.EMAIL_USER      || '';   // e.g. erp@rooman.net
+const EMAIL_PASS      = process.env.EMAIL_PASS      || '';   // Outlook password or app password
+const EMAIL_FROM_NAME = process.env.EMAIL_FROM_NAME || 'Rooman ERP';
+const EMAIL_FROM      = process.env.EMAIL_FROM      || `"${EMAIL_FROM_NAME}" <${EMAIL_USER}>`;
 
 // ─── EMAIL TRANSPORT ──────────────────────────────────────────────────────────
 let transporter = null;
@@ -37,6 +44,23 @@ function getTransporter() {
     });
   }
   return transporter;
+}
+
+// What the Settings page shows. Never the password itself, only whether one is set.
+function emailConfig() {
+  return {
+    EMAIL_HOST, EMAIL_PORT: String(EMAIL_PORT), EMAIL_USER, EMAIL_FROM_NAME,
+    passSet: !!EMAIL_PASS, configured: !!(EMAIL_USER && EMAIL_PASS),
+  };
+}
+
+// Logs in with the SAME transporter sendEmail() uses and sends nothing, so a passing
+// test means real sends will authenticate too. Throws with the server's reason.
+async function verifyEmail() {
+  const t = getTransporter();
+  if (!t) throw new Error('Email is not configured: EMAIL_USER and EMAIL_PASS are not set in the server .env');
+  await t.verify();
+  return { user: EMAIL_USER, host: EMAIL_HOST, port: EMAIL_PORT };
 }
 
 // Strips non-digits, drops a leading 0, and prepends the 91 country code to a bare 10-digit Indian mobile number.
@@ -670,5 +694,7 @@ module.exports = {
   getBatchStudentEmails,
   notifyAssignmentAssigned,
   notifyBatchAssignmentAssigned,
-  sendSMS
+  sendSMS,
+  emailConfig,
+  verifyEmail
 };

@@ -93,8 +93,9 @@ app.use('/api/auth/reset-password', resetLimiter);
 
 async function syncEnvToSettings() {
   try {
+    // No EMAIL_* here: the email settings are read from the environment only, and copying
+    // them into app_settings is what created a second, drifting source (see notifications.js).
     const keys = [
-      'EMAIL_HOST','EMAIL_PORT','EMAIL_USER','EMAIL_PASS','EMAIL_FROM_NAME',
       'WATI_API_URL','WATI_API_TOKEN',
       'SMS_PROVIDER','SMS_API_KEY','SMS_SENDER_ID',
       'GOOGLE_CALENDAR_CLIENT_ID','GOOGLE_CALENDAR_CLIENT_SECRET','GOOGLE_CALENDAR_REFRESH_TOKEN','GOOGLE_CALENDAR_ID',

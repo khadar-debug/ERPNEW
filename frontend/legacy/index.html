@@ -2333,15 +2333,20 @@
               <button class="btn btn-outline btn-sm" onclick="testIntegration('email')">🧪 Test</button>
             </div>
           </div>
+          <!-- Read-only on purpose: the ERP sends with the server .env values and nothing else.
+               This form used to save a database copy that no send ever used. -->
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div><label class="form-label">SMTP Host</label><input class="form-input" id="cfg-EMAIL_HOST" placeholder="smtp.office365.com"></div>
-            <div><label class="form-label">Port</label><input class="form-input" id="cfg-EMAIL_PORT" placeholder="587"></div>
-            <div><label class="form-label">Username (Email)</label><input class="form-input" id="cfg-EMAIL_USER" placeholder="erp@rooman.net"></div>
-            <div><label class="form-label">Password / App Password</label><input class="form-input" type="password" id="cfg-EMAIL_PASS" placeholder="••••••••"></div>
-            <div><label class="form-label">From Name</label><input class="form-input" id="cfg-EMAIL_FROM_NAME" placeholder="Rooman ERP"></div>
+            <div><label class="form-label">SMTP Host</label><input class="form-input" id="cfg-EMAIL_HOST" readonly tabindex="-1" style="background:var(--gray-100);color:var(--gray-500);cursor:not-allowed"></div>
+            <div><label class="form-label">Port</label><input class="form-input" id="cfg-EMAIL_PORT" readonly tabindex="-1" style="background:var(--gray-100);color:var(--gray-500);cursor:not-allowed"></div>
+            <div><label class="form-label">Username (Email)</label><input class="form-input" id="cfg-EMAIL_USER" readonly tabindex="-1" style="background:var(--gray-100);color:var(--gray-500);cursor:not-allowed"></div>
+            <div><label class="form-label">Password / App Password</label><input class="form-input" type="password" id="cfg-EMAIL_PASS" placeholder="Not set" readonly tabindex="-1" style="background:var(--gray-100);color:var(--gray-500);cursor:not-allowed"></div>
+            <div><label class="form-label">From Name</label><input class="form-input" id="cfg-EMAIL_FROM_NAME" readonly tabindex="-1" style="background:var(--gray-100);color:var(--gray-500);cursor:not-allowed"></div>
           </div>
-          <div style="margin-top:14px;text-align:right">
-            <button class="btn btn-primary btn-sm" onclick="saveIntegration(['EMAIL_HOST','EMAIL_PORT','EMAIL_USER','EMAIL_PASS','EMAIL_FROM_NAME'])">💾 Save Email Settings</button>
+          <div style="margin-top:14px;font-size:12px;color:var(--gray-500)">
+            These are the settings the ERP is sending with. They come from the server's <code>.env</code> file
+            (EMAIL_HOST, EMAIL_PORT, EMAIL_USER, EMAIL_PASS, EMAIL_FROM_NAME) and cannot be changed here.
+            To change them, edit <code>.env</code> on the server and recreate the container
+            (<code>docker compose up -d --force-recreate</code>), then press 🧪 Test.
           </div>
         </div>
 
