@@ -137,11 +137,11 @@ router.get('/today', async (req, res) => {
 // A track is one independent day-sequence: for a parallel batch each module runs
 // its own slot, so tracks are per-module (Phase 1 can pause while Phase 5 keeps
 // moving); a sequential batch is a single track.
-const DOW_MAP = { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5] };
+const { patternDows } = require('../lib/schedule-pattern');
 
 // Class-day calendar for one batch: which weekdays it runs plus its centre's holidays.
 async function classCalendar(batch) {
-  const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+  const targetDows = patternDows(batch.schedule_pattern);
   let holidays = [];
   try {
     if (batch.center_id) {
