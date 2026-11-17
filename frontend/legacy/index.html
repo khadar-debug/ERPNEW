@@ -3586,7 +3586,7 @@
         <div class="info-item"><div class="lbl">Daily Time Window</div><div class="val" id="bv-time-slot"></div></div>
         <div class="info-item"><div class="lbl">Module Scheduling</div><div class="val" id="bv-schedule-mode"></div></div>
         <div class="info-item"><div class="lbl">Total Hrs / Day</div><div class="val" id="bv-hours-per-day"></div></div>
-        <div class="info-item"><div class="lbl">Days / Week</div><div class="val" id="bv-days-per-week"></div></div>
+        <div class="info-item"><div class="lbl">Class Days</div><div class="val" id="bv-days-per-week"></div></div>
         <div class="info-item"><div class="lbl">Total Sessions</div><div class="val" id="bv-total-sessions"></div></div>
         <div class="info-item"><div class="lbl">Students</div><div class="val" id="bv-students"></div></div>
         <div class="info-item"><div class="lbl">Google Meet</div><div class="val" id="bv-meet-link" style="word-break:break-all"></div></div>
@@ -3820,7 +3820,15 @@
         <select id="nb-mode" style="display:none"><option value="offline">Offline</option><option value="online">Online</option><option value="hybrid">Hybrid</option></select>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Days per Week</label><input type="number" class="form-control" id="nb-days-per-week" value="5" min="1" max="7" oninput="recalcBatchSessions()"></div>
+        <div class="form-group"><label class="form-label">Class Days</label>
+          <select class="form-control" id="nb-schedule-pattern" onchange="recalcBatchSessions()">
+            <option value="weekdays" selected>5 days (Mon–Fri)</option>
+            <option value="mon_sat">6 days (Mon–Sat)</option>
+            <option value="saturday">Saturday only</option>
+            <option value="sunday">Sunday only</option>
+            <option value="weekend">Sat &amp; Sun only</option>
+          </select>
+        </div>
         <div class="form-group"><label class="form-label">Total Sessions <span style="font-size:11px;color:var(--gray-400)">(auto-calculated)</span></label><input type="number" class="form-control" id="nb-sessions" min="1" readonly style="background:var(--gray-50);color:var(--gray-500)"></div>
       </div>
       <!-- Rooms are set per trainer under Module Assignments; kept as a hidden fallback field -->
@@ -11048,8 +11056,7 @@ function renderBatchCoverModules(selectedIds, locked, moduleInfo) {
 function nbEstimatedModuleEnd(mod, startStr) {
   if (!mod || !startStr || !/^\d{4}-\d{2}-\d{2}$/.test(startStr)) return '';
   const hpd = parseFloat(document.getElementById('nb-hours-per-day')?.value) || 1;
-  const dpw = Math.min(parseInt(document.getElementById('nb-days-per-week')?.value) || 5, 5);
-  const dows = [[1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]][dpw - 1] || [1, 2, 3, 4, 5];
+  const dows = scheduleDows(nbSchedulePattern());
   const hours = (Number(mod.no_of_sessions) || 1) * (Number(mod.hours_per_session) || 1);
   let need = Math.max(1, Math.ceil(hours / (hpd > 0 ? hpd : 1)));
   const hol = new Set(_batchHolidays || []);
@@ -11924,7 +11931,7 @@ async function openBatchFormAPI(editId) {
         setVal('nb-time-end', en || '');
       }
       setVal('nb-hours-per-day', b.hours_per_day || '3');
-      setVal('nb-days-per-week', b.days_per_week || '5');
+      setVal('nb-schedule-pattern', b.schedule_pattern || 'weekdays');
       setVal('nb-sessions', b.total_sessions || 60);
       // Snapshot the schedule-defining fields so we can detect on save whether the
       // dates/session count changed and offer to rebuild the sessions to match.
@@ -11984,7 +11991,7 @@ async function openBatchFormAPI(editId) {
     const seq = String((batches.length || 0) + 1).padStart(3, '0');
     setVal('nb-name', 'BCH-' + year + '-' + seq);
     setVal('nb-hours-per-day', '3');
-    setVal('nb-days-per-week', '5');
+    setVal('nb-schedule-pattern', 'weekdays');
     setVal('nb-sessions', '');
     setVal('nb-time-slot', '');
     setVal('nb-time-start', '');
@@ -12100,7 +12107,7 @@ async function persistBatchFromForm() {
   const total_sessions = parseInt(document.getElementById('nb-sessions')?.value || '60') || 60;
   const room = document.getElementById('nb-room')?.value || null;
   const hours_per_day = parseFloat(document.getElementById('nb-hours-per-day')?.value || '3') || 3;
-  const days_per_week = parseInt(document.getElementById('nb-days-per-week')?.value || '5') || 5;
+  const schedule_pattern = nbSchedulePattern();
 
   if (!name) { toast('Batch code is required', 'error'); return null; }
   if (!course_id) { toast('Please select a course', 'error'); return null; }
@@ -12182,7 +12189,7 @@ async function persistBatchFromForm() {
       const moduleStarts = batchModuleStartsForSave();
       let saveModuleIds = batchCoverModuleIdsForSave();
       if (Object.values(moduleStarts).some(v => v) && !saveModuleIds.length) saveModuleIds = getBatchCoverModuleIds();
-      const putRes = await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, mode, module_ids: saveModuleIds, module_starts: moduleStarts });
+      const putRes = await api('PUT', '/batches/' + editId, { name, trainer_id, center_id, room, start_date, end_date, total_sessions, time_slot, hours_per_day, schedule_pattern, schedule_mode, parallel_group_size: groupSize, mode, module_ids: saveModuleIds, module_starts: moduleStarts });
       const mtRes = await api('POST', '/batches/' + editId + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => { toast('Module assignments not saved: ' + e.message, 'error'); return null; });
       if (mtRes && mtRes.sessions_moved > 0) {
         toast(mtRes.sessions_moved + ' remaining session(s) moved to the new trainer', 'success');
@@ -12198,7 +12205,7 @@ async function persistBatchFromForm() {
       const moduleStarts = batchModuleStartsForSave();
       let saveModuleIds = batchCoverModuleIdsForSave();
       if (Object.keys(moduleStarts).length && !saveModuleIds.length) saveModuleIds = getBatchCoverModuleIds();
-      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, days_per_week, schedule_mode, parallel_group_size: groupSize, module_ids: saveModuleIds, module_starts: moduleStarts });
+      const res = await api('POST', '/batches', { name, course_id, trainer_id, center_id, mode, start_date, end_date, total_sessions, room, time_slot, hours_per_day, schedule_pattern, schedule_mode, parallel_group_size: groupSize, module_ids: saveModuleIds, module_starts: moduleStarts });
       if (moduleAssignments.length) {
         await api('POST', '/batches/' + res.id + '/module-trainers', { assignments: moduleAssignments, schedule_mode, parallel_group_size: groupSize }).catch(e => toast('Module assignments not saved: ' + e.message, 'error'));
       }
@@ -12346,12 +12353,30 @@ async function generateBatchMeetLink() {
   finally { if (btn) { btn.disabled = false; btn.textContent = '🎥 Generate'; } }
 }
 
+// Class Days pattern -> which weekdays (JS getDay(): 0=Sun..6=Sat) a batch runs on.
+// Mirrors backend/routes/batches.js's SCHEDULE_PATTERNS exactly.
+const SCHEDULE_PATTERNS = {
+  weekdays: [1,2,3,4,5],
+  mon_sat: [1,2,3,4,5,6],
+  saturday: [6],
+  sunday: [0],
+  weekend: [0,6],
+};
+const SCHEDULE_PATTERN_LABELS = {
+  weekdays: 'Mon–Fri',
+  mon_sat: 'Mon–Sat',
+  saturday: 'Saturday only',
+  sunday: 'Sunday only',
+  weekend: 'Sat & Sun',
+};
+function scheduleDows(pattern) { return SCHEDULE_PATTERNS[pattern] || SCHEDULE_PATTERNS.weekdays; }
+function nbSchedulePattern() { return document.getElementById('nb-schedule-pattern')?.value || 'weekdays'; }
+
 // Compute end date by stepping forward from startDateStr counting only
-// working days (Mon–Fri filtered by daysPerWeek schedule) minus public holidays.
-function computeBatchEndDate(startDateStr, totalSessions, daysPerWeek, holidays) {
+// working days (filtered by the Class Days schedule pattern) minus public holidays.
+function computeBatchEndDate(startDateStr, totalSessions, schedulePattern, holidays) {
   if (!startDateStr || !totalSessions || totalSessions <= 0) return '';
-  const dowMap = {1:[1],2:[1,4],3:[1,3,5],4:[1,2,4,5],5:[1,2,3,4,5]};
-  const targetDows = dowMap[Math.min(Math.max(parseInt(daysPerWeek)||5, 1), 5)] || [1,2,3,4,5];
+  const targetDows = scheduleDows(schedulePattern);
   const holidaySet = new Set(holidays || []);
   let d = new Date(startDateStr + 'T00:00:00');
   let count = 0;
@@ -12397,7 +12422,6 @@ function renderModuleDatePreview() {
   const boxes = document.querySelectorAll('#nb-cover-modules .nb-cover-mod');
   const start = document.getElementById('nb-start')?.value || '';
   const hoursPerDay = parseFloat(document.getElementById('nb-hours-per-day')?.value || '0') || 0;
-  const daysPerWeek = parseInt(document.getElementById('nb-days-per-week')?.value || '5') || 5;
   if (_nbModulesLocked || !boxes.length || !start || hoursPerDay <= 0) return hide();
   const selIds = getBatchCoverModuleIds().map(Number);
   const selSet = selIds.length ? new Set(selIds) : null;
@@ -12406,8 +12430,7 @@ function renderModuleDatePreview() {
 
   // Local-time date maths on purpose: toISOString() shifts a day west of UTC.
   const fmt = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  const dowMap = {1:[1],2:[1,4],3:[1,3,5],4:[1,2,4,5],5:[1,2,3,4,5]};
-  const targetDows = dowMap[Math.min(Math.max(daysPerWeek, 1), 5)] || [1,2,3,4,5];
+  const targetDows = scheduleDows(nbSchedulePattern());
   const holidaySet = new Set(_batchHolidays || []);
   const isClassDay = (d) => targetDows.includes(d.getDay()) && !holidaySet.has(fmt(d));
   // Advances d (in place) to the first class day on or after it.
@@ -12462,7 +12485,7 @@ function renderModuleDatePreview() {
 function recalcBatchSessions() {
   const cSel = document.getElementById('nb-course');
   const hoursPerDay = parseFloat(document.getElementById('nb-hours-per-day')?.value || '0') || 0;
-  const daysPerWeek = parseInt(document.getElementById('nb-days-per-week')?.value || '5') || 5;
+  const schedulePattern = nbSchedulePattern();
   const sessionsEl = document.getElementById('nb-sessions');
 
   let courseHours = 0;
@@ -12544,10 +12567,10 @@ function recalcBatchSessions() {
     const endEl   = document.getElementById('nb-end');
     if (startEl && startEl.value && endEl) {
       const holidays = _batchHolidays || [];
-      const endDate = computeBatchEndDate(startEl.value, sessions, daysPerWeek, holidays);
+      const endDate = computeBatchEndDate(startEl.value, sessions, schedulePattern, holidays);
       endEl.value = endDate;
       const hlCount = holidays.filter(h => h >= startEl.value && h <= endDate).length;
-      const weeks = Math.ceil(sessions / daysPerWeek);
+      const weeks = Math.ceil(sessions / scheduleDows(schedulePattern).length);
       const months = (weeks / 4.33).toFixed(1);
       info.textContent = sessions + ' sessions · ' + weeks + ' weeks (~' + months + ' months)'
         + sourceNote
@@ -12937,7 +12960,7 @@ async function openBatchModalAPI(id) {
       ? (b.parallel_group_size ? 'Parallel — ' + b.parallel_group_size + ' modules at a time' : 'Parallel — all modules at a time')
       : 'Sequential (one module at a time)');
     setEl('bv-hours-per-day', b.hours_per_day ? b.hours_per_day + ' h' : '--');
-    setEl('bv-days-per-week', b.days_per_week || '--');
+    setEl('bv-days-per-week', SCHEDULE_PATTERN_LABELS[b.schedule_pattern] || 'Mon–Fri');
     setEl('bv-total-sessions', b.total_sessions || '--');
     setEl('bv-students', (b.students||[]).length);
     const ml = document.getElementById('bv-meet-link');
@@ -14014,7 +14037,7 @@ async function regenBatchSessions() {
   const batchName = (document.getElementById('sess-batch-filter') || {}).options;
   const name = batchName ? batchName[batchName.selectedIndex]?.text : 'this batch';
   const ok = await uiConfirm(
-    'This will delete the existing sessions for ' + name + ' (and their attendance records) and rebuild the schedule from the batch\'s date range and days-per-week setting.',
+    'This will delete the existing sessions for ' + name + ' (and their attendance records) and rebuild the schedule from the batch\'s date range and Class Days setting.',
     { title: 'Regenerate schedule for ' + name + '?', okText: 'Regenerate', cancelText: 'Cancel', danger: true }
   );
   if (!ok) return;

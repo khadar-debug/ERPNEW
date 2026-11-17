@@ -61,7 +61,8 @@ async function initDb() {
       status TEXT DEFAULT 'active',
       time_slot TEXT,
       hours_per_day REAL DEFAULT 3,
-      days_per_week INTEGER DEFAULT 5
+      days_per_week INTEGER DEFAULT 5,
+      schedule_pattern TEXT DEFAULT 'weekdays'
     );
     CREATE TABLE IF NOT EXISTS students (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -411,6 +412,10 @@ async function initDb() {
     "ALTER TABLE batches ADD COLUMN IF NOT EXISTS time_slot TEXT",
     "ALTER TABLE batches ADD COLUMN IF NOT EXISTS hours_per_day REAL DEFAULT 3",
     "ALTER TABLE batches ADD COLUMN IF NOT EXISTS days_per_week INTEGER DEFAULT 5",
+    // Replaces the raw days_per_week number as the source of truth for which
+    // weekdays a batch runs on — days_per_week is kept (derived from the pattern)
+    // only for older call sites/UI that still read it.
+    "ALTER TABLE batches ADD COLUMN IF NOT EXISTS schedule_pattern TEXT DEFAULT 'weekdays'",
     "ALTER TABLE centers ADD COLUMN IF NOT EXISTS state TEXT",
     "ALTER TABLE holidays ADD COLUMN IF NOT EXISTS state TEXT",
     "ALTER TABLE trainers ADD COLUMN IF NOT EXISTS phone TEXT",

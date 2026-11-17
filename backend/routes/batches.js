@@ -12,8 +12,7 @@ const { todayIST } = require('../lib/ist');
 const notify = require('../notifications');
 const router = express.Router();
 
-// days_per_week -> which JS getDay() weekdays a batch runs on
-const DOW_MAP = { 1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,5], 5:[1,2,3,4,5] };
+const { SCHEDULE_PATTERNS, SCHEDULE_PATTERN_LABELS, patternDows, daysPerWeekForPattern } = require('../lib/schedule-pattern');
 const RRULE_DAY_CODES = ['SU','MO','TU','WE','TH','FR','SA'];
 
 function slotsOverlap(slot1, slot2) {
@@ -74,13 +73,13 @@ async function loadHolidaysForCenter(centerId) {
   return [];
 }
 
-// Step forward from startDateStr, counting only working days (per daysPerWeek)
+// Step forward from startDateStr, counting only working days (per schedulePattern)
 // and skipping public holidays, until `totalSessions` days are counted. Returns
 // the date of that last session as 'YYYY-MM-DD'. All math is done in UTC so the
 // result is stable regardless of the server's local timezone.
-function computeBatchEndDate(startDateStr, totalSessions, daysPerWeek, holidays) {
+function computeBatchEndDate(startDateStr, totalSessions, schedulePattern, holidays) {
   if (!startDateStr || !totalSessions || totalSessions <= 0) return null;
-  const targetDows = DOW_MAP[Math.min(Math.max(parseInt(daysPerWeek) || 5, 1), 5)] || [1, 2, 3, 4, 5];
+  const targetDows = patternDows(schedulePattern);
   const holidaySet = new Set(holidays || []);
   let d = new Date(String(startDateStr).slice(0, 10) + 'T00:00:00Z');
   if (isNaN(d.getTime())) return null;
@@ -300,7 +299,7 @@ async function rescheduleModuleToStartDate(batchId, moduleId, newStart) {
   const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
   const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
   const holidays = await holidaysForBatch(batch);
-  const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+  const targetDows = patternDows(batch.schedule_pattern);
 
   const days = [];
   {
@@ -836,7 +835,7 @@ router.post('/:id/modules', requirePerm('manage_batches'), async (req, res) => {
     }
     const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
     const holidays = await holidaysForBatch(batch);
-    const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+    const targetDows = patternDows(batch.schedule_pattern);
 
     const days = [];
     {
@@ -1330,7 +1329,7 @@ router.put('/:id/modules/:moduleId/hours', requirePerm('manage_batches'), async 
     const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
     const cap = scheduleMode === 'parallel' ? (Number(batch.parallel_group_size) || Infinity) : 1;
     const holidays = await holidaysForBatch(batch);
-    const targetDows = DOW_MAP[Math.min(batch.days_per_week || 5, 5)] || [1, 2, 3, 4, 5];
+    const targetDows = patternDows(batch.schedule_pattern);
     // Everything else already on the calendar (this module's own not-yet-attended
     // sessions are about to be deleted and re-walked, so they must not count as
     // "busy" against themselves).
@@ -1692,7 +1691,9 @@ router.post('/',
   async (req, res) => {
   if (!validate(req, res)) return;
   try {
-    const { name, course_id, mode, room, meet_link, start_date, end_date, trainer_id, center_id, total_sessions, time_slot, hours_per_day, days_per_week, schedule_mode } = req.body;
+    const { name, course_id, mode, room, meet_link, start_date, end_date, trainer_id, center_id, total_sessions, time_slot, hours_per_day, schedule_mode } = req.body;
+    const schedulePattern = SCHEDULE_PATTERNS[req.body.schedule_pattern] ? req.body.schedule_pattern : 'weekdays';
+    const days_per_week = daysPerWeekForPattern(schedulePattern);
     if (trainer_id) {
       const conflict = await checkTrainerConflictDB(db, trainer_id, start_date, end_date, time_slot || null, null);
       if (conflict) {
@@ -1717,10 +1718,10 @@ router.post('/',
     // skipping weekends and the centre's public holidays. Falls back to whatever
     // the client sent only if we can't compute one (e.g. no session count yet).
     const holidays = await loadHolidaysForCenter(center_id);
-    const computedEnd = computeBatchEndDate(start_date, effSessions, days_per_week || 5, holidays);
+    const computedEnd = computeBatchEndDate(start_date, effSessions, schedulePattern, holidays);
     const finalEnd = computedEnd || end_date || null;
     const groupSize = schedule_mode === 'parallel' ? normalizeGroupSize(req.body.parallel_group_size) : null;
-    const r = await db.prepare('INSERT INTO batches (name,course_id,mode,room,meet_link,start_date,end_date,trainer_id,center_id,total_sessions,time_slot,hours_per_day,days_per_week,schedule_mode,batch_code,parallel_group_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(name, course_id, mode||'offline', room||null, meet_link||null, start_date, finalEnd, trainer_id||null, center_id||null, effSessions||0, time_slot||null, hours_per_day||3, days_per_week||5, schedule_mode === 'parallel' ? 'parallel' : 'sequential', finalCode, groupSize);
+    const r = await db.prepare('INSERT INTO batches (name,course_id,mode,room,meet_link,start_date,end_date,trainer_id,center_id,total_sessions,time_slot,hours_per_day,days_per_week,schedule_pattern,schedule_mode,batch_code,parallel_group_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(name, course_id, mode||'offline', room||null, meet_link||null, start_date, finalEnd, trainer_id||null, center_id||null, effSessions||0, time_slot||null, hours_per_day||3, days_per_week, schedulePattern, schedule_mode === 'parallel' ? 'parallel' : 'sequential', finalCode, groupSize);
     if (coverIds) await saveBatchModules(r.lastInsertRowid, coverIds);
     await applyModuleStartOverrides(r.lastInsertRowid, req.body.module_starts, start_date);
     res.status(201).json({ id: r.lastInsertRowid, batch_code: finalCode, message: 'Batch created' });
@@ -1733,18 +1734,22 @@ router.post('/',
 // Unchanged fields need no permission, so the blanket requirePerm guard is gone.
 router.put('/:id', async (req, res) => {
   try {
-    const { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode } = req.body;
+    const { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, total_sessions, schedule_mode, mode } = req.body;
+    const schedulePatternInput = SCHEDULE_PATTERNS[req.body.schedule_pattern] ? req.body.schedule_pattern : undefined;
     const current = await db.prepare('SELECT * FROM batches WHERE id=?').get(req.params.id);
     if (!current) return res.status(404).json({ error: 'Batch not found' });
     const parallel_group_size = req.body.parallel_group_size !== undefined ? normalizeGroupSize(req.body.parallel_group_size) : undefined;
     const _fp = await checkFieldEdits(req.user.role, { edit: 'manage_batches', update: 'update_batches' }, current,
-      { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, days_per_week, total_sessions, schedule_mode, mode, parallel_group_size });
+      { name, status, trainer_id, center_id, room, meet_link, start_date, end_date, time_slot, hours_per_day, schedule_pattern: schedulePatternInput, total_sessions, schedule_mode, mode, parallel_group_size });
     if (!_fp.ok) return res.status(403).json({ error: _fp.error });
 
     // Effective values after this edit (new value if supplied, else existing).
     const effStart = start_date || current.start_date;
     const effCenter = (center_id !== undefined && center_id !== null) ? center_id : current.center_id;
-    const effDpw = days_per_week || current.days_per_week || 5;
+    const effSchedulePattern = schedulePatternInput || current.schedule_pattern || 'weekdays';
+    // Only written to the row when the pattern itself changed — otherwise the
+    // stored days_per_week (however it got there) is left alone.
+    const days_per_week = schedulePatternInput ? daysPerWeekForPattern(schedulePatternInput) : null;
     let effSessions = total_sessions || current.total_sessions || 0;
 
     // If the batch is scoped to specific modules, size it to just those modules'
@@ -1778,10 +1783,10 @@ router.put('/:id', async (req, res) => {
     // weekly schedule, and the centre's public holidays — regardless of what the
     // client sent. Falls back to the client value only if we can't compute one.
     const holidays = await loadHolidaysForCenter(effCenter);
-    const computedEnd = computeBatchEndDate(effStart, effSessions, effDpw, holidays);
+    const computedEnd = computeBatchEndDate(effStart, effSessions, effSchedulePattern, holidays);
     const finalEnd = computedEnd || end_date || null;
 
-    await db.prepare('UPDATE batches SET name=COALESCE(?,name), status=COALESCE(?,status), trainer_id=COALESCE(?,trainer_id), center_id=COALESCE(?,center_id), room=COALESCE(?,room), meet_link=COALESCE(?,meet_link), start_date=COALESCE(?,start_date), end_date=COALESCE(?,end_date), time_slot=COALESCE(?,time_slot), hours_per_day=COALESCE(?,hours_per_day), days_per_week=COALESCE(?,days_per_week), total_sessions=COALESCE(?,total_sessions), schedule_mode=COALESCE(?,schedule_mode), mode=COALESCE(?,mode) WHERE id=?').run(name||null, status||null, trainer_id||null, center_id||null, room||null, meet_link||null, start_date||null, finalEnd, time_slot||null, hours_per_day||null, days_per_week||null, sessionsToStore, (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : null, ['offline','online','hybrid'].includes(mode) ? mode : null, req.params.id);
+    await db.prepare('UPDATE batches SET name=COALESCE(?,name), status=COALESCE(?,status), trainer_id=COALESCE(?,trainer_id), center_id=COALESCE(?,center_id), room=COALESCE(?,room), meet_link=COALESCE(?,meet_link), start_date=COALESCE(?,start_date), end_date=COALESCE(?,end_date), time_slot=COALESCE(?,time_slot), hours_per_day=COALESCE(?,hours_per_day), days_per_week=COALESCE(?,days_per_week), schedule_pattern=COALESCE(?,schedule_pattern), total_sessions=COALESCE(?,total_sessions), schedule_mode=COALESCE(?,schedule_mode), mode=COALESCE(?,mode) WHERE id=?').run(name||null, status||null, trainer_id||null, center_id||null, room||null, meet_link||null, start_date||null, finalEnd, time_slot||null, hours_per_day||null, days_per_week, schedulePatternInput||null, sessionsToStore, (schedule_mode === 'parallel' || schedule_mode === 'sequential') ? schedule_mode : null, ['offline','online','hybrid'].includes(mode) ? mode : null, req.params.id);
     // An empty module_ids list from the edit form means "every module ticked", never
     // "unscope this batch" — the form locks the module list, so it cannot deliberately
     // widen scope. If rows already exist (e.g. a full-course batch that stores explicit
@@ -1881,9 +1886,8 @@ router.post('/:id/sessions/generate', requirePerm('manage_batches'), async (req,
         holidays = (await db.prepare('SELECT date FROM holidays').all()).map(r => r.date);
       }
     } catch(e) {}
-    const daysPerWeek = Math.min(batch.days_per_week || 5, 5);
     const totalSessions = batch.total_sessions || 0;
-    const targetDows = DOW_MAP[daysPerWeek] || [1,2,3,4,5];
+    const targetDows = patternDows(batch.schedule_pattern);
     const scheduleMode = batch.schedule_mode === 'parallel' ? 'parallel' : 'sequential';
 
     // Working days available in the batch period (holidays skipped)
@@ -2144,8 +2148,7 @@ router.post('/:id/meet-link', requirePerm('manage_batches'), async (req, res) =>
       endTime = String(Math.floor(endTotal / 60) % 24).padStart(2, '0') + ':' + String(endTotal % 60).padStart(2, '0');
     }
 
-    const daysPerWeek = Math.min(batch.days_per_week || 5, 5);
-    const byDay = (DOW_MAP[daysPerWeek] || [1,2,3,4,5]).map(d => RRULE_DAY_CODES[d]).join(',');
+    const byDay = patternDows(batch.schedule_pattern).map(d => RRULE_DAY_CODES[d]).join(',');
     const untilDate = (batch.end_date || batch.start_date).replace(/-/g, '') + 'T235959Z';
 
     const { meetLink, eventId } = await googleMeet.createMeetLink({
