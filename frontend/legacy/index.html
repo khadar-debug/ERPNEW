@@ -2868,7 +2868,7 @@
           <select class="form-control" id="cs-course-select" onchange="onSyllabusCourseSelect()">
             <option value="">-- Select Course --</option>
           </select>
-          <div id="cs-course-lock-note" style="display:none;font-size:11px;color:var(--gray-500);margin-top:4px">&#128274; Editing this course's syllabus — course is locked.</div>
+          <div id="cs-course-lock-note" style="display:none;font-size:11px;color:var(--gray-500);margin-top:4px">&#128274; Editing this course's syllabus — only the course selection is locked; modules can be added, changed or removed below.</div>
         </div>
         <div class="form-group"><label class="form-label">Course Duration</label>
           <input type="text" class="form-control" id="cs-course-duration" value="—" readonly style="background:var(--gray-50);color:var(--gray-500)">
@@ -2904,6 +2904,7 @@
         <div id="cs-template-preview" style="margin-top:10px"></div>
       </div>
 
+      <div id="cs-missing-modules" style="display:none"></div>
       <div id="cs-modules" style="margin-top:8px"></div>
 
       <div id="cs-total-summary" style="margin-top:14px;padding:10px 12px;background:var(--gray-50);border-radius:6px;font-size:13px"></div>
@@ -16099,9 +16100,54 @@ async function generateSyllabusTopics(idx) {
   }
 }
 
+// Edit mode only: the syllabus is a saved copy of the module list, so modules added to the
+// course in Settings later never show up here. List any that are missing, with a one-click add.
+function csNormModName(n) { return String(n || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+function csMissingCourseModules() {
+  if (!csEditMode || csFlat) return [];
+  const course = (csCourses || []).find(c => String(c.id) === String(csEditCourseId));
+  const have = new Set(csModules.map(m => csNormModName(m.title)).filter(Boolean));
+  return parseCourseModules(course).filter(m => m && m.name && !have.has(csNormModName(m.name)));
+}
+
+function renderMissingCourseModules() {
+  const box = document.getElementById('cs-missing-modules');
+  if (!box) return;
+  const missing = csMissingCourseModules();
+  if (!missing.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  box.innerHTML =
+    '<div style="border:1px solid var(--warning,#f59e0b);background:#fffbeb;border-radius:8px;padding:10px 12px;margin-top:8px;font-size:12px">' +
+      '<div style="font-weight:600;margin-bottom:6px">&#9888; Course modules not in this syllabus</div>' +
+      '<div style="color:var(--gray-600);margin-bottom:6px">These modules are attached to the course in Settings but are missing from the syllabus.</div>' +
+      missing.map(m => {
+        const master = (_allModules || []).find(x => x.id === m.id) || {};
+        const hrs = Number(master.hours) || 0;
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0">' +
+          '<span>' + esc(m.name) + (hrs ? ' <span style="color:var(--gray-500)">(' + hrs + ' hrs)</span>' : '') + '</span>' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="addMissingCourseModule(' + Number(m.id) + ')">+ Add to syllabus</button>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+}
+
+function addMissingCourseModule(moduleId) {
+  const m = csMissingCourseModules().find(x => Number(x.id) === Number(moduleId));
+  if (!m) return;
+  const master = (_allModules || []).find(x => x.id === m.id) || {};
+  const hrs = Number(master.hours) || 0;
+  const mod = { draftToken: csUuid(), title: m.name, sessions: hrs || '', hoursPerSession: 1, topics: [], files: [], generating: false };
+  // Replace a lone blank placeholder module instead of leaving it behind.
+  if (csModules.length === 1 && !csModules[0].title && !(csModules[0].topics || []).length) csModules = [mod];
+  else csModules.push(mod);
+  renderSyllabusModules();
+}
+
 function renderSyllabusModules() {
   const container = document.getElementById('cs-modules');
   if (!container) return;
+  renderMissingCourseModules();
 
   const addBtn = document.getElementById('cs-add-module-btn');
 
