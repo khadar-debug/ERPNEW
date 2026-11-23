@@ -517,45 +517,91 @@ router.put('/course/:courseId', requirePerm('manage_batches'), async (req, res) 
       }
     }
 
-    const oldModIds = (await db.prepare('SELECT id FROM syllabus_modules WHERE course_id = ?').all(courseId)).map(r => r.id);
+    // Update IN PLACE rather than delete-and-recreate. Sessions, batch_modules and
+    // batch_module_trainers all point at syllabus_modules.id, so recreating modules
+    // either fails on the sessions foreign key or (for the ON DELETE CASCADE tables)
+    // silently wipes batch module/trainer assignments. Existing modules keep their id;
+    // only genuinely new ones are inserted; only unused ones can be removed.
+    const norm = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const existing = await db.prepare('SELECT id, title, is_flat FROM syllabus_modules WHERE course_id = ? ORDER BY module_number, id').all(courseId);
+    const claimed = new Set();
+
+    // Replace a module's topics, carrying over progress (status/dates) for topics whose
+    // title is unchanged so "covered" history survives an edit.
+    const replaceTopics = async (moduleId, titles) => {
+      const old = await db.prepare('SELECT title, planned_date, covered_date, covered_by, status FROM syllabus_topics WHERE module_id = ? ORDER BY topic_number, id').all(moduleId);
+      const oldByTitle = new Map();
+      for (const o of old) { const k = norm(o.title); if (!oldByTitle.has(k)) oldByTitle.set(k, []); oldByTitle.get(k).push(o); }
+      await db.prepare('DELETE FROM syllabus_topics WHERE module_id = ?').run(moduleId);
+      for (let i = 0; i < titles.length; i++) {
+        const hit = (oldByTitle.get(norm(titles[i])) || []).shift();
+        await db.prepare('INSERT INTO syllabus_topics (module_id, topic_number, title, planned_date, covered_date, covered_by, status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(moduleId, i + 1, titles[i], hit ? hit.planned_date : null, hit ? hit.covered_date : null, hit ? hit.covered_by : null, hit ? hit.status : 'pending');
+      }
+    };
 
     await db.exec('BEGIN');
     try {
-      // Clear the existing syllabus for this course.
-      for (const id of oldModIds) {
-        await db.prepare('DELETE FROM syllabus_topics WHERE module_id = ?').run(id);
-        try { await db.prepare('DELETE FROM syllabus_module_files WHERE module_id = ?').run(id); } catch (e) {}
-      }
-      await db.prepare('DELETE FROM syllabus_modules WHERE course_id = ?').run(courseId);
-
       if (flat) {
         const containerTitle = (course.name || 'Session Plan');
-        const modResult = await db.prepare(`
-          INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session, is_flat)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(courseId, null, 1, containerTitle, flatTopics.length, flatTopics.length, 1, true);
-        const containerId = modResult.lastInsertRowid;
-        for (let i = 0; i < flatTopics.length; i++) {
-          await db.prepare(`INSERT INTO syllabus_topics (module_id, topic_number, title) VALUES (?, ?, ?)`).run(containerId, i + 1, flatTopics[i]);
+        const target = existing.find(e => e.is_flat) || (existing.length === 1 ? existing[0] : null);
+        let containerId;
+        if (target) {
+          containerId = target.id;
+          claimed.add(containerId);
+          await db.prepare('UPDATE syllabus_modules SET module_number = 1, title = ?, total_topics = ?, no_of_sessions = ?, hours_per_session = 1, is_flat = TRUE WHERE id = ?')
+            .run(containerTitle, flatTopics.length, flatTopics.length, containerId);
+        } else {
+          const modResult = await db.prepare(`
+            INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session, is_flat)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(courseId, null, 1, containerTitle, flatTopics.length, flatTopics.length, 1, true);
+          containerId = modResult.lastInsertRowid;
         }
+        await replaceTopics(containerId, flatTopics);
       } else {
         let moduleNumber = 0;
         for (const m of modules) {
           moduleNumber += 1;
-          const topics = Array.isArray(m.topics) ? m.topics.filter(Boolean) : [];
+          const topics = (Array.isArray(m.topics) ? m.topics : []).map(t => String(t || '').trim()).filter(Boolean);
           const title = m.title.trim();
-          const modResult = await db.prepare(`
-            INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).run(courseId, null, moduleNumber, title, topics.length, Number(m.no_of_sessions), Number(m.hours_per_session));
-          const moduleId = modResult.lastInsertRowid;
-          for (let i = 0; i < topics.length; i++) {
-            await db.prepare(`INSERT INTO syllabus_topics (module_id, topic_number, title) VALUES (?, ?, ?)`).run(moduleId, i + 1, topics[i]);
+          // Match by id first, then by name (covers a re-uploaded template that carries no ids).
+          let match = m.id ? existing.find(e => String(e.id) === String(m.id) && !claimed.has(e.id)) : null;
+          if (!match) match = existing.find(e => !claimed.has(e.id) && !e.is_flat && norm(e.title) === norm(title));
+          let moduleId;
+          if (match) {
+            moduleId = match.id;
+            claimed.add(moduleId);
+            await db.prepare('UPDATE syllabus_modules SET module_number = ?, title = ?, total_topics = ?, no_of_sessions = ?, hours_per_session = ?, is_flat = FALSE WHERE id = ?')
+              .run(moduleNumber, title, topics.length, Number(m.no_of_sessions), Number(m.hours_per_session), moduleId);
+          } else {
+            const modResult = await db.prepare(`
+              INSERT INTO syllabus_modules (course_id, master_module_id, module_number, title, total_topics, no_of_sessions, hours_per_session)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(courseId, null, moduleNumber, title, topics.length, Number(m.no_of_sessions), Number(m.hours_per_session));
+            moduleId = modResult.lastInsertRowid;
           }
+          await replaceTopics(moduleId, topics);
           if (m.draft_token) {
             await db.prepare('UPDATE syllabus_module_files SET module_id = ? WHERE draft_token = ?').run(moduleId, m.draft_token);
           }
         }
+      }
+
+      // Modules that were dropped from the syllabus. Refuse to remove one that sessions
+      // or batches still use; otherwise delete it with its topics and files.
+      for (const e of existing) {
+        if (claimed.has(e.id)) continue;
+        const sess = Number((await db.prepare('SELECT COUNT(*) AS c FROM sessions WHERE module_id = ?').get(e.id)).c) || 0;
+        const bats = Number((await db.prepare('SELECT COUNT(*) AS c FROM batch_modules WHERE module_id = ?').get(e.id)).c) || 0;
+        if (sess > 0 || bats > 0) {
+          const err = new Error(`Module "${e.title}" can't be removed from the syllabus because it is already used by ${bats} batch(es) / ${sess} session(s). Keep it in the syllabus.`);
+          err.status = 409;
+          throw err;
+        }
+        await db.prepare('DELETE FROM syllabus_topics WHERE module_id = ?').run(e.id);
+        try { await db.prepare('DELETE FROM syllabus_module_files WHERE module_id = ?').run(e.id); } catch (er) {}
+        await db.prepare('DELETE FROM syllabus_modules WHERE id = ?').run(e.id);
       }
 
       await db.exec('COMMIT');
@@ -567,7 +613,7 @@ router.put('/course/:courseId', requirePerm('manage_batches'), async (req, res) 
     res.json({ replaced: true, course_id: courseId, flat: !!flat });
   } catch (err) {
     console.error('PUT /syllabus/course/:courseId error:', err.message);
-    res.status(500).json({ error: err.message || 'Failed to update syllabus' });
+    res.status(err.status || 500).json({ error: err.message || 'Failed to update syllabus' });
   }
 });
 

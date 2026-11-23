@@ -15621,6 +15621,7 @@ async function editSyllabusFull() {
     csFlat = false;
     csFlatTopics = [];
     csModules = modules.map((m, idx) => ({
+      id: m.id, // existing syllabus module id, so the save updates it in place
       draftToken: csUuid(),
       title: m.title || m.name || '',
       sessions: Number(m.no_of_sessions) || (topicsArr[idx] ? topicsArr[idx].length : ''),
@@ -16276,6 +16277,7 @@ async function saveSyllabus() {
     await api(_method, _path, {
       course_id: courseId,
       modules: csModules.map(m => ({
+        id: m.id || null,
         title: m.title.trim(),
         no_of_sessions: Number(m.sessions),
         hours_per_session: Number(m.hoursPerSession),
